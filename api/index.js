@@ -1776,14 +1776,29 @@ function createApp(authenticate = currentUser) {
     const groupId = c.get("groupId");
     const user = c.get("user");
     const editor = c.get("role") !== "viewer";
-    const rows = await db.prepare(`SELECT r.id, r.requester_sub, r.requester_name, r.email, r.kind,
-                r.player_id, r.name, r.username, r.note, r.created_at,
-                p.name AS player_name
-         FROM group_player_requests r
-         LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
-         WHERE r.group_id = ? AND r.status = 'pending'${editor ? "" : " AND r.requester_sub = ?"}
-         ORDER BY r.created_at ASC, r.id ASC`).bind(...editor ? [groupId] : [groupId, user.sub]).all();
-    return c.json({ requests: rows.results.map((row) => mapRequest(row, user.sub)) });
+    const [rows, mine] = await Promise.all([
+      db.prepare(`SELECT r.id, r.requester_sub, r.requester_name, r.email, r.kind,
+                  r.player_id, r.name, r.username, r.note, r.created_at,
+                  p.name AS player_name
+           FROM group_player_requests r
+           LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
+           WHERE r.group_id = ? AND r.status = 'pending'${editor ? "" : " AND r.requester_sub = ?"}
+           ORDER BY r.created_at ASC, r.id ASC`).bind(...editor ? [groupId] : [groupId, user.sub]).all(),
+      db.prepare(`SELECT 1 AS found
+           FROM group_player_requests r
+           JOIN players p
+             ON p.group_id = r.group_id
+            AND p.deleted_at IS NULL
+            AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+           JOIN group_player_emails e
+             ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+           WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'
+           LIMIT 1`).bind(groupId, user.sub).first()
+    ]);
+    return c.json({
+      requests: rows.results.map((row) => mapRequest(row, user.sub)),
+      connected: Boolean(mine)
+    });
   });
   app.post("/api/groups/:groupId/player-requests", async (c) => {
     const body = await c.req.json().catch(() => null);

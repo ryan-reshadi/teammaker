@@ -770,9 +770,17 @@ test('a member without an account email can still ask to be connected, and appro
   expect(roster.players).toHaveLength(1)
   expect(roster.players[0]!.emails).toEqual(['member@example.test'])
 
-  // Back on the member's device the prompt stays away: this browser remembers
-  // the address their request carried.
+  // The approval follows the account, not the browser: a different device has
+  // no local memory of the address, yet the prompt stays away.
+  expect(
+    (
+      await jsonOf<{ connected: boolean }>(
+        await api(noEmail, `/api/groups/${groupId}/player-requests`),
+      )
+    ).connected,
+  ).toBe(true)
   await unmount()
+  win.localStorage.clear()
   await openGroup(groupId, noEmail)
   await waitForText('Ada', 'the roster')
   expect(bodyText()).not.toContain('No player is connected to your account yet.')
@@ -958,6 +966,22 @@ test('a no-email invite visitor supplies an address for a link claim and a creat
     base_elo: 0,
     skill: 1,
   })
+
+  // A create request never records a player id, but the proposer's account
+  // still recognises the player it made on a fresh device.
+  expect(
+    (
+      await jsonOf<{ connected: boolean }>(
+        await api(creator, `/api/groups/${groupId}/player-requests`),
+      )
+    ).connected,
+  ).toBe(true)
+  await unmount()
+  win.localStorage.clear()
+  await openGroup(groupId, creator)
+  await waitForText('Nova', 'the roster')
+  expect(bodyText()).not.toContain('No player is connected to your account yet.')
+  expect(bodyText()).not.toContain('Connect a player')
 })
 
 test('an editor approves a link claim and the roster shows the connected email', async () => {

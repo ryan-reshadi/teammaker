@@ -29,7 +29,6 @@ import { Roster } from './components/Roster'
 import {
   importLegacyRounds,
   readActiveGroupId,
-  readClaimEmail,
   readGuestTags,
   readLocalRounds,
   readSitOuts,
@@ -37,7 +36,6 @@ import {
   saveLocalRound,
   wereLegacyRoundsImported,
   writeActiveGroupId,
-  writeClaimEmail,
   writeGuestTags,
   writeSitOuts,
 } from './localState'
@@ -124,8 +122,8 @@ export function App() {
   >(null)
   const [joinToken, setJoinToken] = useState<string | null>(initialJoinToken)
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
-  /** The address this device used to claim a player, when the account has none. */
-  const [claimedEmail, setClaimedEmail] = useState<string | null>(null)
+  /** This account's approved claim still links it to a player in this group. */
+  const [connectedClaim, setConnectedClaim] = useState(false)
 
   const remote = Boolean(session?.user && session.database)
 
@@ -153,9 +151,8 @@ export function App() {
   const myEmail = (session?.user?.email ?? '').trim().toLowerCase()
   const myRequest = requests.find((request) => request.isYou) ?? null
   const connectedToMe =
-    players.some((player) => (player.emails ?? []).includes(myEmail)) ||
-    (claimedEmail !== null &&
-      players.some((player) => (player.emails ?? []).includes(claimedEmail)))
+    connectedClaim ||
+    players.some((player) => (player.emails ?? []).includes(myEmail))
 
   const store = useMemo<Store | null>(
     () => (session && activeId ? createStore(remote, activeId) : null),
@@ -169,16 +166,22 @@ export function App() {
     setSquashed(loaded.squashed)
   }, [])
 
-  /** Pending claims: editors see them all, everyone else only theirs. */
+  /**
+   * Pending claims (editors see them all, everyone else only theirs), plus
+   * whether this account's approved claim still connects it to a player.
+   */
   const loadRequests = useCallback(async (groupId: string) => {
     try {
-      const body = await api<{ requests: GroupPlayerRequest[] }>(
-        `/api/groups/${encodeURIComponent(groupId)}/player-requests`,
-      )
+      const body = await api<{
+        requests: GroupPlayerRequest[]
+        connected: boolean
+      }>(`/api/groups/${encodeURIComponent(groupId)}/player-requests`)
       setRequests(body.requests)
+      setConnectedClaim(body.connected)
     } catch {
       // The review panel is secondary: a failed read simply leaves it empty.
       setRequests([])
+      setConnectedClaim(false)
     }
   }, [])
 
@@ -225,7 +228,7 @@ export function App() {
       setGroup(null)
       setGuestTags(readGuestTags())
       setRequests([])
-      setClaimedEmail(null)
+      setConnectedClaim(false)
       return
     }
     let liveRequest = true
@@ -268,7 +271,6 @@ export function App() {
         if (loaded.matches) applyMatches(loaded.matches)
         setRounds(readLocalRounds(activeId))
         setSitOuts(readSitOuts(activeId))
-        setClaimedEmail(readClaimEmail(activeId))
         setError(loaded.failure ?? '')
         if (remote) {
           await loadRequests(activeId)
@@ -341,7 +343,7 @@ export function App() {
     setRounds([])
     setSitOuts([])
     setRequests([])
-    setClaimedEmail(null)
+    setConnectedClaim(false)
     setLive('')
     setReady(true)
     setError('You no longer have access to this group.')
@@ -615,8 +617,6 @@ export function App() {
     async (payload: ClaimPayload) => {
       if (!activeId) throw new Error('Open a group first.')
       await api(`${groupBase}/player-requests`, json('POST', payload))
-      writeClaimEmail(activeId, payload.email)
-      setClaimedEmail(payload.email)
       await loadRequests(activeId)
       await reloadGroup()
     },
@@ -778,7 +778,6 @@ export function App() {
         token={joinToken}
         signedIn={Boolean(session.user)}
         email={session.user?.email}
-        onClaimedEmail={(groupId, claimed) => writeClaimEmail(groupId, claimed)}
         onDone={finishJoin}
       />
     )
@@ -820,10 +819,13 @@ export function App() {
               </select>
               <button
                 type="button"
-                className="quiet"
+                className="new-group-button new-group-button--compact"
                 onClick={() => setDialog('new')}
               >
-                + New
+                <span className="new-group-mark" aria-hidden="true">
+                  +
+                </span>
+                New group
               </button>
             </div>
           ) : (
@@ -950,9 +952,12 @@ export function App() {
             </p>
             <button
               type="button"
-              className="primary"
+              className="primary new-group-button"
               onClick={() => setDialog('new')}
             >
+              <span className="new-group-mark" aria-hidden="true">
+                +
+              </span>
               New group
             </button>
           </section>

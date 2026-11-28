@@ -44,10 +44,11 @@ incomplete sign-in configuration.
   with their account email (an account without one is asked for an address on
   the form) and an optional note; joining happens immediately, and any editor
   approves or dismisses the claim from **Requests**. A member who joined without
-  connecting is prompted in the group and can file the same request from there.
-  An approved new
-  player starts at 0 elo with no tags and the proposer's email. Players can carry
-  several emails (alternate accounts) and one email can sit on several players;
+  connecting is prompted in the group and can file the same request from there;
+  once approved, the connection follows the account to any device. An approved
+  new player starts at 0 elo with no tags and the proposer's email. Players can
+  carry several emails (alternate accounts) and one email can sit on several
+  players;
   editors connect or disconnect emails from a player's details.
 - **Roster** — add a player with a name and a rating. The ten-tick control shows
   the elo band and seeds a new player at rating × 100; the badge beside it shows
@@ -260,8 +261,9 @@ only during migration.
 several emails (alternate accounts) and one email may sit on several players.
 Emails are labels, not identities — every route still authorizes on the account
 `sub`, and no membership or role is ever granted by email. `group_player_requests`
-holds pending claims (one per member per group); only an editor's approval touches
-the roster, and an approved new player is inserted at 0 elo with no tags and the
+holds pending claims (one per member per group) and keeps approved rows as the
+account's own record of the connection; only an editor's approval touches the
+roster, and an approved new player is inserted at 0 elo with no tags and the
 requester's email attached.
 
 ## Guest mode vs shared
@@ -356,7 +358,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   account with no email types an address (both link and create, validated and
   normalised), viewer refusals, the editor review queue, cancellation and
   dismissal, replaying an already-approved claim without duplicating anything,
-  and the roster's email chips.
+  an approved connection recognised on a fresh device, and the roster's email
+  chips.
 - Plus `tests/history.test.ts`, `bench.test.ts`, `rematch.test.ts`,
   `rivals.test.ts`, `rivals-layout.test.ts`, `presentation.test.ts`,
   `pairRules.test.ts`, `store.test.ts` and `body-limit.test.ts`.

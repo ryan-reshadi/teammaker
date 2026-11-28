@@ -1482,27 +1482,53 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
   // ---- player connections -------------------------------------------------
 
-  /** Editors review every pending claim; a member sees only their own. */
+  /**
+   * Pending claims: editors see them all, everyone else only theirs. `connected`
+   * reports whether this account's own approved claim still links a live player,
+   * so the state follows the account rather than the browser that filed it.
+   */
   app.get('/api/groups/:groupId/player-requests', async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const user = c.get('user')
     const editor = c.get('role') !== 'viewer'
-    const rows = await db
-      .prepare(
-        `SELECT r.id, r.requester_sub, r.requester_name, r.email, r.kind,
-                r.player_id, r.name, r.username, r.note, r.created_at,
-                p.name AS player_name
-         FROM group_player_requests r
-         LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
-         WHERE r.group_id = ? AND r.status = 'pending'${
-           editor ? '' : ' AND r.requester_sub = ?'
-         }
-         ORDER BY r.created_at ASC, r.id ASC`,
-      )
-      .bind(...(editor ? [groupId] : [groupId, user.sub]))
-      .all<RequestRow>()
-    return c.json({ requests: rows.results.map((row) => mapRequest(row, user.sub)) })
+    const [rows, mine] = await Promise.all([
+      db
+        .prepare(
+          `SELECT r.id, r.requester_sub, r.requester_name, r.email, r.kind,
+                  r.player_id, r.name, r.username, r.note, r.created_at,
+                  p.name AS player_name
+           FROM group_player_requests r
+           LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
+           WHERE r.group_id = ? AND r.status = 'pending'${
+             editor ? '' : ' AND r.requester_sub = ?'
+           }
+           ORDER BY r.created_at ASC, r.id ASC`,
+        )
+        .bind(...(editor ? [groupId] : [groupId, user.sub]))
+        .all<RequestRow>(),
+      db
+        .prepare(
+          // A create request has no player id of its own; the player it made
+          // carries the requester as owner, so that anchors those rows too.
+          `SELECT 1 AS found
+           FROM group_player_requests r
+           JOIN players p
+             ON p.group_id = r.group_id
+            AND p.deleted_at IS NULL
+            AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+           JOIN group_player_emails e
+             ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+           WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'
+           LIMIT 1`,
+        )
+        .bind(groupId, user.sub)
+        .first<{ found: number }>(),
+    ])
+    return c.json({
+      requests: rows.results.map((row) => mapRequest(row, user.sub)),
+      connected: Boolean(mine),
+    })
   })
 
   /** Any member, viewers included, may ask to be connected to a player. */

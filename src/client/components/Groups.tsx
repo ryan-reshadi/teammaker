@@ -535,15 +535,12 @@ export function JoinPanel({
   token,
   signedIn,
   email,
-  onClaimedEmail,
   onDone,
 }: {
   token: string
   signedIn: boolean
   /** The signed-in account's email, shown on the claim form. */
   email?: string
-  /** The address the visitor asked to connect, so this device can recognise it. */
-  onClaimedEmail?: (groupId: string, email: string) => void
   onDone: (groupId: string) => void
 }) {
   const [preview, setPreview] = useState<GroupInvitePreview | null>(null)
@@ -576,7 +573,6 @@ export function JoinPanel({
         `/api/invites/${encodeURIComponent(token)}/accept`,
         payload ? json('POST', payload) : { method: 'POST' },
       )
-      if (payload) onClaimedEmail?.(body.group.id, payload.email)
       onDone(body.group.id)
     } catch (problemValue) {
       setError(problem(problemValue))
