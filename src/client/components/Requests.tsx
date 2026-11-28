@@ -159,7 +159,7 @@ export function PlayerClaimForm({
               onChange={(event) => setEmail(event.target.value)}
             />
             {typedEmail !== '' && !emailReady && (
-              <span className="hint claim-email-hint">
+              <span className="hint">
                 That does not look like an email address yet.
               </span>
             )}

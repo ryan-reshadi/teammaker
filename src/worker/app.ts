@@ -181,13 +181,14 @@ function readClaimDraft(
     }
   const accountEmail =
     typeof user.email === 'string' && user.email.trim() ? user.email : null
+  const supplied = typeof body.email === 'string' ? body.email.trim() : ''
   const email = accountEmail ? readEmail(accountEmail) : readEmail(body.email)
   if (!email)
     return {
       draft: null,
       error: accountEmail
         ? 'Your account email cannot be used for this request.'
-        : typeof body.email === 'string' && body.email.trim()
+        : supplied
           ? 'That does not look like an email address.'
           : 'Enter the email to connect before sending the request.',
     }
@@ -509,7 +510,9 @@ const mapRequest = (row: RequestRow, sub: string): GroupPlayerRequest => ({
 })
 
 type FiledRequest =
-  | { ok: true; id: string; statement: Statement }
+  // `request: null` means the claim is already satisfied: the email is linked
+  // to that player, so there is nothing for an editor to review.
+  | { ok: true; request: { id: string; statement: Statement } | null }
   | { ok: false; error: string; status: 400 | 404 | 409 }
 
 /**
@@ -543,12 +546,7 @@ async function filePlayerRequest(
       )
       .bind(groupId, draft.claim.playerId, draft.email)
       .first<{ found: number }>()
-    if (linked)
-      return {
-        ok: false,
-        error: 'That email is already connected to this player.',
-        status: 409,
-      }
+    if (linked) return { ok: true, request: null }
   }
   const pending = await db
     .prepare(
@@ -565,26 +563,28 @@ async function filePlayerRequest(
   const id = crypto.randomUUID()
   return {
     ok: true,
-    id,
-    statement: db
-      .prepare(
-        `INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-      )
-      .bind(
-        id,
-        groupId,
-        user.sub,
-        user.name ?? '',
-        draft.email,
-        draft.claim.kind,
-        draft.claim.kind === 'link' ? draft.claim.playerId : null,
-        draft.claim.kind === 'create' ? draft.claim.name : null,
-        draft.claim.kind === 'create' ? draft.claim.username : null,
-        draft.note,
-        at,
-        at,
-      ),
+    request: {
+      id,
+      statement: db
+        .prepare(
+          `INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        )
+        .bind(
+          id,
+          groupId,
+          user.sub,
+          user.name ?? '',
+          draft.email,
+          draft.claim.kind,
+          draft.claim.kind === 'link' ? draft.claim.playerId : null,
+          draft.claim.kind === 'create' ? draft.claim.name : null,
+          draft.claim.kind === 'create' ? draft.claim.username : null,
+          draft.note,
+          at,
+          at,
+        ),
+    },
   }
 }
 
@@ -1467,8 +1467,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (draft) {
       const filed = await filePlayerRequest(db, invite.groupId, user, draft, now)
       if (!filed.ok) return c.json({ error: filed.error }, filed.status)
-      requestId = filed.id
-      statements.push(filed.statement)
+      if (filed.request) {
+        requestId = filed.request.id
+        statements.push(filed.request.statement)
+      }
     }
     statements.push(bumpRev(db, invite.groupId, now))
     await db.batch(statements)
@@ -1515,8 +1517,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const now = Date.now()
     const filed = await filePlayerRequest(db, groupId, c.get('user'), parsed.draft, now)
     if (!filed.ok) return c.json({ error: filed.error }, filed.status)
-    await db.batch([filed.statement, bumpRev(db, groupId, now)])
-    return c.json({ request: { id: filed.id } }, 201)
+    if (!filed.request) return c.json({ request: null })
+    await db.batch([filed.request.statement, bumpRev(db, groupId, now)])
+    return c.json({ request: { id: filed.request.id } }, 201)
   })
 
   app.post('/api/groups/:groupId/player-requests/:requestId/approve', async (c) => {

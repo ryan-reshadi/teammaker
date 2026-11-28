@@ -1137,6 +1137,131 @@ test('an editor dismisses a request, and a requester cancels their own', async (
   expect(requests.requests).toHaveLength(0)
 })
 
+test('replaying an approved link claim from another device changes nothing', async () => {
+  const { groupId, players } = await newGroup('Replay group', [
+    { name: 'Ada', skill: 5 },
+  ])
+  const ada = players[0]!
+  const token = await inviteToken(groupId)
+  // Two accounts share one address: allowed by design, and the realistic way
+  // the same claim reaches an editor twice.
+  const first: User = {
+    sub: 'conn-replay-one',
+    name: 'Replay One',
+    email: 'shared@example.test',
+  }
+  const second: User = {
+    sub: 'conn-replay-two',
+    name: 'Replay Two',
+    email: 'shared@example.test',
+  }
+
+  const fileLinkClaim = async (user: User) => {
+    await unmount()
+    await mount(`/join/${token}`, user)
+    await waitForText('Join “Replay group”', 'the invite preview')
+    const option = qa('option').find((entry) =>
+      norm(entry.textContent ?? '').startsWith('Ada'),
+    )
+    expect(option).toBeDefined()
+    await choose(playerSelect()!, option!.getAttribute('value') ?? '')
+    await click(findButton('Send request and join'))
+    await waitForText(
+      'Your request to connect to “Ada” is waiting for an editor.',
+      'the pending claim',
+    )
+  }
+
+  await fileLinkClaim(first)
+  await fileLinkClaim(second)
+
+  const pending = await env
+    .DB!.prepare(
+      "SELECT id, requester_sub FROM group_player_requests WHERE group_id = ? AND status = 'pending'",
+    )
+    .bind(groupId)
+    .all<{ id: string; requester_sub: string }>()
+  expect(pending.results).toHaveLength(2)
+
+  const linkedEmails = async () =>
+    (
+      await env
+        .DB!.prepare(
+          'SELECT email FROM group_player_emails WHERE group_id = ? AND player_id = ?',
+        )
+        .bind(groupId, ada.id)
+        .all<{ email: string }>()
+    ).results
+
+  await unmount()
+  await openGroup(groupId, OWNER)
+  await waitForText('Requests (2)', 'the requests badge')
+  await click(findButton('Requests (2)'))
+  await waitForText('Connect this email to “Ada”.', 'the review dialog')
+
+  await approveRequest('Replay One')
+  await waitFor(() => qa('.request-list li').length === 1, 'the first approval')
+  expect(await linkedEmails()).toEqual([{ email: 'shared@example.test' }])
+
+  // The same address from the other account: approving applies nothing new.
+  await approveRequest('Replay Two')
+  await waitForText('No requests are waiting.', 'the empty queue')
+  await click(findButton('Done'))
+  expect(await linkedEmails()).toHaveLength(1)
+
+  const approved = await env
+    .DB!.prepare(
+      "SELECT COUNT(*) AS total FROM group_player_requests WHERE group_id = ? AND status = 'approved'",
+    )
+    .bind(groupId)
+    .first<{ total: number }>()
+  expect(approved?.total).toBe(2)
+
+  // Another device replays the whole claim: it joins, files nothing, and the
+  // page reports no error.
+  await unmount()
+  const replayAccept = await api(first, `/api/invites/${token}/accept`, 'POST', {
+    claim: { kind: 'link', playerId: ada.id },
+  })
+  expect(replayAccept.status).toBe(200)
+  const replayBody = await jsonOf<{ group: { id: string }; request: unknown }>(
+    replayAccept,
+  )
+  expect(replayBody.group.id).toBe(groupId)
+  expect(replayBody.request).toBeNull()
+
+  await mount(`/join/${token}`, first)
+  await waitForText('Join “Replay group”', 'the invite preview again')
+  const option = qa('option').find((entry) =>
+    norm(entry.textContent ?? '').startsWith('Ada'),
+  )
+  expect(option).toBeDefined()
+  await choose(playerSelect()!, option!.getAttribute('value') ?? '')
+  await click(findButton('Send request and join'))
+  await waitFor(() => document.querySelector('.join-dialog') === null, 'the group view')
+  expect(document.querySelector('.error')).toBeNull()
+  expect(bodyText()).not.toContain('already connected')
+
+  const openRequests = await env
+    .DB!.prepare(
+      "SELECT COUNT(*) AS total FROM group_player_requests WHERE group_id = ? AND status = 'pending'",
+    )
+    .bind(groupId)
+    .first<{ total: number }>()
+  expect(openRequests?.total).toBe(0)
+  expect(await linkedEmails()).toEqual([{ email: 'shared@example.test' }])
+
+  const roster = await jsonOf<{
+    players: { name: string; elo: number; emails: string[] }[]
+  }>(await api(OWNER, `/api/groups/${groupId}/players`))
+  expect(roster.players).toHaveLength(1)
+  expect(roster.players[0]).toMatchObject({
+    name: 'Ada',
+    elo: 500,
+    emails: ['shared@example.test'],
+  })
+})
+
 test('the roster editor connects and disconnects player emails', async () => {
   const { groupId } = await newGroup('Email group', [{ name: 'Ada', skill: 5 }])
   await openGroup(groupId, OWNER)

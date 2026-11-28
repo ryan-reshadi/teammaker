@@ -329,7 +329,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (179 tests):
+`bun test` runs these suites (180 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -355,7 +355,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   joining without connecting, member-filed claims, invite-page claims where an
   account with no email types an address (both link and create, validated and
   normalised), viewer refusals, the editor review queue, cancellation and
-  dismissal, and the roster's email chips.
+  dismissal, replaying an already-approved claim without duplicating anything,
+  and the roster's email chips.
 - Plus `tests/history.test.ts`, `bench.test.ts`, `rematch.test.ts`,
   `rivals.test.ts`, `rivals-layout.test.ts`, `presentation.test.ts`,
   `pairRules.test.ts`, `store.test.ts` and `body-limit.test.ts`.
