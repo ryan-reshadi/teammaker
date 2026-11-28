@@ -23,6 +23,7 @@ import {
   type RatingEventView,
   type ReplayResult,
 } from '../shared/elo'
+import { viewsFromOutcomes } from '../shared/profile'
 import { normalizeTags, ROLE_IDS } from '../shared/roles'
 import type { GroupPlayerRequest, GroupRole, Player } from '../shared/types'
 import { appOrigin, currentUser, isLocalPreview } from './auth'
@@ -61,6 +62,7 @@ import {
   type MemberRow,
 } from './groups'
 import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './guard'
+import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -859,7 +861,10 @@ export async function compactLog(
     name: player.name,
     baseElo: player.base_elo,
   }))
-  const { elos } = replay(events.slice(0, cut), roster, kFactor, legacyK)
+  // The cut is summarised into each player's profile baseline before the events
+  // themselves go, so totals and rivalries outlive the log.
+  const prefix = events.slice(0, cut)
+  const { elos, outcomes } = replay(prefix, roster, kFactor, legacyK)
 
   const oldest = `(SELECT id FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC LIMIT ${cut})`
   const statements: Statement[] = []
@@ -873,6 +878,12 @@ export async function compactLog(
     )
   }
   statements.push(
+    ...(await foldProfileBaselines(
+      db,
+      groupId,
+      viewsFromOutcomes(prefix, outcomes),
+      Date.now(),
+    )),
     db
       .prepare(`DELETE FROM rating_results WHERE group_id = ? AND event_id IN ${oldest}`)
       .bind(groupId, groupId),
@@ -1483,9 +1494,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
   // ---- player connections -------------------------------------------------
 
   /**
-   * Pending claims: editors see them all, everyone else only theirs. `connected`
-   * reports whether this account's own approved claim still links a live player,
-   * so the state follows the account rather than the browser that filed it.
+   * Pending claims: editors see them all, everyone else only theirs. `playerIds`
+   * names the live players this account's approved claim still holds (the claim's
+   * email must remain linked), so the connection follows the account rather than
+   * the browser — or the address typed on the form.
    */
   app.get('/api/groups/:groupId/player-requests', async (c) => {
     const db = c.get('db')
@@ -1511,7 +1523,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
         .prepare(
           // A create request has no player id of its own; the player it made
           // carries the requester as owner, so that anchors those rows too.
-          `SELECT 1 AS found
+          `SELECT DISTINCT p.id AS player_id
            FROM group_player_requests r
            JOIN players p
              ON p.group_id = r.group_id
@@ -1519,15 +1531,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
             AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
            JOIN group_player_emails e
              ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
-           WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'
-           LIMIT 1`,
+           WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'`,
         )
         .bind(groupId, user.sub)
-        .first<{ found: number }>(),
+        .all<{ player_id: string }>(),
     ])
     return c.json({
       requests: rows.results.map((row) => mapRequest(row, user.sub)),
-      connected: Boolean(mine),
+      connected: mine.results.length > 0,
+      playerIds: mine.results.map((row) => row.player_id),
     })
   })
 
@@ -1895,6 +1907,30 @@ export function createApp(authenticate: Authenticate = currentUser) {
       bumpRev(db, groupId, now),
     ])
     return c.json({ ok: true })
+  })
+
+  /**
+   * Any member may read any player's profile: it derives from the log they
+   * already receive, plus the summaries a squash folded away. Archived players
+   * stay reachable, because a rival from last month may since be gone.
+   */
+  app.get('/api/groups/:groupId/players/:playerId/profile', async (c) => {
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const squash = await db
+      .prepare('SELECT removed, squashed_at FROM group_squashes WHERE group_id = ?')
+      .bind(groupId)
+      .first<{ removed: number; squashed_at: number }>()
+    const profile = await loadPlayerProfile(
+      db,
+      groupId,
+      c.req.param('playerId'),
+      await matchViews(db, groupId),
+      squash ? { removed: squash.removed, at: squash.squashed_at } : null,
+    )
+    return profile
+      ? c.json({ profile })
+      : c.json({ error: 'Player not found.' }, 404)
   })
 
   app.post('/api/groups/:groupId/players/:playerId/elo', async (c) => {

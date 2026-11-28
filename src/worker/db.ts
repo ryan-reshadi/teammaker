@@ -184,6 +184,15 @@ const schema = [
     removed INTEGER NOT NULL,
     squashed_at INTEGER NOT NULL
   )`,
+  // The summary a squash folds out of the log, per player. Profiles add it to
+  // the kept events, so lifetime totals and rivalries survive the cut.
+  `CREATE TABLE IF NOT EXISTS group_player_profiles (
+    group_id TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    stats TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, player_id)
+  )`,
 ]
 
 export const REQUIRED_TABLES = [
@@ -202,6 +211,7 @@ export const REQUIRED_TABLES = [
   'group_player_requests',
   'group_rating_meta',
   'group_squashes',
+  'group_player_profiles',
 ] as const
 
 const TAG_COLUMN = `ALTER TABLE players ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`

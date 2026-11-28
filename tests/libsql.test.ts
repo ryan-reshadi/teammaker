@@ -529,5 +529,19 @@ describe('libSQL adapter', () => {
         players: { elo: number }[]
       }).players[0]!.elo,
     ).toBe(640)
+
+    // The removed prefix is summarised before it goes, so the profile still
+    // knows that rating history after the events are gone.
+    const baseline = await db
+      .prepare(
+        'SELECT stats FROM group_player_profiles WHERE group_id = ? AND player_id = ?',
+      )
+      .bind(groupId, id)
+      .first<{ stats: string }>()
+    expect(JSON.parse(baseline!.stats)).toMatchObject({
+      foldedEvents: 3,
+      lastElo: 620,
+      matches: 0,
+    })
   })
 })

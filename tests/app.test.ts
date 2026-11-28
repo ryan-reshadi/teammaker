@@ -1327,3 +1327,209 @@ test(
   },
   60_000,
 )
+
+test(
+  'a profile is readable by every member and survives a squash',
+  async () => {
+    const user = 'profile-squash'
+    const { db, players } = await seedLog(user, 30)
+    const groupId = await groupFor(user)
+    const [ada, bo, cy] = players as [SeedPlayer, SeedPlayer, SeedPlayer]
+
+    type Profile = {
+      player: { id: string; name: string; archived: boolean; emails: string[] }
+      stats: {
+        matches: number
+        wins: number
+        losses: number
+        streak: number
+        longestWin: number
+        peakElo: number
+        lowElo: number
+        avgDamage: number
+        avgShare: number
+        bestWin: { eventId: string; delta: number } | null
+        worstLoss: { eventId: string; delta: number } | null
+      }
+      teammates: { mostCommon: { playerId: string; matches: number }[] }
+      rivals: {
+        biggest: {
+          playerId: string
+          matches: number
+          winsFor: number
+          winsAgainst: number
+          duels: number
+        } | null
+      }
+      coverage: {
+        logMatches: number
+        foldedEvents: number
+        squashedRemoved: number
+        squashedAt: number | null
+      }
+    }
+
+    const profileOf = async (
+      who: string,
+      playerId = ada.id,
+    ): Promise<Profile | undefined> => {
+      const response = await call(
+        `/api/groups/${groupId}/players/${playerId}/profile`,
+        who,
+      )
+      const body = (await response.json()) as {
+        profile?: Profile
+        error?: string
+      }
+      return response.ok ? body.profile : undefined
+    }
+
+    const before = await profileOf(user)
+    expect(before).toBeDefined()
+    expect(before!.player).toMatchObject({
+      id: ada.id,
+      name: 'Ada',
+      archived: false,
+    })
+    expect(before!.stats.matches).toBe(30)
+    // Every seeded match puts Ada with Cy against Bo.
+    expect(before!.teammates.mostCommon).toEqual([
+      expect.objectContaining({ playerId: cy.id, matches: 30 }),
+    ])
+    expect(before!.rivals.biggest).toMatchObject({
+      playerId: bo.id,
+      matches: 30,
+    })
+    expect(before!.coverage).toMatchObject({
+      logMatches: 30,
+      foldedEvents: 0,
+      squashedRemoved: 0,
+      squashedAt: null,
+    })
+
+    expect(await compactLog(db, groupId, 10)).toEqual({ removed: 20, kept: 10 })
+
+    // The lifetime numbers do not notice the log shrinking.
+    const after = await profileOf(user)
+    expect(after!.stats).toEqual(before!.stats)
+    expect(after!.teammates).toEqual(before!.teammates)
+    expect(after!.rivals).toEqual(before!.rivals)
+    expect(after!.coverage).toMatchObject({
+      logMatches: 10,
+      foldedEvents: 20,
+      squashedRemoved: 20,
+    })
+    expect(after!.coverage.squashedAt).toBeGreaterThan(0)
+
+    // Any member reads any player's profile; outsiders see nothing.
+    const invite = await call(`/api/groups/${groupId}/invites`, user, 'POST', {
+      role: 'viewer',
+    })
+    const { invite: created } = (await invite.json()) as {
+      invite: { url: string }
+    }
+    const token = created.url.split('/').pop()!
+    expect(
+      (await call(`/api/invites/${token}/accept`, 'profile-viewer', 'POST')).status,
+    ).toBe(200)
+    expect((await profileOf('profile-viewer'))?.stats.matches).toBe(30)
+    expect(
+      (
+        await call(
+          `/api/groups/${groupId}/players/${ada.id}/profile`,
+          'profile-stranger',
+        )
+      ).status,
+    ).toBe(404)
+
+    const otherGroup = await groupFor('profile-other')
+    expect(
+      (
+        await call(
+          `/api/groups/${otherGroup}/players/${ada.id}/profile`,
+          'profile-other',
+        )
+      ).status,
+    ).toBe(404)
+
+    // Archived players stay readable, because a rival may since be gone.
+    expect((await call(`/api/players/${bo.id}`, user, 'DELETE')).status).toBe(200)
+    expect((await profileOf(user, bo.id))!.player.archived).toBe(true)
+
+    // A new player has a profile with nothing in it yet.
+    const fresh = await call('/api/players', user, 'POST', { name: 'Nova', skill: 3 })
+    const { players: added } = (await fresh.json()) as { players: { id: string }[] }
+    const empty = await profileOf(user, added[0]!.id)
+    expect(empty!.stats.matches).toBe(0)
+    expect(empty!.teammates.mostCommon).toEqual([])
+    expect(empty!.rivals.biggest).toBeNull()
+  },
+  60_000,
+)
+
+test(
+  'an approved claim names its player even when the claim used a typed email',
+  async () => {
+    const owner = 'claim-list-owner'
+    const member = 'claim-list-member'
+    const created = await call('/api/players', owner, 'POST', {
+      name: 'Ada',
+      skill: 5,
+    })
+    const { players } = (await created.json()) as { players: { id: string }[] }
+    const playerId = players[0]!.id
+    const groupId = await groupFor(owner)
+
+    const invite = await call(`/api/groups/${groupId}/invites`, owner, 'POST', {
+      role: 'viewer',
+    })
+    const { invite: link } = (await invite.json()) as {
+      invite: { url: string }
+    }
+    const token = link.url.split('/').pop()!
+
+    // This account has no email at all, so the claim carries an address its own
+    // account email could never match.
+    expect(
+      (
+        await call(`/api/invites/${token}/accept`, member, 'POST', {
+          claim: { kind: 'link', playerId },
+          email: 'typed@example.test',
+        })
+      ).status,
+    ).toBe(200)
+
+    const ownerView = (await (
+      await call(`/api/groups/${groupId}/player-requests`, owner)
+    ).json()) as { requests: { id: string }[] }
+    expect(
+      (
+        await call(
+          `/api/groups/${groupId}/player-requests/${ownerView.requests[0]!.id}/approve`,
+          owner,
+          'POST',
+        )
+      ).status,
+    ).toBe(200)
+
+    // The connection is keyed on the approved request, not on the address the
+    // account happens to have.
+    expect(
+      await (
+        await call(`/api/groups/${groupId}/player-requests`, member)
+      ).json(),
+    ).toMatchObject({ connected: true, playerIds: [playerId] })
+
+    // A member who never filed a claim holds nothing.
+    const other = 'claim-list-other'
+    expect(
+      (await call(`/api/invites/${token}/accept`, other, 'POST')).status,
+    ).toBe(200)
+    expect(
+      await (
+        await call(`/api/groups/${groupId}/player-requests`, other)
+      ).json(),
+    ).toMatchObject({ connected: false, playerIds: [] })
+  },
+  20_000,
+)
