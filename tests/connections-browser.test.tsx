@@ -785,6 +785,21 @@ test('a member without an account email can still ask to be connected, and appro
   await waitForText('Ada', 'the roster')
   expect(bodyText()).not.toContain('No player is connected to your account yet.')
   expect(bodyText()).not.toContain('Connect a player')
+
+  // The approved claim identifies the player even though the account has no
+  // email of its own: the roster marks it and the header offers the shortcut.
+  expect(document.querySelector('.player-you')?.textContent).toBe('You')
+  await click(findButton('My profile'))
+  await waitFor(
+    () => document.querySelector('.profile-you') !== null,
+    'the profile dialog for the connected player',
+  )
+  expect(bodyText()).toContain('No rated matches yet')
+  await click(findButton('Close'))
+  await waitFor(
+    () => document.querySelector('.profile-you') === null,
+    'the closed profile',
+  )
 })
 
 test('a no-email invite visitor supplies an address for a link claim and a create claim', async () => {

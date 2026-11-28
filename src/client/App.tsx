@@ -24,6 +24,7 @@ import { Build } from './components/Build'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
+import { PlayerProfile } from './components/Profile'
 import { ConnectDialog, RequestsDialog, type ClaimPayload } from './components/Requests'
 import { Roster } from './components/Roster'
 import {
@@ -122,8 +123,10 @@ export function App() {
   >(null)
   const [joinToken, setJoinToken] = useState<string | null>(initialJoinToken)
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
-  /** This account's approved claim still links it to a player in this group. */
-  const [connectedClaim, setConnectedClaim] = useState(false)
+  /** Players this account's approved claim connects it to in this group. */
+  const [connectedPlayers, setConnectedPlayers] = useState<string[]>([])
+  /** The player whose profile is open, if any. */
+  const [profileFor, setProfileFor] = useState<string | null>(null)
 
   const remote = Boolean(session?.user && session.database)
 
@@ -150,14 +153,34 @@ export function App() {
   /** The account email is what a claim attaches; it is never an access key. */
   const myEmail = (session?.user?.email ?? '').trim().toLowerCase()
   const myRequest = requests.find((request) => request.isYou) ?? null
-  const connectedToMe =
-    connectedClaim ||
-    players.some((player) => (player.emails ?? []).includes(myEmail))
+  /**
+   * The approved claim is the authority, not the account email: a member who
+   * typed an address on their request has a different address on file, and an
+   * account without one has none at all. The email match stays as a fallback for
+   * a connection an editor made by hand.
+   */
+  const myPlayerIds = useMemo(() => {
+    const ids = new Set(connectedPlayers)
+    if (myEmail)
+      for (const player of players)
+        if ((player.emails ?? []).includes(myEmail)) ids.add(player.id)
+    return [...ids]
+  }, [connectedPlayers, players, myEmail])
+  /** Every roster player this account holds; normally exactly one. */
+  const myPlayers = players.filter((player) =>
+    myPlayerIds.includes(player.id),
+  )
+  const connectedToMe = myPlayers.length > 0
 
   const store = useMemo<Store | null>(
     () => (session && activeId ? createStore(remote, activeId) : null),
     [session, remote, activeId],
   )
+
+  // A profile belongs to the group it was opened in.
+  useEffect(() => {
+    setProfileFor(null)
+  }, [activeId])
 
   /** The match log arrives whole: every response carries all three fields. */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
@@ -175,13 +198,14 @@ export function App() {
       const body = await api<{
         requests: GroupPlayerRequest[]
         connected: boolean
+        playerIds?: string[]
       }>(`/api/groups/${encodeURIComponent(groupId)}/player-requests`)
       setRequests(body.requests)
-      setConnectedClaim(body.connected)
+      setConnectedPlayers(body.playerIds ?? [])
     } catch {
       // The review panel is secondary: a failed read simply leaves it empty.
       setRequests([])
-      setConnectedClaim(false)
+      setConnectedPlayers([])
     }
   }, [])
 
@@ -228,7 +252,7 @@ export function App() {
       setGroup(null)
       setGuestTags(readGuestTags())
       setRequests([])
-      setConnectedClaim(false)
+      setConnectedPlayers([])
       return
     }
     let liveRequest = true
@@ -343,7 +367,7 @@ export function App() {
     setRounds([])
     setSitOuts([])
     setRequests([])
-    setConnectedClaim(false)
+    setConnectedPlayers([])
     setLive('')
     setReady(true)
     setError('You no longer have access to this group.')
@@ -865,6 +889,15 @@ export function App() {
               Requests{requests.length > 0 ? ` (${requests.length})` : ''}
             </button>
           )}
+          {remote && activeGroup && myPlayers.length === 1 && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => setProfileFor(myPlayers[0]!.id)}
+            >
+              My profile
+            </button>
+          )}
           {remote && activeGroup && role === 'owner' && (
             <button
               type="button"
@@ -1049,6 +1082,8 @@ export function App() {
                 onToggleSit={toggleSit}
                 onConnectEmail={connectEmail}
                 onDisconnectEmail={disconnectEmail}
+                onOpenProfile={remote ? setProfileFor : undefined}
+                connectedIds={myPlayers.map((player) => player.id)}
               />
             </div>
             <div className="column">
@@ -1143,6 +1178,15 @@ export function App() {
           accountEmail={session.user?.email}
           onClose={() => setDialog(null)}
           onSubmit={fileRequest}
+        />
+      )}
+      {profileFor && activeId && remote && (
+        <PlayerProfile
+          groupId={activeId}
+          playerId={profileFor}
+          myPlayerIds={myPlayerIds}
+          onClose={() => setProfileFor(null)}
+          onOpenPlayer={setProfileFor}
         />
       )}
     </div>

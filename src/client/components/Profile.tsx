@@ -1,0 +1,433 @@
+import { useEffect, useState } from 'react'
+import { sparklinePoints } from '../../shared/history'
+import type {
+  PlayerProfileResponse,
+  ProfileRival,
+  ProfileTeammate,
+} from '../../shared/profile'
+import { tagLabel } from '../../shared/roles'
+
+const when = (timestamp: number) =>
+  timestamp > 0
+    ? new Date(timestamp).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      })
+    : '—'
+
+const record = (wins: number, matches: number) =>
+  `${wins}–${Math.max(0, matches - wins)}`
+
+const percent = (value: number) => `${Math.round(value * 100)}%`
+
+const signed = (value: number) => (value > 0 ? `+${value}` : String(value))
+
+const streakLabel = (streak: number) =>
+  streak > 0 ? `${streak}W` : streak < 0 ? `${-streak}L` : '—'
+
+type Link = { playerId: string; name: string; active: boolean }
+
+/** A tallied player opens their own profile, but only while they still exist. */
+function PlayerLink({
+  entry,
+  onOpen,
+}: {
+  entry: Link
+  onOpen: (id: string) => void
+}) {
+  if (!entry.active) return <strong>{entry.name}</strong>
+  return (
+    <button
+      type="button"
+      className="profile-link"
+      onClick={() => onOpen(entry.playerId)}
+    >
+      {entry.name}
+    </button>
+  )
+}
+
+const teammateLine = (entry: ProfileTeammate) =>
+  `${entry.matches} together · ${record(entry.wins, entry.matches)} · ${percent(
+    entry.winRate,
+  )}`
+
+const rivalLine = (entry: ProfileRival) =>
+  `${entry.matches} as opponents · ${record(entry.winsFor, entry.matches)}`
+
+type Props = {
+  groupId: string
+  playerId: string
+  /** Roster players this account's approved claim (or email) holds. */
+  myPlayerIds: string[]
+  onClose: () => void
+  onOpenPlayer: (id: string) => void
+}
+
+/**
+ * One player's profile: everything is derived from the group's match log (plus
+ * whatever a squash folded away), so any member sees the same numbers on any
+ * device. Teammates and rivals are links to their own profiles.
+ */
+export function PlayerProfile({
+  groupId,
+  playerId,
+  myPlayerIds,
+  onClose,
+  onOpenPlayer,
+}: Props) {
+  const [profile, setProfile] = useState<PlayerProfileResponse | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let live = true
+    setProfile(null)
+    setError('')
+    setLoading(true)
+    void (async () => {
+      try {
+        const response = await fetch(
+          `/api/groups/${encodeURIComponent(groupId)}/players/${encodeURIComponent(playerId)}/profile`,
+          { cache: 'no-store' },
+        )
+        const body = (await response.json().catch(() => ({}))) as {
+          profile?: PlayerProfileResponse
+          error?: string
+        }
+        if (!live) return
+        if (!response.ok || !body.profile) {
+          setError(body.error || 'Could not load this profile.')
+          return
+        }
+        setProfile(body.profile)
+      } catch {
+        if (live) setError('Could not reach your workspace. Please try again.')
+      } finally {
+        if (live) setLoading(false)
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [groupId, playerId])
+
+  const player = profile?.player ?? null
+  const stats = profile?.stats ?? null
+  const isYou = Boolean(player && myPlayerIds.includes(player.id))
+  const values = profile?.eloSeries.map((point) => point.elo) ?? []
+  const coverage = profile?.coverage ?? null
+  const hiddenEntries = coverage
+    ? Math.max(0, coverage.squashedRemoved - coverage.foldedEvents)
+    : 0
+
+  return (
+    <div
+      className="dialog-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={player ? `${player.name} profile` : 'Player profile'}
+    >
+      <div className="dialog profile-dialog">
+        {loading && <p className="empty-state">Loading profile…</p>}
+
+        {!loading && error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+
+        {!loading && !error && profile && stats && player && (
+          <>
+            <div className="profile-head">
+              <div className="profile-head-line">
+                <h2>{player.name}</h2>
+                {player.username && (
+                  <span className="profile-handle">@{player.username}</span>
+                )}
+                {isYou && <span className="chip good profile-you">You</span>}
+                {player.archived && <span className="chip warn">Archived</span>}
+                <span className="chip">
+                  {player.elo} elo · {player.skill}/10
+                </span>
+              </div>
+              {player.tags.length > 0 && (
+                <div className="profile-tags">
+                  {player.tags.map((tag) => (
+                    <span key={tag} className="role-chip">
+                      {tagLabel(profile.tags, tag)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {isYou && (
+                <p className="hint">
+                  This is the player your account is connected to here.
+                  {player.emails.length > 1 &&
+                    ` Connected emails: ${player.emails.join(' · ')}`}
+                </p>
+              )}
+            </div>
+
+            {stats.matches === 0 ? (
+              <p className="empty-state">
+                No rated matches yet. Log a match with {player.name} and their
+                record, teammates and rivals appear here.
+              </p>
+            ) : (
+              <>
+                <div className="profile-stats">
+                  <div className="profile-stat">
+                    <span>Record</span>
+                    <strong>
+                      {stats.wins}–{stats.losses}
+                    </strong>
+                    <span>{percent(stats.winRate)} won</span>
+                  </div>
+                  <div className="profile-stat">
+                    <span>Matches</span>
+                    <strong>{stats.matches}</strong>
+                    <span>
+                      {stats.longestWin}W best run · {stats.longestLoss}L worst
+                    </span>
+                  </div>
+                  <div className="profile-stat">
+                    <span>Streak</span>
+                    <strong>{streakLabel(stats.streak)}</strong>
+                    <span>{stats.form.join(' ')}</span>
+                  </div>
+                  <div className="profile-stat">
+                    <span>Peak elo</span>
+                    <strong>{stats.peakElo}</strong>
+                    <span>low {stats.lowElo}</span>
+                  </div>
+                  <div className="profile-stat">
+                    <span>Avg damage</span>
+                    <strong>{Math.round(stats.avgDamage)}</strong>
+                    <span>{percent(stats.avgShare)} of the lobby</span>
+                  </div>
+                </div>
+
+                <div className="profile-milestones">
+                  {stats.bestWin && (
+                    <span>
+                      Best win {signed(stats.bestWin.delta)} ·{' '}
+                      {stats.bestWin.label} · {when(stats.bestWin.at)}
+                    </span>
+                  )}
+                  {stats.worstLoss && (
+                    <span>
+                      Worst loss {signed(stats.worstLoss.delta)} ·{' '}
+                      {stats.worstLoss.label} · {when(stats.worstLoss.at)}
+                    </span>
+                  )}
+                </div>
+
+                <section className="profile-section">
+                  <h3>Elo history</h3>
+                  {values.length > 1 ? (
+                    <>
+                      <svg
+                        className="profile-chart"
+                        viewBox="0 0 320 96"
+                        role="img"
+                        aria-label={`Elo history for ${player.name}`}
+                      >
+                        <polyline points={sparklinePoints(values, 320, 96)} />
+                      </svg>
+                      <div className="profile-chart-foot">
+                        <span>
+                          {when(profile.eloSeries[0]?.at ?? 0)} ·{' '}
+                          {values[0]} elo
+                        </span>
+                        <span>
+                          {values[values.length - 1]} elo now · peak{' '}
+                          {stats.peakElo}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="hint">
+                      One rating so far — the chart appears after a second
+                      change.
+                    </p>
+                  )}
+                </section>
+
+                <section className="profile-section">
+                  <h3>Recent matches</h3>
+                  <ul className="profile-matches">
+                    {profile.recent.map((entry) => (
+                      <li key={`${entry.id}:${entry.kind}`}>
+                        <span className="history-when">{when(entry.at)}</span>
+                        <span className="history-label">
+                          {entry.label}
+                          {entry.kind === 'match'
+                            ? entry.won
+                              ? ' · won'
+                              : ' · lost'
+                            : ''}
+                          {entry.kind === 'match' && entry.damage !== undefined
+                            ? ` · ${entry.damage} dmg`
+                            : ''}
+                        </span>
+                        <span className="history-elo">
+                          {entry.eloBefore} → {entry.eloAfter}
+                        </span>
+                        <span
+                          className={entry.delta >= 0 ? 'good' : 'bad'}
+                        >
+                          {signed(entry.delta)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+
+                <section className="profile-section">
+                  <h3>Teammates</h3>
+                  {profile.teammates.mostCommon.length === 0 ? (
+                    <p className="hint">No logged matches with a teammate yet.</p>
+                  ) : (
+                    <>
+                      <ul className="profile-links">
+                        {profile.teammates.mostCommon.map((entry) => (
+                          <li key={entry.playerId}>
+                            <PlayerLink entry={entry} onOpen={onOpenPlayer} />
+                            <span className="profile-meta">
+                              {teammateLine(entry)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {(profile.teammates.leastCommon ||
+                        profile.teammates.bestDuo) && (
+                        <div className="profile-callouts">
+                          {profile.teammates.leastCommon && (
+                            <p className="hint">
+                              Least common teammate:{' '}
+                              <PlayerLink
+                                entry={profile.teammates.leastCommon}
+                                onOpen={onOpenPlayer}
+                              />{' '}
+                              — {profile.teammates.leastCommon.matches} together
+                            </p>
+                          )}
+                          {profile.teammates.bestDuo && (
+                            <p className="hint">
+                              Best duo:{' '}
+                              <PlayerLink
+                                entry={profile.teammates.bestDuo}
+                                onOpen={onOpenPlayer}
+                              />{' '}
+                              — {percent(profile.teammates.bestDuo.winRate)} over{' '}
+                              {profile.teammates.bestDuo.matches}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+
+                <section className="profile-section">
+                  <h3>Rivals</h3>
+                  {profile.rivals.biggest ? (
+                    <>
+                      <div className="profile-rival">
+                        <span className="profile-meta">Biggest 1v1 rival</span>
+                        <strong>
+                          <PlayerLink
+                            entry={profile.rivals.biggest}
+                            onOpen={onOpenPlayer}
+                          />
+                        </strong>
+                        <span className="profile-meta">
+                          {rivalLine(profile.rivals.biggest)}
+                          {profile.rivals.biggest.duels > 0
+                            ? ` · ${profile.rivals.biggest.duelWins}–${
+                                profile.rivals.biggest.duels -
+                                profile.rivals.biggest.duelWins
+                              } in two-team duels`
+                            : ''}
+                        </span>
+                        <span className="profile-meta">
+                          Damage {profile.rivals.biggest.damageFor} for ·{' '}
+                          {profile.rivals.biggest.damageAgainst} against
+                        </span>
+                      </div>
+                      {profile.rivals.top.length > 1 && (
+                        <ul className="profile-links">
+                          {profile.rivals.top.slice(1).map((entry) => (
+                            <li key={entry.playerId}>
+                              <PlayerLink entry={entry} onOpen={onOpenPlayer} />
+                              <span className="profile-meta">
+                                {rivalLine(entry)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="profile-callouts">
+                        {profile.rivals.toughest &&
+                          profile.rivals.toughest.playerId !==
+                            profile.rivals.biggest.playerId && (
+                            <p className="hint">
+                              Toughest matchup:{' '}
+                              <PlayerLink
+                                entry={profile.rivals.toughest}
+                                onOpen={onOpenPlayer}
+                              />{' '}
+                              — {profile.rivals.toughest.winsAgainst} losses to
+                              them
+                            </p>
+                          )}
+                        {profile.rivals.favourite &&
+                          profile.rivals.favourite.playerId !==
+                            profile.rivals.biggest.playerId && (
+                            <p className="hint">
+                              Favourite opponent:{' '}
+                              <PlayerLink
+                                entry={profile.rivals.favourite}
+                                onOpen={onOpenPlayer}
+                              />{' '}
+                              — {profile.rivals.favourite.winsFor} wins over them
+                            </p>
+                          )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="hint">No opponents logged yet.</p>
+                  )}
+                </section>
+              </>
+            )}
+
+            {coverage && (
+              <p className="profile-footnote">
+                Calculated from this group&apos;s match log ({coverage.logMatches}{' '}
+                {coverage.logMatches === 1 ? 'match' : 'matches'} kept).
+                {coverage.foldedEvents > 0
+                  ? ` Includes ${coverage.foldedEvents} folded ${
+                      coverage.foldedEvents === 1 ? 'entry' : 'entries'
+                    } from before the log was trimmed.`
+                  : ''}
+                {hiddenEntries > 0
+                  ? ` ${hiddenEntries} older ${
+                      hiddenEntries === 1 ? 'entry was' : 'entries were'
+                    } trimmed before profiles existed and cannot be counted.`
+                  : ''}
+              </p>
+            )}
+          </>
+        )}
+
+        <div className="dialog-actions">
+          <button type="button" className="quiet" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

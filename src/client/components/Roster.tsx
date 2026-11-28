@@ -27,6 +27,10 @@ type Props = {
   /** Connects an email to this player; false means the server refused it. */
   onConnectEmail: (id: string, email: string) => Promise<boolean>
   onDisconnectEmail: (id: string, email: string) => Promise<void>
+  /** Opens a player's profile; absent in device-only groups. */
+  onOpenProfile?: (id: string) => void
+  /** Players this account is connected to, for the "You" chip. */
+  connectedIds?: string[]
 }
 
 const parseNames = (text: string) =>
@@ -50,6 +54,8 @@ export function Roster({
   onToggleSit,
   onConnectEmail,
   onDisconnectEmail,
+  onOpenProfile,
+  connectedIds = [],
 }: Props) {
   const [draftName, setDraftName] = useState('')
   const [draftUsername, setDraftUsername] = useState('')
@@ -357,6 +363,9 @@ export function Roster({
                     >
                       <span className="player-name-line">
                         <span className="player-name-text">{player.name}</span>
+                        {connectedIds.includes(player.id) && (
+                          <span className="chip good player-you">You</span>
+                        )}
                         {suggestions.includes(player.id) && (
                           <span className="suggest-badge">bench?</span>
                         )}
@@ -477,6 +486,16 @@ export function Roster({
                     )}
                   </div>
                   <div className="player-actions">
+                    {onOpenProfile && (
+                      <button
+                        type="button"
+                        className="quiet profile-open"
+                        aria-label={`Profile for ${player.name}`}
+                        onClick={() => onOpenProfile(player.id)}
+                      >
+                        Profile
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="sit-toggle"

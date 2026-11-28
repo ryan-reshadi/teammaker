@@ -79,6 +79,16 @@ incomplete sign-in configuration.
   blank damage, and the elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
+- **Profiles** — every roster player has a profile: record and win rate, current
+  and longest streaks, last-10 form, peak and lowest elo, average damage and
+  damage share, an elo chart, recent matches, the most and least common
+  teammates, the best duo, and the biggest 1v1 rival with the head-to-head and
+  two-team duel record. Any member can open anyone's profile from the roster,
+  and teammate and rival names link to theirs. The player your approved claim
+  holds is marked **You** and gets a **My profile** shortcut, even when the claim
+  carried a typed address rather than your account's own. Everything is derived from the
+  match log; a squash folds a running summary forward first, so lifetime totals
+  and rivalries survive the log being trimmed.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced. Existing
   account rounds are offered once for import into the browser.
@@ -93,6 +103,7 @@ incomplete sign-in configuration.
 | Capability | Owner | Editor | Viewer |
 |---|---|---|---|
 | Read roster, tags, elo, match log | yes | yes | yes |
+| Open any player's profile (record, teammates, rivals) | yes | yes | yes |
 | Add/rename/remove players, edit elo, tags, log/edit matches | yes | yes | — |
 | Connect/disconnect player emails, approve or dismiss player requests | yes | yes | — |
 | File or cancel your own player-link request | yes | yes | yes |
@@ -245,6 +256,13 @@ rating_results(event_id TEXT, owner_sub TEXT, group_id TEXT, slot TEXT,
 
 group_rating_meta(group_id TEXT PRIMARY KEY, legacy_k INTEGER, created_at INTEGER)
 group_squashes(group_id TEXT PRIMARY KEY, removed INTEGER, squashed_at INTEGER)
+
+-- One JSON summary per player of what a squash removed, so a profile can keep
+-- lifetime numbers after the log is trimmed.
+group_player_profiles(group_id TEXT, player_id TEXT, stats TEXT,
+                      updated_at INTEGER,
+                      PRIMARY KEY (group_id, player_id))
+
 rounds(id TEXT PRIMARY KEY, owner_sub TEXT, group_id TEXT, config TEXT,
        created_at INTEGER)
 ```
@@ -265,6 +283,13 @@ holds pending claims (one per member per group) and keeps approved rows as the
 account's own record of the connection; only an editor's approval touches the
 roster, and an approved new player is inserted at 0 elo with no tags and the
 requester's email attached.
+
+`group_player_profiles` holds one JSON summary per player of the matches a
+squash removed: rated totals, the best and worst rating swing, the run it ended
+on, and each teammate and rival tally. A profile adds that summary to the kept
+log, so trimming never rewrites a lifetime number, and the panel says how much
+was folded. A cut made before profiles existed cannot be reconstructed; the
+panel reports it as missing rather than guessing.
 
 ## Guest mode vs shared
 
@@ -303,6 +328,7 @@ group is remembered per device too.
 | POST | `/api/groups/:id/players` | `{ name, username?, skill, tags? }` or `{ players: [...] }` |
 | PATCH | `/api/groups/:id/players/:pid` | `name`, `username`, `skill`, `elo`, `tags`; never `sittingOut` |
 | POST | `/api/groups/:id/players/:pid/elo` | `{ elo, reason? }`, logs an adjustment |
+| GET | `/api/groups/:id/players/:pid/profile` | derived profile; any member, archived players included |
 | DELETE | `/api/groups/:id/players/:pid` | archives the player; their history stays |
 | GET | `/api/groups/:id/matches` | the ordered rating log |
 | POST | `/api/groups/:id/matches` | `{ label?, teams, winner }`, 2–8 teams |
@@ -315,7 +341,7 @@ group is remembered per device too.
 | DELETE | `/api/groups/:id/invites/:inviteId` | revoke; owner |
 | GET | `/api/groups/:id/members` | people with access |
 | PATCH/DELETE | `/api/groups/:id/members/:userId` | role or removal; owner |
-| GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own |
+| GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own, plus the players their approved claim holds |
 | POST | `/api/groups/:id/player-requests` | `{ claim, note? }`; any member, viewers included |
 | POST | `/api/groups/:id/player-requests/:rid/approve` | applies the claim; editor |
 | DELETE | `/api/groups/:id/player-requests/:rid` | dismiss (editor) or cancel your own |
@@ -331,7 +357,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (180 tests):
+`bun test` runs these suites (193 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -339,6 +365,11 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   cross-group isolation, owner-only sharing, tag scoping and stripping,
   device-local sit-outs, read-only legacy rounds, and idempotent migration of a
   pre-groups workspace.
+- `tests/profile.test.ts` — the profile derivation (record, streaks, form, peak
+  and low elo, damage share, teammates with least-common and best duo, the
+  biggest-rival tie-break, three-team and random handling) and the squash fold
+  (summary plus window equals the whole log, repeated cuts compose, a corrupt
+  baseline is ignored, and a replay can rebuild the views a fold consumes).
 - `tests/elo.test.ts` — the scale, even and uneven matches, random inference,
   deterministic replay, edit/delete/reorder, K changes, squash behaviour and
   formula compatibility.
@@ -423,7 +454,9 @@ changing anything about sign-in.
 - Saved rounds are capped at the newest 60 per group, per device.
 - The server keeps the newest 1000 rating events per group; older ones are
   squashed into the anchors as described above, and a group's match list only
-  covers the kept window.
+  covers the kept window. Profiles fold a summary of the removed events first,
+  so their totals, teammates and rivals survive; a cut made before profiles
+  existed cannot be recovered and is reported as missing.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.
 - Live updates are revision-polled (~2.5 s while the tab is visible). There is
   no presence indicator, and simultaneous edits are last-write-wins.
