@@ -344,6 +344,24 @@ a {
 
 /* ── roster ───────────────────────────────────────────── */
 
+/* The roster keeps its own scroll on a tall window, so the builder stays in
+   view while a long list is browsed or dragged from. */
+.roster {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+}
+
+.roster .player-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
 .add-form {
   display: grid;
   gap: 8px;
@@ -1465,6 +1483,17 @@ button.generate {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Stacked, the roster is no longer a side rail: bound the list itself so
+     the page still scrolls normally around it. */
+  .roster {
+    position: static;
+    max-height: none;
+  }
+
+  .roster .player-list {
+    max-height: 55dvh;
+  }
+
   /* The generate bar floats within reach while the page scrolls. */
   body {
     padding-bottom: 88px;
@@ -1495,6 +1524,10 @@ button.generate {
 }
 
 @media (max-width: 560px) {
+  .roster .player-list {
+    max-height: 50dvh;
+  }
+
   .page {
     padding: 14px 16px 56px;
   }
