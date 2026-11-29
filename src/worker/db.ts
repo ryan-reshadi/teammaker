@@ -200,6 +200,30 @@ const schema = [
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, player_id)
   )`,
+  // Accounts, and the providers that vouch for them. An account's `user_sub`
+  // is the value every other table already keys on, so changing sign-in
+  // provider never moves a group, a player or a rating row.
+  `CREATE TABLE IF NOT EXISTS users (
+    user_sub TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_login_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_identities (
+    provider TEXT NOT NULL,
+    provider_sub TEXT NOT NULL,
+    user_sub TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, provider_sub)
+  )`,
+  `CREATE INDEX IF NOT EXISTS user_identities_user ON user_identities(user_sub)`,
+  `CREATE INDEX IF NOT EXISTS user_identities_email ON user_identities(email)`,
 ]
 
 export const REQUIRED_TABLES = [
@@ -219,6 +243,8 @@ export const REQUIRED_TABLES = [
   'group_rating_meta',
   'group_squashes',
   'group_player_profiles',
+  'users',
+  'user_identities',
 ] as const
 
 const TAG_COLUMN = `ALTER TABLE players ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`
@@ -331,6 +357,34 @@ const groupIndexes = [
   `CREATE INDEX IF NOT EXISTS rating_results_group ON rating_results(group_id, event_id)`,
 ]
 
+/**
+ * Gives every account that predates Google an identity row, so the same person
+ * keeps their groups after they switch. The internal id stays the account's
+ * Freebuff sub, which is what `owner_sub` / `user_sub` already hold.
+ *
+ * Both statements are idempotent: they run after the table guard on every cold
+ * start, in the same batch as the index creation that already happens.
+ */
+const backfill = [
+  `INSERT OR IGNORE INTO users (user_sub, name, email, email_verified, created_at, updated_at, last_login_at)
+   SELECT s, n, e, 0, t, t, NULL FROM (
+     SELECT owner_sub AS s, owner_name AS n, owner_email AS e, created_at AS t FROM groups
+     UNION ALL
+     SELECT user_sub, '', '', created_at FROM group_members
+     UNION ALL
+     SELECT owner_sub, '', '', created_at FROM players
+   )`,
+  // Accounts this app minted itself are Google identities already.
+  `INSERT OR IGNORE INTO user_identities (provider, provider_sub, user_sub, email, email_verified, created_at, last_seen_at)
+   SELECT 'freebuff', user_sub, user_sub, email, 0, created_at, updated_at
+   FROM users WHERE user_sub NOT LIKE 'google:%'`,
+]
+
+/** Idempotent: safe on every cold start, and exported so a test can run it. */
+export function backfillIdentities(db: Database): Promise<void> {
+  return db.batch(backfill.map((sql) => db.prepare(sql))).then(() => undefined)
+}
+
 const bootstrap = async (db: Database): Promise<void> => {
   // Read before writing: a remote database charges a write transaction (and a
   // lock on the primary) for every CREATE TABLE IF NOT EXISTS, while a local
@@ -341,6 +395,7 @@ const bootstrap = async (db: Database): Promise<void> => {
   }
   await ensureColumns(db)
   await db.batch(groupIndexes.map((sql) => db.prepare(sql)))
+  await backfillIdentities(db)
 }
 
 const ready = new WeakMap<Database, Promise<void>>()
