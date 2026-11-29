@@ -2134,12 +2134,12 @@ export function createApp(
       return c.json({ error: LOG_FULL_ERROR }, 400)
     sets.push('updated_at = ?')
     values.push(Date.now(), id, groupId)
-    await db.batch([
-      db
-        .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
-        .bind(...values),
-      bumpRev(db, groupId),
-    ])
+    // The revision is bumped once, after every write this request makes: a
+    // poller that reacts to a new revision must see the whole change, not half.
+    await db
+      .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
+      .bind(...values)
+      .run()
 
     if (adjusting) {
       // Room was made before the row update above.
@@ -2161,6 +2161,7 @@ export function createApp(
         )
         .run()
       const players = await recompute(db, groupId, position)
+      await bumpRev(db, groupId).run()
       return c.json({ player: players.find((entry) => entry.id === id) ?? null })
     }
 
@@ -2171,6 +2172,7 @@ export function createApp(
       .bind(id, groupId)
       .first<PlayerRow>()
     if (!row) return c.json({ error: 'Player not found.' }, 404)
+    await bumpRev(db, groupId).run()
     return c.json({
       player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id)),
     })

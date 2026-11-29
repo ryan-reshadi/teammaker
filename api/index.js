@@ -3241,20 +3241,19 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       return c.json({ error: LOG_FULL_ERROR }, 400);
     sets.push("updated_at = ?");
     values.push(Date.now(), id, groupId);
-    await db.batch([
-      db.prepare(`UPDATE players SET ${sets.join(", ")} WHERE id = ? AND group_id = ?`).bind(...values),
-      bumpRev(db, groupId)
-    ]);
+    await db.prepare(`UPDATE players SET ${sets.join(", ")} WHERE id = ? AND group_id = ?`).bind(...values).run();
     if (adjusting) {
       const position = await nextPosition(db, groupId);
       const now = Date.now();
       await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo: targetElo, reason }), now, now).run();
       const players = await recompute(db, groupId, position);
+      await bumpRev(db, groupId).run();
       return c.json({ player: players.find((entry) => entry.id === id) ?? null });
     }
     const row = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
     if (!row)
       return c.json({ error: "Player not found." }, 404);
+    await bumpRev(db, groupId).run();
     return c.json({
       player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id))
     });
