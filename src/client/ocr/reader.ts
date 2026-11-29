@@ -12,6 +12,32 @@ import { toImageData, type Bitmap, type Box } from './image'
 import type { TextLine } from './layout'
 import type { TextReader } from './pipeline'
 
+/**
+ * The OCR weights ship with this app, not PaddleOCR's public model CDN, so a
+ * scan never downloads executable data from a third party. Both files are
+ * PP-OCRv5 mobile, the pair the import panel was tuned against; another tier
+ * can still be requested through the options.
+ */
+const MODEL_ROOT = '/models'
+type ModelAsset = { name: string; url: string }
+const DEFAULT_MODELS: {
+  detection: Partial<Record<'PP-OCRv5' | 'PP-OCRv6', ModelAsset>>
+  recognition: Partial<Record<'PP-OCRv5' | 'PP-OCRv6', ModelAsset>>
+} = {
+  detection: {
+    'PP-OCRv5': {
+      name: 'PP-OCRv5_mobile_det',
+      url: `${MODEL_ROOT}/PP-OCRv5_mobile_det_onnx_infer.tar`,
+    },
+  },
+  recognition: {
+    'PP-OCRv5': {
+      name: 'PP-OCRv5_mobile_rec',
+      url: `${MODEL_ROOT}/PP-OCRv5_mobile_rec_onnx_infer.tar`,
+    },
+  },
+}
+
 /** `PaddleOCR.create` returns the in-process pipeline or a worker-backed one. */
 type Engine = {
   predict: (input: unknown) => Promise<
@@ -42,7 +68,9 @@ export type ReaderOptions = {
    * what ships. A wrong damage figure moves elo; a smaller download is not worth
    * it. The option stays so a new candidate can be gated without a code change.
    */
-  recognitionModel?: { name: string; url: string }
+  /** Points text detection at a different weights tarball. */
+  detectionModel?: ModelAsset
+  recognitionModel?: ModelAsset
   lang?: string
   onProgress?: (message: string) => void
 }
@@ -81,17 +109,26 @@ export class BrowserTextReader implements TextReader {
     if (this.engine) return this.engine
     if (this.loading) return this.loading
     this.options.onProgress?.('Loading the OCR engine…')
+    const version = this.options.ocrVersion ?? 'PP-OCRv5'
+    const detection = this.options.detectionModel ?? DEFAULT_MODELS.detection[version]
+    const recognition =
+      this.options.recognitionModel ?? DEFAULT_MODELS.recognition[version]
     const started = (
       PaddleOCR.create({
         lang: this.options.lang ?? 'en',
         ocrVersion: this.options.ocrVersion ?? 'PP-OCRv5',
         // The name selects the recogniser in the SDK's registry; the asset
-        // supplies the weights, which is the only supported way to swap the
-        // multilingual model for the English one.
-        ...(this.options.recognitionModel
+        // supplies the bytes, and both now come from this origin.
+        ...(detection
           ? {
-              textRecognitionModelName: this.options.recognitionModel.name,
-              textRecognitionModelAsset: { url: this.options.recognitionModel.url },
+              textDetectionModelName: detection.name,
+              textDetectionModelAsset: { url: detection.url },
+            }
+          : {}),
+        ...(recognition
+          ? {
+              textRecognitionModelName: recognition.name,
+              textRecognitionModelAsset: { url: recognition.url },
             }
           : {}),
         // WASM only. This is paired with the `onnxruntime-web/wasm` alias in
