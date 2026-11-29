@@ -99,10 +99,17 @@ let groupId = ''
 
 const originalFetch = globalThis.fetch
 
+/** The next request whose path ends this way fails, as a dropped link would. */
+let failNextOn: string | null = null
+
 /** Relative URLs resolve against the page origin, as they do in a browser. */
 function installFetchShim() {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), ORIGIN)
+    if (failNextOn && url.pathname.endsWith(failNextOn)) {
+      failNextOn = null
+      throw new TypeError('Failed to fetch')
+    }
     const request = new Request(url, init)
     const headers = new Headers(request.headers)
     headers.set('Sec-Fetch-Site', 'same-origin')
@@ -199,6 +206,38 @@ afterAll(async () => {
   await runtime.dispose()
   win.close()
 })
+
+test('a failed live reload is retried instead of reported as an update', async () => {
+  // A teammate's write bumps the revision the open tab polls.
+  const added = await asOwner(() =>
+    request(`/api/groups/${groupId}/players`, 'POST', {
+      players: [{ name: 'Linus', skill: 5 }],
+    }),
+  )
+  expect(added.status).toBe(201)
+  expect(text()).not.toContain('Linus')
+
+  // The reload that follows loses its connection: the tab must not claim to be
+  // up to date, and must not mark the revision as seen.
+  failNextOn = '/players'
+  await act(async () => {
+    win.dispatchEvent(new win.Event('focus'))
+  })
+  await waitFor(() => text().includes('Could not refresh'), 'the retry notice')
+  expect(text()).not.toContain('Updated from a teammate')
+  expect(text()).not.toContain('Linus')
+
+  // The next poll lands the change and says so.
+  await act(async () => {
+    win.dispatchEvent(new win.Event('focus'))
+  })
+  await waitFor(() => text().includes('Linus'), 'the reloaded roster')
+  await waitFor(
+    () => text().includes('Updated from a teammate'),
+    'the success notice',
+  )
+  expect(text()).not.toContain('Could not refresh')
+}, 20_000)
 
 test('a removed member loses the API and their open tab drops the shared roster', async () => {
   expect(text()).toContain('Ada')

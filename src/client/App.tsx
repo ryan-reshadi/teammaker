@@ -156,7 +156,7 @@ export function App() {
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [saved, setSaved] = useState('')
-  const [live, setLive] = useState('')
+  const [live, setLive] = useState<{ text: string; warn?: boolean } | null>(null)
   const [importable, setImportable] = useState<Player[]>([])
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
@@ -461,15 +461,17 @@ export function App() {
     if (response.ok && body?.group) setGroup(body.group)
   }, [remote, activeId])
 
-  const reloadWorkspace = useCallback(async () => {
-    if (!activeId) return
+  /** True only once the new data has landed; false leaves the tab behind. */
+  const reloadWorkspace = useCallback(async (): Promise<boolean> => {
+    if (!activeId) return false
     const loaded = await loadWorkspace(createStore(remote, activeId))
     // Live sync stays all-or-nothing: never mix a new roster with an old log.
-    if (loaded.failure) return
+    if (loaded.failure) return false
     if (loaded.players) setPlayers(loaded.players)
     if (loaded.matches) applyMatches(loaded.matches)
     await reloadGroup()
     await loadRequests(activeId)
+    return true
   }, [activeId, remote, reloadGroup, applyMatches, loadRequests])
 
   /** Membership can be revoked while the tab is open; drop what was shared. */
@@ -482,11 +484,15 @@ export function App() {
     setCollapsed([])
     setRequests([])
     setConnectedPlayers([])
-    setLive('')
+    setLive(null)
     setReady(true)
     setError('You no longer have access to this group.')
     await refreshGroups()
   }, [refreshGroups])
+
+  // A reload can outlive the tick that started it; the guard keeps a slow one
+  // from being restarted, so two responses never land out of order.
+  const refreshing = useRef(false)
 
   // Live sync: every content write bumps the group's rev, so one small poll is
   // enough to know when to reload the authoritative data.
@@ -496,6 +502,7 @@ export function App() {
     let known = group.rev
     const tick = async () => {
       if (document.visibilityState !== 'visible') return
+      if (refreshing.current) return
       try {
         const response = await fetch(
           `/api/groups/${encodeURIComponent(activeId)}/rev`,
@@ -509,12 +516,25 @@ export function App() {
         if (!response.ok) return
         const body = (await response.json()) as { rev: number }
         if (body.rev === known) return
-        known = body.rev
-        await reloadWorkspace()
-        if (!cancelled) {
-          setLive('Updated from a teammate')
-          window.setTimeout(() => setLive(''), 4000)
+        refreshing.current = true
+        let applied = false
+        try {
+          applied = await reloadWorkspace()
+        } catch {
+          applied = false
+        } finally {
+          refreshing.current = false
         }
+        if (cancelled) return
+        // A revision counts as seen only once its data has landed: a failed
+        // reload leaves it pending and says so until a retry succeeds.
+        if (!applied) {
+          setLive({ text: 'Could not refresh — retrying', warn: true })
+          return
+        }
+        known = body.rev
+        setLive({ text: 'Updated from a teammate' })
+        window.setTimeout(() => setLive(null), 4000)
       } catch {
         // A missed poll is harmless; the next one retries.
       }
@@ -529,7 +549,9 @@ export function App() {
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
-  }, [remote, activeId, group, reloadWorkspace, loseAccess])
+    // Keyed by the group, not by its object: reloading one replaces that object,
+    // and restarting here would cancel the notice the reload just earned.
+  }, [remote, activeId, group?.id, reloadWorkspace, loseAccess])
 
   // A guest who signs in can bring the roster from this device.
   useEffect(() => {
@@ -1163,7 +1185,11 @@ export function App() {
               Share
             </button>
           )}
-          {live && <span className="chip good">{live}</span>}
+          {live && (
+            <span className={live.warn ? 'chip warn' : 'chip good'}>
+              {live.text}
+            </span>
+          )}
           <span className={`chip${remote ? ' good' : ''}`}>
             {remote ? 'Synced' : 'This device only'}
           </span>

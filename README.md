@@ -143,9 +143,11 @@ incomplete sign-in configuration.
   once for import into the browser.
 - **Live updates** — while a group is open, a small revision poll notices when
   someone else edits the roster, tags, log or K, and reloads the authoritative
-  data. Open forms keep their draft; the new data lands behind them. If the
-  owner removes you from the group, the next poll drops its shared data and
-  tells you access was removed instead of leaving a stale roster on screen.
+  data. Open forms keep their draft; the new data lands behind them. A refresh
+  that fails is retried on the next poll and says the tab is behind until it
+  lands. If the owner removes you from the group, the next poll drops its shared
+  data and tells you access was removed instead of leaving a stale roster on
+  screen.
 
 ### Permissions
 
