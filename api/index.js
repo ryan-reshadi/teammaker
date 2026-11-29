@@ -1153,7 +1153,7 @@ var mapRound = (row) => {
 };
 
 // src/shared/text.ts
-var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 var cleanText = (value) => value.replace(UNSAFE_TEXT, "");
 
 // src/worker/groups.ts
@@ -1259,7 +1259,7 @@ async function loadGroupDetail(db, groupId, sub, origin) {
   const list = [
     {
       id: row.owner_sub,
-      name: row.owner_name || "Owner",
+      name: cleanText(row.owner_name || "") || "Owner",
       ...shareEmails ? { email: row.owner_email || undefined } : {},
       role: "owner",
       isYou: row.owner_sub === sub,
@@ -1269,7 +1269,7 @@ async function loadGroupDetail(db, groupId, sub, origin) {
       const invite = inviteRef(member, role === "owner" ? origin : undefined);
       return {
         id: member.user_sub,
-        name: member.display_name || "Member",
+        name: cleanText(member.display_name || "") || "Member",
         ...shareEmails ? { email: member.email || undefined } : {},
         role: member.role === "editor" ? "editor" : "viewer",
         isYou: member.user_sub === sub,
@@ -1287,7 +1287,7 @@ async function loadGroupDetail(db, groupId, sub, origin) {
     playerCount: row.player_count ?? 0,
     memberCount: list.length,
     updatedAt: row.updated_at,
-    ownerName: row.owner_name || "Owner",
+    ownerName: cleanText(row.owner_name || "") || "Owner",
     tags: await loadTags(db, groupId),
     members: list
   };
@@ -1325,7 +1325,7 @@ async function createGroup(db, user, name) {
   const now = Date.now();
   const id = crypto.randomUUID();
   await db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, user.name ?? "", readEmail(user.email) ?? "", name, DEFAULT_K_FACTOR, now, now).run();
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, cleanText(user.name ?? ""), readEmail(user.email) ?? "", name, DEFAULT_K_FACTOR, now, now).run();
   return {
     id,
     name,
@@ -1385,7 +1385,7 @@ async function ensureGroupForUser(db, user) {
   const statements = [
     db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
-         ON CONFLICT(id) DO NOTHING`).bind(groupId, user.sub, user.name ?? "", readEmail(user.email) ?? "", "My roster", kFactor, now, now)
+         ON CONFLICT(id) DO NOTHING`).bind(groupId, user.sub, cleanText(user.name ?? ""), readEmail(user.email) ?? "", "My roster", kFactor, now, now)
   ];
   let sort = 0;
   for (const roleId of ROLE_IDS) {
@@ -1566,9 +1566,11 @@ var DEV_SECURITY_HEADERS = {
 // src/worker/limit.ts
 var buckets = new Map;
 var MAX_BUCKETS = 4096;
-function clientKey(request) {
-  const forwarded = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for") ?? "";
-  return forwarded.split(",").pop().trim() || "local";
+var hostPlatform = (env) => env.ASSETS ? "cloudflare" : "vercel";
+function clientKey(request, host = "vercel") {
+  const header = host === "cloudflare" ? request.headers.get("cf-connecting-ip") : request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for");
+  const address = header?.split(",").pop()?.trim().slice(0, 64);
+  return address || "local";
 }
 function allowRequest(key, limit, windowMs = 60000, now = Date.now()) {
   let bucket = buckets.get(key);
@@ -1828,7 +1830,7 @@ var mapRequest = (row, sub, origin) => {
     username: row.username,
     email: row.email,
     note: row.note,
-    requesterName: row.requester_name || "Member",
+    requesterName: cleanText(row.requester_name) || "Member",
     isYou: row.requester_sub === sub,
     createdAt: row.created_at,
     ...joinedVia ? { joinedVia } : {}
@@ -1860,7 +1862,7 @@ async function filePlayerRequest(db, groupId, user, draft, at, inviteId = null) 
     request: {
       id,
       statement: db.prepare(`INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).bind(id, groupId, user.sub, user.name ?? "", draft.email, draft.claim.kind, draft.claim.kind === "link" ? draft.claim.playerId : null, draft.claim.kind === "create" ? draft.claim.name : null, draft.claim.kind === "create" ? draft.claim.username : null, draft.note, inviteId, at, at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).bind(id, groupId, user.sub, cleanText(user.name ?? ""), draft.email, draft.claim.kind, draft.claim.kind === "link" ? draft.claim.playerId : null, draft.claim.kind === "create" ? draft.claim.name : null, draft.claim.kind === "create" ? draft.claim.username : null, draft.note, inviteId, at, at)
     }
   };
 }
@@ -2055,7 +2057,7 @@ async function matchViews(db, groupId) {
         updatedAt: event.updatedAt,
         playerId: event.payload.playerId,
         name: row?.name ?? "",
-        reason: event.payload.reason,
+        reason: cleanText(event.payload.reason),
         eloBefore: row?.elo_before ?? event.payload.elo,
         eloAfter: row?.elo_after ?? event.payload.elo,
         delta: row?.delta ?? 0
@@ -2112,7 +2114,7 @@ function createApp(authenticate = currentUser) {
     onError: (c) => c.json({ error: "Request is too large." }, 413)
   }));
   app.use("/api/health", async (c, next) => {
-    if (!allowRequest(`health:${clientKey(c.req.raw)}`, 120, 60000)) {
+    if (!allowRequest(`health:${clientKey(c.req.raw, hostPlatform(c.env))}`, 120, 60000)) {
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests. Please try again shortly." }, 429);
     }
@@ -2143,7 +2145,7 @@ function createApp(authenticate = currentUser) {
   }));
   const guard = groupGuard(authenticate);
   app.use("/api/invites/:token", async (c, next) => {
-    if (!allowRequest(`invite:${clientKey(c.req.raw)}`, 120, 60000)) {
+    if (!allowRequest(`invite:${clientKey(c.req.raw, hostPlatform(c.env))}`, 120, 60000)) {
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests. Please try again shortly." }, 429);
     }
@@ -2191,7 +2193,7 @@ function createApp(authenticate = currentUser) {
       email: user.email
     });
     if (user.name)
-      await db.prepare("UPDATE group_members SET display_name = ?, updated_at = ? WHERE user_sub = ? AND display_name <> ?").bind(user.name, Date.now(), user.sub, user.name).run();
+      await db.prepare("UPDATE group_members SET display_name = ?, updated_at = ? WHERE user_sub = ? AND display_name <> ?").bind(cleanText(user.name ?? ""), Date.now(), user.sub, cleanText(user.name ?? "")).run();
     const email = readEmail(user.email);
     if (email)
       await db.batch([
@@ -2444,7 +2446,7 @@ function createApp(authenticate = currentUser) {
         return c.json({ error: "That group is full." }, 400);
       statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, user.name ?? "", readEmail(user.email) ?? "", invite.id, now, now));
+             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, cleanText(user.name ?? ""), readEmail(user.email) ?? "", invite.id, now, now));
     }
     let requestId = null;
     if (draft) {
@@ -2760,9 +2762,9 @@ function createApp(authenticate = currentUser) {
     const elo = readElo(record.elo);
     if (elo === null)
       return c.json({ error: "Elo is a whole number from 100 to 1000." }, 400);
-    if (record.reason !== undefined && (typeof record.reason !== "string" || record.reason.trim().length > MAX_REASON))
+    if (record.reason !== undefined && (typeof record.reason !== "string" || cleanText(record.reason.trim()).length > MAX_REASON))
       return c.json({ error: "That reason is too long." }, 400);
-    const reason = typeof record.reason === "string" && record.reason.trim() ? record.reason.trim() : "Manual elo edit";
+    const reason = typeof record.reason === "string" && cleanText(record.reason.trim()) ? cleanText(record.reason.trim()) : "Manual elo edit";
     const db = c.get("db");
     const groupId = c.get("groupId");
     const id = c.req.param("playerId");
