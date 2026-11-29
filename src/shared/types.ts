@@ -161,7 +161,7 @@ export type Round = {
 
 export type Session = {
   user: { sub: string; name?: string; email?: string } | null
-  mode: 'local' | 'freebuff' | 'setup'
+  mode: 'local' | 'google' | 'freebuff' | 'setup'
   database: boolean
   /**
    * A signed-out visitor who arrived on an invite link: they read the named

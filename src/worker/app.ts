@@ -30,7 +30,12 @@ import {
 import { viewsFromOutcomes } from '../shared/profile'
 import { normalizeTags, ROLE_IDS } from '../shared/roles'
 import type { GroupPlayerRequest, GroupRole, Player } from '../shared/types'
-import { appOrigin, currentUser, isLocalPreview } from './auth'
+import { appOrigin, authMode, currentUser, isLocalPreview } from './auth'
+import {
+  defaultGoogleDeps,
+  registerGoogleRoutes,
+  type GoogleDeps,
+} from './google'
 import {
   ensureSchema,
   mapPlayer,
@@ -78,6 +83,7 @@ import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 import { cleanText } from '../shared/text'
 import { allowRequest, clientKey, hostPlatform } from './limit'
+import { refreshSession } from './session'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -1083,8 +1089,14 @@ async function trackedIdsExist(
   return rows.results.length === new Set(ids).size
 }
 
-/** Tests inject identities; production uses the SDK. */
-export function createApp(authenticate: Authenticate = currentUser) {
+/**
+ * Tests inject identities and the Google token exchange; production uses the
+ * real SDK session and the real Google endpoints.
+ */
+export function createApp(
+  authenticate: Authenticate = currentUser,
+  google: GoogleDeps = defaultGoogleDeps,
+) {
   const app = new Hono<AppContext>()
 
   app.use('*', async (c, next) => {
@@ -1154,17 +1166,24 @@ export function createApp(authenticate: Authenticate = currentUser) {
       const invite = await loadInvite(c.env.DB, token)
       if (invite) guest = { groupId: invite.groupId, name: invite.name }
     }
+    // Opening the app is where a day-old session is refreshed, so an active
+    // visitor's 30-day cookie never lapses underneath them.
+    const origin = appOrigin(c.req.raw, c.env) ?? ''
+    const refreshed = await refreshSession(
+      c.req.raw,
+      c.env,
+      origin.startsWith('https:'),
+    )
+    if (refreshed) c.header('Set-Cookie', refreshed)
     return c.json({
       user,
-      mode: isLocalPreview(c.req.raw, c.env)
-        ? 'local'
-        : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN
-          ? 'freebuff'
-          : 'setup',
+      mode: authMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
       guest,
     })
   })
+
+  registerGoogleRoutes(app, google)
 
   /** The invite a guest presents, checked against the group being read. */
   const resolveGuest: GuestResolver = async (request, db, groupId) => {
