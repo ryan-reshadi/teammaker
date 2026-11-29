@@ -68,7 +68,7 @@ import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 import { cleanText } from '../shared/text'
-import { allowRequest, clientKey } from './limit'
+import { allowRequest, clientKey, hostPlatform } from './limit'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -1078,7 +1078,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
   )
 
   app.use('/api/health', async (c, next) => {
-    if (!allowRequest(`health:${clientKey(c.req.raw)}`, 120, 60_000)) {
+    if (!allowRequest(`health:${clientKey(c.req.raw, hostPlatform(c.env))}`, 120, 60_000)) {
       c.header('Retry-After', '60')
       return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
     }
@@ -1130,7 +1130,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
   // A token holder may see which group and role a link is for before signing
   // in: the 32-byte token is the credential. Accepting still needs an account.
   app.use('/api/invites/:token', async (c, next) => {
-    if (!allowRequest(`invite:${clientKey(c.req.raw)}`, 120, 60_000)) {
+    if (!allowRequest(`invite:${clientKey(c.req.raw, hostPlatform(c.env))}`, 120, 60_000)) {
       c.header('Retry-After', '60')
       return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
     }

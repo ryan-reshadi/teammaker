@@ -12,18 +12,36 @@ const buckets = new Map<string, Bucket>()
 /** Enough for the unauthenticated keys a busy hour can produce. */
 const MAX_BUCKETS = 4096
 
+/** The host that terminates the connection and writes the address header. */
+export type HostPlatform = 'cloudflare' | 'vercel'
+
+/**
+ * Workers carry an `ASSETS` binding; the Node/Vercel host does not. The
+ * platform decides which header is trusted, because each host overwrites only
+ * its own address header and passes the other platform's through untouched.
+ */
+export const hostPlatform = (env: { ASSETS?: unknown }): HostPlatform =>
+  env.ASSETS ? 'cloudflare' : 'vercel'
+
 /** The caller's address, as the host reports it; loopback/local share one key. */
-export function clientKey(request: Request): string {
-  // Cloudflare and Vercel each set an authoritative address header. A
-  // generic forwarded chain only names the nearest hop last, so a caller
-  // cannot pick its own key by prepending a value.
-  const forwarded =
-    request.headers.get('cf-connecting-ip') ??
-    request.headers.get('x-vercel-forwarded-for') ??
-    request.headers.get('x-real-ip') ??
-    request.headers.get('x-forwarded-for') ??
-    ''
-  return forwarded.split(',').pop()!.trim() || 'local'
+export function clientKey(
+  request: Request,
+  host: HostPlatform = 'vercel',
+): string {
+  // Every host below overwrites the header it sets, so a client cannot choose
+  // its own key. It must be that host's header, though: a Vercel request can
+  // carry a forged `cf-connecting-ip`, and a Worker request a forged
+  // `x-vercel-forwarded-for`. Reading both would reopen the rotation bypass.
+  const header =
+    host === 'cloudflare'
+      ? request.headers.get('cf-connecting-ip')
+      : (request.headers.get('x-vercel-forwarded-for') ??
+        request.headers.get('x-real-ip') ??
+        request.headers.get('x-forwarded-for'))
+  // A chain still ends with the hop the host added, so a prepended value is
+  // never the key. The slice keeps an oversized header out of the bucket map.
+  const address = header?.split(',').pop()?.trim().slice(0, 64)
+  return address || 'local'
 }
 
 /**
