@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { spreadFromSums, teamSizeHint, teamSizePercent } from '../../shared/balance'
 import type { Round } from '../../shared/types'
 import { teamColor } from '../colors'
@@ -16,6 +17,7 @@ const formatWhen = (timestamp: number) =>
   })
 
 export function History({ rounds, onRemove }: Props) {
+  const [open, setOpen] = useState(true)
   return (
     <section className="panel history" aria-labelledby="history-title">
       <div className="panel-head">
@@ -27,8 +29,21 @@ export function History({ rounds, onRemove }: Props) {
               : 'Nothing saved yet'}
           </p>
         </div>
+        <button
+          type="button"
+          className="quiet history-toggle"
+          aria-expanded={open}
+          aria-controls="history-body"
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? 'Collapse' : 'Expand'}
+          <span className="history-caret" aria-hidden="true">
+            {open ? '▴' : '▾'}
+          </span>
+        </button>
       </div>
 
+      <div id="history-body" hidden={!open}>
       {rounds.length === 0 ? (
         <p className="empty-state">
           Save a round you like and it lands here as a snapshot of the teams and
@@ -121,6 +136,7 @@ export function History({ rounds, onRemove }: Props) {
           })}
         </ul>
       )}
+      </div>
     </section>
   )
 }
