@@ -689,6 +689,7 @@ export function viewsFromOutcomes(
             eloBefore: result?.eloBefore ?? 0,
             eloAfter: result?.eloAfter ?? 0,
             delta: result?.delta ?? 0,
+            breakdown: result?.breakdown,
           }
         }),
       })),

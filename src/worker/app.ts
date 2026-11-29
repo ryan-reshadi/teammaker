@@ -924,6 +924,39 @@ async function matchViews(
     rows.results.map((row) => [`${row.event_id}|${row.slot}`, row]),
   )
 
+  const kFactor = await getKFactor(db, groupId)
+  const legacyK = await getLegacyK(db, groupId, kFactor)
+  // The breakdown is not stored, so rebuild it from the ratings each event
+  // started with. The terms do not depend on K, but replaying the per-player K
+  // (including the old provisional window) keeps the halves adding up to the
+  // delta already recorded on the row.
+  const priorMatches = new Map<string, number>()
+  const rated = new Map<string, MatchResult>()
+  for (const event of events) {
+    if (event.kind !== 'match') continue
+    const ratings = new Map<string, number>()
+    event.payload.teams.forEach((team, teamIndex) =>
+      team.players.forEach((player, slot) => {
+        if (!player.tracked) return
+        const row = results.get(`${event.id}|${teamIndex}:${slot}`)
+        if (row) ratings.set(player.id, row.elo_before)
+      }),
+    )
+    const formula = eventFormula(event.payload)
+    const eventK =
+      formula !== 1 && isKFactor(event.payload.k) ? event.payload.k : legacyK
+    const { result } = rateMatch(event.payload, ratings, eventK, {
+      formula,
+      priorMatches,
+    })
+    rated.set(event.id, result)
+    if (result.teams.length === 0) continue
+    const seen = new Set<string>()
+    for (const team of event.payload.teams)
+      for (const player of team.players) if (player.tracked) seen.add(player.id)
+    for (const id of seen) priorMatches.set(id, (priorMatches.get(id) ?? 0) + 1)
+  }
+
   return events.map((event): RatingEventView => {
     if (event.kind === 'adjust') {
       const row = results.get(`${event.id}|0`)
@@ -953,6 +986,8 @@ async function matchViews(
           eloBefore: row?.elo_before ?? 0,
           eloAfter: row?.elo_after ?? 0,
           delta: row?.delta ?? 0,
+          breakdown: rated.get(event.id)?.teams[teamIndex]?.players[slot]
+            ?.breakdown,
         }
       }),
     }))

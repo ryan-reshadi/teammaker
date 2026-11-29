@@ -54,6 +54,9 @@ const formatWhen = (timestamp: number) =>
   })
 
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`)
+/** One decimal place with a sign, so the two halves of a delta read as elo. */
+const term = (value: number) =>
+  `${value >= 0 ? '+' : '-'}${Math.abs(value).toFixed(1)}`
 
 export function Matches({
   players,
@@ -580,6 +583,18 @@ export function Matches({
                               <span className={player.delta >= 0 ? 'good' : 'bad'}>
                                 {player.tracked ? signed(player.delta) : '—'}
                               </span>
+                              {player.breakdown && (
+                                <span
+                                  className="match-detail-breakdown"
+                                  title={`K ${player.breakdown.k}: elo is K × (result + performance), rounded.`}
+                                >
+                                  expected win{' '}
+                                  {Math.round(player.breakdown.winShare * 100)}% · result{' '}
+                                  {term(player.breakdown.result * player.breakdown.k)} ·
+                                  performance{' '}
+                                  {term(player.breakdown.performance * player.breakdown.k)}
+                                </span>
+                              )}
                             </li>
                           ))}
                         </ul>

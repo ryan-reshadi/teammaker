@@ -212,6 +212,18 @@ export type MatchInput = {
   k?: number
 }
 
+/** The halves of one player's update, before K, so a delta can explain itself. */
+export type MatchBreakdown = {
+  /** The team's expected win share going in, 0 to 1. */
+  winShare: number
+  /** outcome - winShare: the result half of the update, before K. */
+  result: number
+  /** The performance half of the update, before K. */
+  performance: number
+  /** The K this player's update was rated with. */
+  k: number
+}
+
 export type MatchPlayerResult = {
   /** Roster id for a tracked player, null for a random. */
   id: string | null
@@ -519,9 +531,9 @@ export function rateMatch(
           usesProvisionalK(formula) && player.tracked
             ? provisionalK(kFactor, priorMatches?.get(player.id) ?? 0)
             : kFactor
-        const delta = Math.round(
-          playerK * (outcome - expected[index]! + PERFORMANCE_WEIGHT * performance),
-        )
+        const resultTerm = outcome - expected[index]!
+        const performanceTerm = PERFORMANCE_WEIGHT * performance
+        const delta = Math.round(playerK * (resultTerm + performanceTerm))
         const after = player.tracked ? clampElo(before + delta) : before
         if (player.tracked) updates.set(player.id, after)
         return {

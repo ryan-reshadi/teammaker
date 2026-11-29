@@ -1736,6 +1736,13 @@ button.generate {
   text-align: right;
 }
 
+.match-detail-breakdown {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
 .match-row-actions {
   display: flex;
   gap: 10px;

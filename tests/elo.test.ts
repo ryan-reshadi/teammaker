@@ -93,6 +93,25 @@ describe('a single match', () => {
     expect(result.teams[0]!.players[0]!.delta).toBe(16)
   })
 
+  test('the breakdown splits a delta into its result and performance halves', () => {
+    const { input, ratings } = match(
+      [
+        [{ elo: 466, damage: 339 }],
+        [{ elo: 651, damage: 781 }],
+      ],
+      1,
+    )
+    const { result } = rateMatch(input, ratings, 32)
+    const loss = result.teams[0]!.players[0]!
+    expect(loss.delta).toBe(-18)
+    expect(loss.breakdown?.winShare).toBeCloseTo(0.25637, 4)
+    expect(loss.breakdown?.result).toBeCloseTo(-0.25637, 4)
+    expect(loss.breakdown?.performance).toBeCloseTo(-0.31947, 4)
+    expect(loss.breakdown?.k).toBe(32)
+    const parts = loss.breakdown!
+    expect(Math.round(parts.k * (parts.result + parts.performance))).toBe(loss.delta)
+  })
+
   test('the top performer on the losing team nets close to nothing', () => {
     const { input, ratings } = match([
       [
