@@ -424,6 +424,8 @@ async function loadPlayers(
   db: Database,
   groupId: string,
   allowedTags: readonly string[],
+  /** Viewers read the roster without the addresses connected to it. */
+  includeEmails = true,
 ): Promise<Player[]> {
   const result = await db
     .prepare(
@@ -431,7 +433,9 @@ async function loadPlayers(
     )
     .bind(groupId)
     .all<PlayerRow>()
-  const emails = await loadEmailMap(db, groupId)
+  const emails = includeEmails
+    ? await loadEmailMap(db, groupId)
+    : new Map<string, string[]>()
   return result.results.map((row) =>
     mapPlayer(row, allowedTags, emails.get(row.id) ?? []),
   )
@@ -1837,7 +1841,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const tags = (await loadTags(db, groupId)).map((tag) => tag.id)
-    return c.json({ players: await loadPlayers(db, groupId, tags) })
+    return c.json({
+      players: await loadPlayers(db, groupId, tags, c.get('role') !== 'viewer'),
+    })
   })
 
   app.post('/api/groups/:groupId/players', async (c) => {

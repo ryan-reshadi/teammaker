@@ -820,6 +820,14 @@ test('emails are editor-managed, several per player, and viewers can only ask', 
     'a@example.test',
   ])
 
+  // A viewer sees the roster but not the addresses connected to it.
+  const viewerRoster = (await (
+    await call(base(group, '/players'), 'email-viewer')
+  ).json()) as { players: { emails: string[] }[] }
+  expect(
+    viewerRoster.players.every((player) => player.emails.length === 0),
+  ).toBe(true)
+
   // Disconnecting frees the address.
   expect(
     (
