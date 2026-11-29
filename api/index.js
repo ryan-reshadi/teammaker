@@ -1542,7 +1542,7 @@ async function foldProfileBaselines(db, groupId, events, at) {
 var SECURITY_HEADERS = {
   "Content-Security-Policy": [
     "default-src 'self'",
-    "script-src 'self' 'wasm-unsafe-eval'",
+    "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
@@ -1560,7 +1560,7 @@ var SECURITY_HEADERS = {
 };
 var DEV_SECURITY_HEADERS = {
   ...SECURITY_HEADERS,
-  "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'wasm-unsafe-eval'", "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'").replace("connect-src 'self' data:", "connect-src 'self' data: ws://127.0.0.1:* ws://localhost:*")
+  "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'").replace("connect-src 'self' data:", "connect-src 'self' data: ws://127.0.0.1:* ws://localhost:*")
 };
 
 // src/worker/limit.ts
