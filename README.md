@@ -165,8 +165,13 @@ the owner is handed the link again, an editor sees which role and when, and a vi
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
 on any mutation. Client role state is display only. All mutations are
 same-origin checked, and responses are `Cache-Control: private, no-store`. Every
-response also carries a strict CSP with `frame-ancestors 'none'`, nosniff, a
-same-origin referrer policy and a permissions policy. Connected player emails
+response also carries a CSP with `frame-ancestors 'none'`, nosniff, a
+same-origin referrer policy and a permissions policy. The policy keeps every
+source same-origin except two OCR needs: `script-src` also allows
+`'unsafe-eval'`, because PaddleOCR's SDK builds named error constructors with
+`new Function` at import, and `connect-src` also allows `data:`, because ONNX
+Runtime fetches its bundled wasm through a data URL. The app itself never
+evaluates a string, and no third-party origin is allowed. Connected player emails
 are editorial data: owners and editors see them on the roster, a viewer gets
 the players without the addresses. The unauthenticated health and invite
 reads, and the log-replaying profile and match reads, are rate-limited per
@@ -433,7 +438,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (240 tests):
+`bun test` runs these suites (242 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
@@ -467,7 +472,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/app.test.ts` — the real API against Miniflare D1: group-scoped CRUD,
   tags, match replay, squash, archived players, isolation and refusals.
 - `tests/limit.test.ts` / `tests/joinRoute.test.ts` — the fixed-window limiter
-  and the join-token shape that keeps `/join/…` from rewriting an API path.
+  (keyed by the host's own address header) and the join-token shape that keeps `/join/…` from rewriting an API path.
 - `tests/libsql.test.ts` — the production libSQL adapter against Bun SQLite:
   schema up/down migration, groups, tags, legacy events and squash.
 - `tests/rivals-browser.test.tsx` — the real import panel in a DOM, submitting
@@ -482,7 +487,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   chips.
 - Plus `tests/history.test.ts`, `bench.test.ts`, `rematch.test.ts`,
   `rivals.test.ts`, `rivals-layout.test.ts`, `presentation.test.ts`,
-  `pairRules.test.ts`, `store.test.ts` and `body-limit.test.ts`.
+  `text.test.ts`, `pairRules.test.ts`, `store.test.ts` and `body-limit.test.ts`.
 
 `bun run typecheck`, `bun test` and `bun run build` are the pre-deploy checks.
 `bun run build:api` regenerates the committed `api/index.js` Vercel bundle.
