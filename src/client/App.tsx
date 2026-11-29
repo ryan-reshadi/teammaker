@@ -32,6 +32,7 @@ import {
   type BuilderMode,
 } from './customTeams'
 import { usePlayerDrag } from './playerDrag'
+import { DropDock } from './components/DropDock'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
@@ -1057,6 +1058,9 @@ export function App() {
         >
           {drag.drag.name}
         </div>
+      )}
+      {drag.drag && builderMode === 'custom' && (
+        <DropDock teamCount={teamCount} target={drag.target} />
       )}
       <p className="sr-only" role="status">
         {dragNotice}

@@ -658,6 +658,73 @@ body.dragging-player {
   will-change: transform;
 }
 
+/* The stacked layout puts the teams below the roster, so a drag that starts in
+   the player list gets a fixed dock of drop zones instead. Wide screens keep
+   using the team columns, which are always on screen. */
+.drop-dock {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .drop-dock {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 30;
+    display: grid;
+    gap: 7px;
+    padding: 10px 12px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    background: color-mix(in oklab, var(--card) 94%, transparent);
+    box-shadow: 0 18px 40px -18px rgba(29, 28, 25, 0.55);
+  }
+
+  .drop-dock-label {
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .drop-dock-zones {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+    gap: 6px;
+  }
+
+  .drop-dock-zone {
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    padding: 4px;
+    border: 1px dashed
+      color-mix(in oklab, var(--team-color, var(--line-strong)) 45%, var(--line));
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--team-color, #fffefa) 6%, #fffefa);
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .drop-dock-zone.bench {
+    --team-color: var(--line-strong);
+  }
+
+  .drop-dock-zone.active {
+    border-style: solid;
+    border-color: var(--team-color, var(--accent));
+    background: color-mix(
+      in oklab,
+      var(--team-color, var(--accent)) 14%,
+      #fffefa
+    );
+    box-shadow: 0 0 0 2px
+      color-mix(in oklab, var(--team-color, var(--accent)) 18%, transparent);
+  }
+}
+
 .compact-name .player-name-text {
   flex: 1 1 auto;
   min-width: 0;

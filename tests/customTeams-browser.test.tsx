@@ -4,8 +4,10 @@ import type { ReactElement } from 'react'
 import type { GroupTag, Player, RoundConfig } from '../src/shared/types'
 
 /**
- * The custom-team surface in a DOM: what a saved custom round records on the
- * bench. The real Build component drives it.
+ * The custom-team surface in a DOM. Two interactions only exist in the browser
+ * layer: what a saved custom round records on the bench, and the fixed drop dock
+ * that makes dragging work when the phone layout stacks the teams below the
+ * roster. Both are driven through the real components.
  */
 
 const win = new Window({ url: 'http://custom-teams.test/' })
@@ -38,6 +40,7 @@ const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { Build } = await import('../src/client/components/Build')
+const { DropDock } = await import('../src/client/components/DropDock')
 
 afterAll(() => {
   win.close()
@@ -112,6 +115,37 @@ test('saving a custom round puts players left off a team on the bench', async ()
   // Bo was never placed and Cy is sitting out: both are off the teams, so both
   // must count as benched for the fairness history.
   expect([...config.benchedIds].sort()).toEqual(['b', 'c'])
+
+  await act(async () => {
+    root.unmount()
+  })
+  host.remove()
+})
+
+test('the phone drop dock offers every team plus the bench and highlights the target', async () => {
+  const { host, root } = await mount(
+    React.createElement(DropDock, {
+      teamCount: 3,
+      target: { kind: 'team', teamIndex: 1 },
+    }),
+  )
+
+  const zones = Array.from(host.querySelectorAll('[data-drop-kind]'))
+  expect(zones.map((zone) => zone.getAttribute('data-drop-kind'))).toEqual([
+    'team',
+    'team',
+    'team',
+    'roster',
+  ])
+  expect(zones.map((zone) => zone.getAttribute('data-team-index'))).toEqual([
+    '0',
+    '1',
+    '2',
+    null,
+  ])
+  expect(zones[1]?.className).toContain('active')
+  expect(zones[0]?.className).not.toContain('active')
+  expect(zones[3]?.className).not.toContain('active')
 
   await act(async () => {
     root.unmount()

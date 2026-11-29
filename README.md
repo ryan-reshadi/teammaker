@@ -90,8 +90,10 @@ incomplete sign-in configuration.
 - **Custom teams** — switch the builder from **Balanced** to **Custom** to build
   a split by hand. Drag a player from the roster by its grip onto a team, or use
   the team menu on the placard for tap and keyboard assignment; teams also have
-  a remove button and dropping back on the roster unassigns. Custom columns show
-  the same live elo sum, size weighting, win odds, spread and role coverage as a
+  a remove button and dropping back on the roster unassigns. When the layout
+  stacks on a narrow screen, a drag opens a fixed dock with every team and the
+  bench, so the teams below the roster stay reachable. Custom columns show the
+  same live elo sum, size weighting, win odds, spread and role coverage as a
   generated split, and can be saved as a round. Empty columns are not teams, so
   they do not change the even share or inflate the spread, and everyone left
   off a team is saved on the bench. The draft lives for this session only:
@@ -408,7 +410,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (232 tests):
+`bun test` runs these suites (233 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -428,11 +430,12 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   capped searches, wider shapes and their ranking, pair rules, tag coverage
   ranking and sit-out suggestions.
 - `tests/customTeams.test.ts` — manual assignment and moving between teams,
-  team-count resizing, roster/sit-out reconciliation, and the live custom stats
+  team-count resizing, roster/sit-out reconciliation, the live custom stats
   against the same size weighting and odds the solver uses, and empty columns
   neither inflating the spread nor hiding unassigned bench players.
 - `tests/customTeams-browser.test.tsx` — the real custom-team components in a
-  DOM: a saved round records unassigned players on the bench.
+  DOM: a saved round records unassigned players on the bench, and the phone drop
+  dock offers every team and the bench while highlighting the drop target.
 - `tests/rosterView.test.ts` — full-roster field/density/sort preferences,
   custom-order reconciliation and the rank, elo, name and custom orderings.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage
