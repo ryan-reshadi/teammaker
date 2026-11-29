@@ -67,6 +67,7 @@ import {
 import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './guard'
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
+import { cleanText } from '../shared/text'
 import { allowRequest, clientKey } from './limit'
 
 const ROSTER_LIMIT = 200
@@ -80,7 +81,7 @@ const MATCH_ERROR =
 
 const readName = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
-  const name = value.trim()
+  const name = cleanText(value.trim())
   return name.length >= 1 && name.length <= 40 ? name : null
 }
 
@@ -89,7 +90,7 @@ const MAX_USERNAME = 32
 /** An optional handle: empty clears it, absent leaves it as it is. */
 const readUsername = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
-  const username = value.trim()
+  const username = cleanText(value.trim())
   return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username)
     ? username
     : null
@@ -245,7 +246,7 @@ function readMatchInput(value: unknown): MatchInput | null {
     record.label === undefined
       ? ''
       : typeof record.label === 'string' && record.label.trim().length <= MAX_LABEL
-        ? record.label.trim()
+        ? cleanText(record.label.trim())
         : null
   if (label === null) return null
   if (

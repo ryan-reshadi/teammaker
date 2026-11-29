@@ -8,6 +8,7 @@ import type {
   GroupTag,
   InviteRef,
 } from '../shared/types'
+import { cleanText } from '../shared/text'
 import type { Database, Statement } from './db'
 
 export const MAX_GROUPS = 25
@@ -78,27 +79,27 @@ export const readEmail = (value: unknown): string | null => {
 export const readNote = (value: unknown): string | null => {
   if (value === undefined) return ''
   if (typeof value !== 'string') return null
-  const note = value.trim().replace(/\s+/g, ' ')
+  const note = cleanText(value.trim()).replace(/\s+/g, ' ')
   return note.length <= MAX_REQUEST_NOTE ? note : null
 }
 
 export const readGroupName = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
-  const name = value.trim()
+  const name = cleanText(value.trim())
   return name.length >= 1 && name.length <= MAX_GROUP_NAME ? name : null
 }
 
 /** Tag labels are free text within a small bound; ids are generated. */
 export const readTagLabel = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
-  const label = value.trim().replace(/\s+/g, ' ')
+  const label = cleanText(value.trim()).replace(/\s+/g, ' ')
   return label.length >= 1 && label.length <= MAX_TAG_LABEL ? label : null
 }
 
 export const readTagShort = (value: unknown): string | null => {
   if (value === undefined) return ''
   if (typeof value !== 'string') return null
-  const short = value.trim()
+  const short = cleanText(value.trim())
   return short.length <= MAX_TAG_SHORT && !/[\u0000-\u001f\u007f]/.test(short)
     ? short
     : null

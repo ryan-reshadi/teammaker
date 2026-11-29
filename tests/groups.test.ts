@@ -1207,3 +1207,19 @@ test('an editor cannot approve their own player request', async () => {
     ).status,
   ).toBe(200)
 })
+
+test('control and bidi characters are stripped from labels', async () => {
+  const group = await createGroup('clean-owner')
+  const created = await call(base(group, '/players'), 'clean-owner', 'POST', {
+    name: 'Ada\u202e\nAdmin',
+    skill: 5,
+  })
+  expect(created.status).toBe(201)
+  const { players } = (await created.json()) as { players: { name: string }[] }
+  expect(players[0]!.name).toBe('AdaAdmin')
+
+  const tag = await call(base(group, '/tags'), 'clean-owner', 'POST', {
+    label: 'DPS\u200e',
+  })
+  expect(((await tag.json()) as { tag: { label: string } }).tag.label).toBe('DPS')
+})
