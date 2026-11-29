@@ -80,6 +80,9 @@ incomplete sign-in configuration.
   counts: a team's total is scaled by 5% per player above an even share (and
   5% less per player below it), so the bigger team is weighted higher and the
   spread, tolerance and win odds all measure that effective strength.
+  Generated teams normally stay within one player of an even share, but a
+  lopsided shape such as 2 v 5 is generated too when it is the only split that
+  fits the tolerance, and it always appears after the even-sized splits.
   **Pair rules** keep chosen players together or apart as
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
   for fuller tag coverage.
@@ -155,8 +158,12 @@ Everything lives in `src/shared/balance.ts`: pure, deterministic, no React, no
 DOM, no network, so the same code runs in a Web Worker, in tests and on the
 server.
 
-1. **Even team sizes.** With `P` available players and `N` teams,
-   `base = floor(P/N)` and exactly `P % N` teams hold one extra player.
+1. **Even team sizes first.** With `P` available players and `N` teams,
+   `base = floor(P/N)` and exactly `P % N` teams hold one extra player. The
+   search also covers shapes whose teams sit up to two players away from an even
+   share — a 7-player, two-team round can come out 2 v 5 — so a tolerance the
+   even sizes cannot meet still yields teams. The even sizes keep most of the
+   time budget, and every lopsided shape is ranked behind every even split.
 2. **A global bound.** For total elo `S` and tolerance `t`, any valid split must
    keep every team sum inside `(S - (N-1)t)/N <= sum <= (S + (N-1)t)/N`.
    Bounds are rounded to integers, and the search prunes the moment a partial
@@ -168,9 +175,11 @@ server.
 4. **Caps.** The search stops after 300 ms, 500,000 nodes or 200 valid results.
    `exhaustive: true` means the whole tree was visited; otherwise the count is a
    lower bound and the interface says so.
-5. **Variety.** Candidates are sorted by spread, then tag gaps, then squared
-   deviation from the mean, then greedily thinned so each new arrangement is the
-   one furthest from everything already chosen. Up to 12 are shown.
+5. **Variety.** Candidates are sorted by how far their team sizes stray from an
+   even share, then spread, then tag gaps, then squared deviation from the mean,
+   then greedily thinned so each new arrangement is the one furthest from
+   everything already chosen. Up to 12 are shown, so the lopsided shapes sit at
+   the end of the page.
 6. **Fallback.** When no valid split fits, a greedy assignment refined by
    best-swap hill climbing returns a **best effort** split, labelled as such and
    never presented as the true closest.
@@ -183,8 +192,9 @@ original roles.
 
 ### Guarantees and limits
 
-- Every arrangement uses each available player exactly once, with team sizes as
-  even as possible.
+- Every arrangement uses each available player exactly once, with teams as
+  even as possible. A lopsided shape is only ever a complete split that fits the
+  tolerance, and it is listed after the even-sized ones.
 - With `exhaustive: true`, the count covers every valid split at that tolerance
   (and pair rules, when set). When false, it is a lower bound.
 - Win odds come from the same `expectationsFromStrengths` helper as the rating
@@ -395,7 +405,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (226 tests):
+`bun test` runs these suites (228 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -412,7 +422,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   handicap, random inference, deterministic replay, edit/delete/reorder, K
   changes, squash behaviour and formula compatibility.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
-  capped searches, pair rules, tag coverage ranking and sit-out suggestions.
+  capped searches, wider shapes and their ranking, pair rules, tag coverage
+  ranking and sit-out suggestions.
 - `tests/customTeams.test.ts` — manual assignment and moving between teams,
   team-count resizing, roster/sit-out reconciliation, and the live custom stats
   against the same size weighting and odds the solver uses.

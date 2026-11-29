@@ -6,7 +6,7 @@
  * that total by its size, so spreads can be fractional.
  */
 
-import { ELO_MAX, clampElo, teamSizeFactor, teamStrength } from './elo'
+import { clampElo, teamSizeFactor, teamStrength } from './elo'
 import { normalizeTags } from './roles'
 
 export type SolverPlayer = {
@@ -85,6 +85,14 @@ export type SolverOptions = {
    * list; without it the ids carried by the players are used.
    */
   tagIds?: string[]
+  /**
+   * How many players a team may sit away from an even share. 0 (the default)
+   * keeps teams as even as possible. A wider gap lets the search consider a
+   * lopsided shape — a 7-player, two-team round can come out 2 v 5 — when that
+   * is the best fit. Wider shapes are searched second and always ranked behind
+   * every split with even sizes.
+   */
+  maxSizeGap?: number
 }
 
 export type SolveResult = {
@@ -171,19 +179,26 @@ export function spreadFromSums(
 type Candidate = {
   assign: Int8Array
   spread: number
+  /** The difference between the largest and smallest team size; 0 is even. */
+  sizeGap: number
   /** Teams missing a role they could have had; 0 is ideal. */
   roleGap: number
   deviation: number
   key: string
 }
 
+// Even-sized splits always lead: a lopsided shape only appears once every split
+// with the same (smaller) size difference has been listed. `spread` then orders
+// the splits that share a shape, exactly as it did before wider shapes existed.
 const byTightness = (a: Candidate, b: Candidate) =>
+  a.sizeGap - b.sizeGap ||
   a.spread - b.spread ||
   a.roleGap - b.roleGap ||
   a.deviation - b.deviation ||
   (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
 
 const byRoleFirst = (a: Candidate, b: Candidate) =>
+  a.sizeGap - b.sizeGap ||
   a.roleGap - b.roleGap ||
   a.spread - b.spread ||
   a.deviation - b.deviation ||
@@ -400,34 +415,51 @@ export function solve(
   if (playerCount < teamCount) return empty
 
   const sizes = teamSizes(playerCount, teamCount)
-  // Every team may hold up to the larger size; the leaf check requires exactly
-  // `extra` teams to reach it. Fixing the sizes per index instead would force
-  // the strongest players into the first teams and miss valid splits.
+  // Teams normally hold an even share: `base` each, with `extra` teams taking
+  // one more. Fixing the sizes per index instead would force the strongest
+  // players into the first teams and miss valid splits.
   const base = Math.floor(playerCount / teamCount)
   const extra = playerCount % teamCount
   const hi = extra > 0 ? base + 1 : base
   // Splits are compared on effective strength, and a team's size factor depends
-  // only on how many players it ends up with, so the two possible sizes cover
-  // every split. A roster that divides evenly keeps a factor of 1.
+  // only on how many players it ends up with. A caller may allow a wider gap so
+  // a lopsided shape (2 v 5 out of seven players) is reachable when it fits the
+  // tolerance; the even sizes are always inside the widened range.
   const reference = playerCount / teamCount
+  const requestedGap = Number.isFinite(options.maxSizeGap)
+    ? Math.floor(options.maxSizeGap as number)
+    : 0
+  const gap = Math.max(0, Math.min(requestedGap, playerCount))
+  const minSize = Math.max(1, Math.min(base, Math.ceil(reference - gap)))
+  const maxSize = Math.max(
+    hi,
+    Math.min(playerCount - teamCount + 1, Math.floor(reference + gap)),
+  )
   const sizeFactor = (size: number) => teamSizeFactor(size, reference)
-  const baseFactor = sizeFactor(base)
-  const hiFactor = sizeFactor(hi)
-  const minFactor = Math.min(baseFactor, hiFactor)
-  const maxFactor = Math.max(baseFactor, hiFactor)
   const order = players
     .map((_, index) => index)
     .sort((a, b) => players[b].elo - players[a].elo || a - b)
 
-  // A valid split's effective strengths all sit inside `tolerance`, so the raw
-  // sums behind them can sit further apart: the size factors move a team by at
-  // most `(maxFactor / minFactor - 1)` of a full team's raw elo. The bounds use
-  // that widened tolerance so a split that fits is never pruned, and `record`
-  // checks the exact effective spread.
-  const boundTolerance =
-    tolerance / minFactor + (maxFactor / minFactor - 1) * hi * ELO_MAX
-  const upper = Math.floor((totalElo + (teamCount - 1) * boundTolerance) / teamCount)
-  const lower = Math.ceil((totalElo - (teamCount - 1) * boundTolerance) / teamCount)
+  /**
+   * Raw-sum bounds for one pass. Every valid split's effective strengths sit
+   * within `tolerance` of the mean, and a team's factor lies between the pass's
+   * smallest and largest size, so a valid team's raw sum lies inside these.
+   * `record` still checks the exact effective spread of every leaf.
+   */
+  const bounds = (smallest: number, largest: number) => {
+    const factorLo = Math.max(0.1, sizeFactor(smallest))
+    const factorHi = Math.max(factorLo, sizeFactor(largest))
+    return {
+      upper: Math.floor(
+        (factorHi * totalElo + teamCount * tolerance) / (teamCount * factorLo) +
+          1e-6,
+      ),
+      lower: Math.ceil(
+        (factorLo * totalElo - teamCount * tolerance) / (teamCount * factorHi) -
+          1e-6,
+      ),
+    }
+  }
 
   const assign = new Int8Array(playerCount)
   const members: number[][] = Array.from({ length: teamCount }, () => [])
@@ -460,11 +492,13 @@ export function solve(
   }
   const keys = new Set<string>()
   const found: Candidate[] = []
+  /** The closest split any pass met, kept for the best-effort fallback only. */
+  const closestSeen: { assign: Int8Array; spread: number; sizeGap: number }[] = []
   let opened = 0
   let extras = 0
   let nodes = 0
   let cut = false
-  const startedAt = now()
+  let startedAt = now()
 
   // Teams missing a role that at least `teamCount` players could cover: the
   // secondary criterion once two splits are equally close on elo.
@@ -491,14 +525,29 @@ export function solve(
     let effectiveTotal = 0
     let min = Number.POSITIVE_INFINITY
     let max = Number.NEGATIVE_INFINITY
+    let smallest = Number.POSITIVE_INFINITY
+    let largest = 0
     for (let team = 0; team < teamCount; team++) {
-      const strength = sums[team] * sizeFactor(members[team].length)
+      const size = members[team].length
+      if (size < smallest) smallest = size
+      if (size > largest) largest = size
+      const strength = sums[team] * sizeFactor(size)
       strengths.push(strength)
       effectiveTotal += strength
       if (strength < min) min = strength
       if (strength > max) max = strength
     }
     const spread = max - min
+    const sizeGap = largest - smallest
+    const best = closestSeen[0]
+    if (
+      !best ||
+      spread < best.spread - 1e-9 ||
+      (Math.abs(spread - best.spread) <= 1e-9 && sizeGap < best.sizeGap)
+    ) {
+      closestSeen.length = 0
+      closestSeen.push({ assign: Int8Array.from(assign), spread, sizeGap })
+    }
     if (spread > tolerance) return
     const mean = effectiveTotal / teamCount
     let deviation = 0
@@ -511,6 +560,7 @@ export function solve(
     found.push({
       assign: Int8Array.from(assign),
       spread,
+      sizeGap,
       roleGap: anyTags ? roleGapNow() : 0,
       deviation,
       key,
@@ -518,10 +568,29 @@ export function solve(
     if (found.length >= maxResults) cut = true
   }
 
-  // The teams must end up as even as possible: every team has `base` players,
-  // except exactly `extra` teams that have one more.
-  const correctSizes = () => {
+  type Pass = {
+    /** Smallest team size this pass may produce. */
+    minSize: number
+    /** Largest team size this pass may produce. */
+    maxSize: number
+    /** Require exactly `extra` teams at `hi`, and every other team at `base`. */
+    even: boolean
+    /** Wall time this pass may spend. */
+    budgetMs: number
+    upper: number
+    lower: number
+  }
+
+  // A pass visits every leaf whose team sizes are allowed by the pass.
+  const correctSizes = (pass: Pass) => {
     if (opened !== teamCount) return false
+    if (!pass.even) {
+      for (let team = 0; team < teamCount; team++) {
+        const size = members[team].length
+        if (size < pass.minSize || size > pass.maxSize) return false
+      }
+      return true
+    }
     if (extra === 0) return true
     let larger = 0
     for (let team = 0; team < teamCount; team++) {
@@ -532,14 +601,14 @@ export function solve(
     return larger === extra
   }
 
-  const walk = (slot: number) => {
+  const walk = (slot: number, pass: Pass) => {
     if (cut) return
     if (slot === playerCount) {
-      if (correctSizes()) record()
+      if (correctSizes(pass)) record()
       return
     }
     if (++nodes % 1024 === 0) {
-      if (now() - startedAt > timeBudgetMs || nodes > maxNodes) {
+      if (now() - startedAt > pass.budgetMs || nodes > maxNodes) {
         cut = true
         return
       }
@@ -547,15 +616,31 @@ export function solve(
     const playerIndex = order[slot]
     const elo = players[playerIndex].elo
 
+    // A pass that allows lopsided teams has to stop as soon as the rest of the
+    // roster can no longer fill every team it left short (or must overfill
+    // one). The even pass keeps the cheaper `extras` pruning below instead.
+    if (!pass.even) {
+      const left = playerCount - slot - 1
+      let space = (teamCount - opened) * pass.maxSize
+      let deficit = (teamCount - opened) * pass.minSize
+      for (let team = 0; team < opened; team++) {
+        const size = members[team].length
+        space += pass.maxSize - size
+        deficit += Math.max(0, pass.minSize - size)
+      }
+      if (left < deficit || left > space) return
+    }
+
     // Teams open in order, so a partition is produced exactly once and no team
     // can be empty in the middle. Try the emptiest team first: balanced splits
     // are then found early, which matters when the budget is short.
     const candidates: number[] = []
     for (let team = 0; team < opened; team++) {
-      if (members[team].length < hi && sums[team] + elo <= upper)
+      if (members[team].length < pass.maxSize && sums[team] + elo <= pass.upper)
         candidates.push(team)
     }
-    if (opened < teamCount && sums[opened] + elo <= upper) candidates.push(opened)
+    if (opened < teamCount && sums[opened] + elo <= pass.upper)
+      candidates.push(opened)
     candidates.sort((a, b) => sums[a] - sums[b] || a - b)
 
     for (const team of candidates) {
@@ -566,14 +651,15 @@ export function solve(
       assign[playerIndex] = team
       assigned[playerIndex] = 1
       if (opening) opened++
-      const full = members[team].length === hi
-      if (full) extras++
+      const full = members[team].length === pass.maxSize
+      if (pass.even && full) extras++
       // A full team short of the lower bound can never be valid, and no more
       // than `extra` teams may take the larger size.
-      const dead =
-        (full && sums[team] < lower) || (extra > 0 && extras > extra)
-      if (!dead) walk(slot + 1)
-      if (full) extras--
+      const dead = pass.even
+        ? (full && sums[team] < pass.lower) || (extra > 0 && extras > extra)
+        : full && sums[team] < pass.lower
+      if (!dead) walk(slot + 1, pass)
+      if (pass.even && full) extras--
       if (opening) opened--
       sums[team] -= elo
       members[team].pop()
@@ -582,7 +668,54 @@ export function solve(
     }
   }
 
-  walk(0)
+  const reset = () => {
+    for (const list of members) list.length = 0
+    sums.fill(0)
+    assign.fill(0)
+    assigned.fill(0)
+    opened = 0
+    extras = 0
+  }
+
+  const overallStart = now()
+  const wider = minSize < base || maxSize > hi
+  // The even pass leads and keeps most of the budget: it is the search whose
+  // completeness the interface reports. A slice is reserved so a lopsided shape
+  // is still reachable when the even search is busy or comes up empty.
+  const reserve = wider
+    ? Math.min(150, Math.max(40, Math.round(timeBudgetMs * 0.4)))
+    : 0
+  const evenPass: Pass = {
+    minSize: base,
+    maxSize: hi,
+    even: true,
+    budgetMs: wider ? Math.max(1, timeBudgetMs - reserve) : timeBudgetMs,
+    ...bounds(base, hi),
+  }
+  startedAt = now()
+  walk(0, evenPass)
+  let exhaustive = !cut
+
+  if (wider) {
+    const remaining = timeBudgetMs - (now() - overallStart)
+    if (found.length >= maxResults || remaining <= 0) {
+      // The widened shapes were never searched, so the count covers even sizes
+      // only and must not be reported as complete.
+      exhaustive = false
+    } else {
+      cut = false
+      reset()
+      startedAt = now()
+      walk(0, {
+        minSize,
+        maxSize,
+        even: false,
+        budgetMs: remaining,
+        ...bounds(minSize, maxSize),
+      })
+      if (cut) exhaustive = false
+    }
+  }
 
   const sorted = [...found].sort(byTightness)
   const roleFirst = anyTags && roleAllowance > 0
@@ -596,31 +729,35 @@ export function solve(
         })()
       : sorted
 
+  const toArrangement = (assignments: Int8Array): Arrangement => {
+    const teams = Array.from({ length: teamCount }, (_, team) => {
+      const list = players
+        .filter((_, index) => assignments[index] === team)
+        .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
+      const sum = list.reduce((value, player) => value + player.elo, 0)
+      return { players: list, sum, strength: sum * sizeFactor(list.length) }
+    })
+    const spread = arrangementSpread(teams)
+    return { teams, spread, withinTolerance: spread <= tolerance }
+  }
+
   const arrangements = selectDiverse(
     ranked,
     maxArrangements,
     roleFirst ? byRoleFirst : byTightness,
-  ).map(
-    (candidate): Arrangement => {
-      const teams = Array.from({ length: teamCount }, (_, team) => {
-        const list = players
-          .filter((_, index) => candidate.assign[index] === team)
-          .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
-        const sum = list.reduce((value, player) => value + player.elo, 0)
-        return { players: list, sum, strength: sum * sizeFactor(list.length) }
-      })
-      const spread = arrangementSpread(teams)
-      return { teams, spread, withinTolerance: spread <= tolerance }
-    },
-  )
+  ).map((candidate) => toArrangement(candidate.assign))
 
   // `exhaustive` describes the search only: the fallback below is a best-effort
   // split and never makes an incomplete search look complete. Pair rules are
   // hard, so a fallback that violates them is never shown.
-  const exhaustive = !cut
-  if (arrangements.length === 0 && pairRules.length === 0) {
-    const fallback = tightestReachable(players, sizes, teamCount)
-    if (fallback)
+      if (arrangements.length === 0 && pairRules.length === 0) {
+      const fallback = tightestReachable(players, sizes, teamCount)
+      const seen = closestSeen[0]
+      // A lopsided split the search met can finish closer than the even-size
+      // fallback, so it is preferred when it is genuinely tighter.
+      if (seen && (!fallback || seen.spread < fallback.spread - 1e-9))
+        arrangements.push(toArrangement(seen.assign))
+      else if (fallback)
       arrangements.push({
         ...fallback,
         withinTolerance: fallback.spread <= tolerance,

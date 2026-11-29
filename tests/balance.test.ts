@@ -154,6 +154,67 @@ test('uneven sizes agree with brute force on a five-player roster', () => {
   }
 })
 
+test('a wider shape is generated only behind every even split', () => {
+  // Two strong players and five weaker ones: the even 3 v 4 splits all land at
+  // 387.5 effective elo, while 2 v 5 reaches 237.5. The lopsided shape is the
+  // tighter split but still ranks last because its sizes are further apart.
+  const players = roster([10, 10, 3, 3, 3, 3, 3])
+  const result = solve(players, {
+    teamCount: 2,
+    tolerance: T(4),
+    maxSizeGap: 2,
+    timeBudgetMs: 5000,
+    maxNodes: 2_000_000,
+  })
+  const sizesOf = (arrangement: Arrangement) =>
+    arrangement.teams.map((team) => team.players.length).sort((a, b) => a - b)
+
+  expect(result.arrangements[0]!.spread).toBeCloseTo(387.5, 6)
+  expect(sizesOf(result.arrangements[0]!)).toEqual([3, 4])
+
+  const wide = result.arrangements.find(
+    (arrangement) => sizesOf(arrangement)[0] === 2,
+  )
+  expect(wide).toBeDefined()
+  expect(sizesOf(wide!)).toEqual([2, 5])
+  expect(wide!.spread).toBeCloseTo(237.5, 6)
+  expect(wide!.withinTolerance).toBe(true)
+  expect(wide).toBe(result.arrangements[result.arrangements.length - 1]!)
+
+  // Ranking never lets a wider shape jump ahead of a tighter one.
+  const gaps = result.arrangements.map(
+    (arrangement) =>
+      Math.max(...sizesOf(arrangement)) - Math.min(...sizesOf(arrangement)),
+  )
+  expect(gaps).toEqual([...gaps].sort((a, b) => a - b))
+})
+
+test('a wider shape needs the allowance and a tolerance that admits it', () => {
+  const players = roster([10, 10, 3, 3, 3, 3, 3])
+
+  // Without the allowance the even shapes are the whole search: 3 v 4 at its
+  // tightest, never a team of two.
+  const evenOnly = solve(players, { teamCount: 2, tolerance: T(4) })
+  expect(evenOnly.validCount).toBeGreaterThan(0)
+  for (const arrangement of evenOnly.arrangements)
+    expect(
+      arrangement.teams.map((team) => team.players.length).sort(),
+    ).toEqual([3, 4])
+
+  // With it, 2 v 5 is generated when the tolerance is too tight for 3 v 4.
+  const tight = solve(players, {
+    teamCount: 2,
+    tolerance: T(3),
+    maxSizeGap: 2,
+  })
+  expect(tight.validCount).toBeGreaterThan(0)
+  expect(tight.arrangements[0]!.withinTolerance).toBe(true)
+  expect(tight.arrangements[0]!.spread).toBeCloseTo(237.5, 6)
+  expect(
+    tight.arrangements[0]!.teams.map((team) => team.players.length).sort(),
+  ).toEqual([2, 5])
+})
+
 test('the size factor only moves teams away from an even share', () => {
   expect(teamSizeFactor(4, 4)).toBe(1)
   expect(teamSizeFactor(5, 5)).toBe(1)

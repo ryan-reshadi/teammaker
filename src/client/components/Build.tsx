@@ -291,6 +291,10 @@ export function Build({
           roleAllowance: hasRoles && spreadRoles ? roleAllowance : 0,
           pairRules: activePairRules,
           tagIds: tags.map((tag) => tag.id),
+          // A lopsided shape (2 v 5 out of seven) may be the only split inside
+          // the tolerance. It is searched after the even sizes and always ranks
+          // behind them.
+          maxSizeGap: 2,
         },
       )
       setResult(next)
