@@ -21,6 +21,7 @@ import type {
   Session,
 } from '../shared/types'
 import { Build } from './components/Build'
+import { FullRoster } from './components/FullRoster'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
@@ -128,6 +129,7 @@ export function App() {
   const [rounds, setRounds] = useState<Round[]>([])
   const [sitOuts, setSitOuts] = useState<string[]>([])
   const [collapsed, setCollapsed] = useState<string[]>([])
+  const [fullRoster, setFullRoster] = useState(false)
   const [events, setEvents] = useState<RatingEventView[]>([])
   const [kFactor, setKFactor] = useState(DEFAULT_K_FACTOR)
   const [squashed, setSquashed] = useState<SquashInfo | null>(null)
@@ -205,9 +207,10 @@ export function App() {
     [session, remote, activeId],
   )
 
-  // A profile belongs to the group it was opened in.
+  // A profile and the full roster belong to the group they were opened in.
   useEffect(() => {
     setProfileFor(null)
+    setFullRoster(false)
   }, [activeId])
 
   // The address is the source of truth for a full-screen profile, so the
@@ -1219,6 +1222,7 @@ export function App() {
                   )
                 }
                 onExpandAll={() => setAllCollapsed([])}
+                onOpenFullRoster={() => setFullRoster(true)}
                 suggestions={suggestions}
                 canEdit={canEdit}
                 onAdd={addPlayers}
@@ -1272,6 +1276,18 @@ export function App() {
           />
         )}
       </main>
+
+      {fullRoster && activeGroup && (
+        <FullRoster
+          groupId={activeGroup.id}
+          groupName={activeGroup.name}
+          players={players}
+          tags={activeGroup.tags}
+          sitOutIds={sitOuts}
+          onToggleSit={toggleSit}
+          onClose={() => setFullRoster(false)}
+        />
+      )}
 
       {dialog === 'new' && (
         <NewGroupDialog

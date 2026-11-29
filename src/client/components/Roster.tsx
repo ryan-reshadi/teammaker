@@ -23,6 +23,7 @@ type Props = {
   onToggleCollapse: (id: string) => void
   onCollapseAll: () => void
   onExpandAll: () => void
+  onOpenFullRoster: () => void
   suggestions: string[]
   canEdit: boolean
   onAdd: (drafts: PlayerDraft[]) => Promise<void>
@@ -55,6 +56,7 @@ export function Roster({
   onToggleCollapse,
   onCollapseAll,
   onExpandAll,
+  onOpenFullRoster,
   suggestions,
   canEdit,
   onAdd,
@@ -179,6 +181,14 @@ export function Roster({
           </p>
         </div>
         <div className="panel-head-actions">
+          <button
+            type="button"
+            className="quiet view-roster"
+            onClick={onOpenFullRoster}
+            disabled={players.length === 0}
+          >
+            View full roster
+          </button>
           {players.length > 0 && (
             <button
               type="button"
