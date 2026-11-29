@@ -99,6 +99,40 @@ describe('a table over scenery of the same colours', () => {
   })
 })
 
+/**
+ * A player who never set a handle prints only a display name.
+ *
+ * The browser engine also fires on the art beside that name, and a token of
+ * pure punctuation there used to join the name: the cropped 1v1 capture arrived
+ * with "# DeltaRat13" at 60 % confidence instead of "DeltaRat13" at 99 %.
+ */
+describe('a display name with no handle printed under it', () => {
+  test('a stray symbol beside the name does not join it', () => {
+    const column = damageColumn(header, rowOne)!
+    const lines = [
+      line('#', 0.21, [58, 200, 76, 224]),
+      line('DeltaRat13', 0.999, [80, 200, 206, 224]),
+      line('930', 0.998, [401, 200, 466, 226]),
+    ]
+
+    const parsed = parseRow(lines, column, rowOne)
+    expect(parsed.username).toBe('DeltaRat13')
+    // Dropping the symbol also stops it halving the name's confidence.
+    expect(parsed.usernameConfidence).toBeCloseTo(0.999, 3)
+    expect(parsed.damage).toBe(930)
+  })
+
+  test('a symbol glued to the front of the name is dropped', () => {
+    const column = damageColumn(header, rowOne)!
+    const lines = [
+      line('#DeltaRat13', 0.6, [58, 200, 206, 224]),
+      line('930', 0.99, [401, 200, 466, 226]),
+    ]
+
+    expect(parseRow(lines, column, rowOne).username).toBe('DeltaRat13')
+  })
+})
+
 describe('a handle the recogniser split', () => {
   test('is joined back into one username', () => {
     const column = damageColumn(header, rowOne)

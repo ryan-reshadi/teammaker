@@ -26,6 +26,8 @@ const SCORE_INK_SATURATION = 70
 const FULL_NUMBER = /^\d{1,6}$/
 const SCORE_NUMBER = /^\d{1,3}$/
 const RANK_NUMBER = /^\d{1,2}$/
+/** A character a name can be made of: a letter or a digit, never punctuation. */
+const NAME_CHARACTER = /[\p{L}\p{N}]/u
 // Icons and colour blocks beside a number are often merged into its detection
 // ("▣5"); non-word noise around the digits is ignored, letters are not.
 const NUMBER_NOISE = /^[^\w]*(\d[\d,\s.]*)[^\w]*$/
@@ -820,6 +822,12 @@ export function parseRow(lines: TextLine[], column: DamageColumn | null, rowHeig
     (line) => (line.box[0] + line.box[2]) / 2 < limit && !RANK_NUMBER.test(line.text.trim()),
   )
   if (!left.length) left = tokens.filter((line) => cleanNumber(line.text) === null)
+  // A name is letters and digits, so a token with neither is not part of one. The
+  // detector also fires on pieces of art on a row — a player's skull avatar came
+  // back as a lone `#` — and that token sits on the name's own line, where it
+  // joined the username ("# DeltaRat13") and pulled its confidence down to 60 %,
+  // so the row arrived unmatched and flagged as a low-confidence read.
+  left = left.filter((line) => NAME_CHARACTER.test(line.text))
 
   // The board prints the display name above the player's Roblox @handle. The
   // roster is indexed by the handle, so the @ line is the username when it is
@@ -836,7 +844,8 @@ export function parseRow(lines: TextLine[], column: DamageColumn | null, rowHeig
     const tallest = Math.max(...left.map((line) => line.box[3] - line.box[1]))
     const primary = left.filter((line) => line.box[3] - line.box[1] >= tallest * 0.75)
     group = widestGroup(primary.length ? primary : left, gap)
-    username = join(group) || null
+    // A `#` the detector glued to the front of the name is not part of the name.
+    username = join(group).replace(/^[#\s]+/, '') || null
   }
 
   const usernameConfidence = group.length

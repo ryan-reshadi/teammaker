@@ -589,6 +589,12 @@ def parse_row(lines, column: DamageColumn | None, row_height: int) -> RowText:
     ]
     if not left:
         left = [line for line in tokens if _clean_number(line.text) is None]
+    # A name is letters and digits, so a token with neither is not part of one. The
+    # detector also fires on pieces of art on a row — a player's skull avatar came
+    # back as a lone `#` — and that token sits on the name's own line, where it
+    # joined the username ("# DeltaRat13") and pulled its confidence down to 60 %,
+    # so the row arrived unmatched and flagged as a low-confidence read.
+    left = [line for line in left if any(character.isalnum() for character in line.text)]
 
     # The board prints the display name above the player's Roblox @handle. The
     # roster is indexed by the handle, so the @ line is the username when it is
@@ -605,7 +611,8 @@ def parse_row(lines, column: DamageColumn | None, row_height: int) -> RowText:
             line for line in left if (line.box[3] - line.box[1]) >= tallest * 0.75
         ]
         group = _widest_group(primary or left, gap)
-        username = _join(group) or None
+        # A `#` the detector glued to the front of the name is not part of the name.
+        username = re.sub(r"^[#\s]+", "", _join(group)) or None
     else:
         username = None
     username_confidence = (

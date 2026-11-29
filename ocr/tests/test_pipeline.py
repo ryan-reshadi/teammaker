@@ -11,10 +11,16 @@ OCR = os.path.dirname(TESTS)
 sys.path.insert(0, OCR)
 sys.path.insert(0, TESTS)
 
-from fixtures import FakeReader, build  # noqa: E402
+from fixtures import DMG_CENTER, PANEL_X0, FakeReader, build  # noqa: E402
 from PIL import Image  # noqa: E402
 from rivals_ocr.imaging import ImageError, decode  # noqa: E402
-from rivals_ocr.layout import Row, ScoreboardError, refine_rows  # noqa: E402
+from rivals_ocr.layout import (  # noqa: E402
+    DamageColumn,
+    Row,
+    ScoreboardError,
+    parse_row,
+    refine_rows,
+)
 from rivals_ocr.pipeline import scan_image  # noqa: E402
 from rivals_ocr.recognize import TextLine  # noqa: E402
 
@@ -268,6 +274,39 @@ class DocumentTests(unittest.TestCase):
                 },
             )
         json.dumps(result)
+
+
+class DisplayNameTests(unittest.TestCase):
+    """A player who never set a handle prints only a display name.
+
+    The detector also fires on the art beside that name, and a token of pure
+    punctuation there used to join the name: a cropped 1v1 capture arrived with
+    "# DeltaRat13" at 60 % confidence instead of "DeltaRat13" at 99 %.
+    """
+
+    def column(self):
+        return DamageColumn(center=DMG_CENTER, tolerance=40.0, confidence=0.97)
+
+    def test_a_symbol_beside_the_name_does_not_join_it(self):
+        lines = [
+            TextLine("#", 0.21, (PANEL_X0 + 20, 300, PANEL_X0 + 38, 324)),
+            TextLine("DeltaRat13", 0.999, (PANEL_X0 + 42, 300, PANEL_X0 + 168, 324)),
+            TextLine("930", 0.998, (DMG_CENTER - 30, 300, DMG_CENTER + 30, 324)),
+        ]
+
+        parsed = parse_row(lines, self.column(), 56)
+        self.assertEqual(parsed.username, "DeltaRat13")
+        # Dropping the symbol also stops it halving the name's confidence.
+        self.assertAlmostEqual(parsed.username_confidence, 0.999, places=3)
+        self.assertEqual(parsed.damage, 930)
+
+    def test_a_symbol_glued_to_the_front_of_the_name_is_dropped(self):
+        lines = [
+            TextLine("#DeltaRat13", 0.6, (PANEL_X0 + 20, 300, PANEL_X0 + 168, 324)),
+            TextLine("930", 0.99, (DMG_CENTER - 30, 300, DMG_CENTER + 30, 324)),
+        ]
+
+        self.assertEqual(parse_row(lines, self.column(), 56).username, "DeltaRat13")
 
 
 if __name__ == "__main__":
