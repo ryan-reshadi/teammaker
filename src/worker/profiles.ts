@@ -64,14 +64,17 @@ export async function loadPlayerProfile(
 
   const [tags, roster, baseline] = await Promise.all([
     loadTags(db, groupId),
+    // Archived players keep their handle here; only live rows count as active,
+    // but a removed teammate still shows the username they had.
     db
-      .prepare(
-        'SELECT id FROM players WHERE group_id = ? AND deleted_at IS NULL',
-      )
+      .prepare('SELECT id, username, deleted_at FROM players WHERE group_id = ?')
       .bind(groupId)
-      .all<{ id: string }>(),
+      .all<{ id: string; username: string | null; deleted_at: number | null }>(),
     loadProfileBaseline(db, groupId, playerId),
   ])
+  const usernames: Record<string, string> = {}
+  for (const row of roster.results)
+    if (row.username) usernames[row.id] = row.username
 
   return {
     player: {
@@ -90,7 +93,10 @@ export async function loadPlayerProfile(
       events,
       baseline,
       currentElo: player.elo,
-      rosterIds: roster.results.map((row) => row.id),
+      rosterIds: roster.results
+        .filter((row) => row.deleted_at === null)
+        .map((row) => row.id),
+      usernames,
       squashed,
     }),
   }

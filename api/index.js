@@ -567,6 +567,7 @@ function deriveProfile(input) {
   const teammates = Object.entries(baseline.teammates).map(([playerId, tally]) => ({
     playerId,
     name: tally.name,
+    username: input.usernames?.[playerId] ?? "",
     matches: tally.matches,
     wins: tally.wins,
     winRate: percent(tally.wins, tally.matches),
@@ -579,6 +580,7 @@ function deriveProfile(input) {
   const rivals = Object.entries(baseline.rivals).map(([playerId, tally]) => ({
     playerId,
     name: tally.name,
+    username: input.usernames?.[playerId] ?? "",
     matches: tally.matches,
     winsFor: tally.winsFor,
     winsAgainst: tally.winsAgainst,
@@ -1415,9 +1417,13 @@ async function loadPlayerProfile(db, groupId, playerId, events, squashed) {
     return null;
   const [tags, roster, baseline] = await Promise.all([
     loadTags(db, groupId),
-    db.prepare("SELECT id FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).all(),
+    db.prepare("SELECT id, username, deleted_at FROM players WHERE group_id = ?").bind(groupId).all(),
     loadProfileBaseline(db, groupId, playerId)
   ]);
+  const usernames = {};
+  for (const row of roster.results)
+    if (row.username)
+      usernames[row.id] = row.username;
   return {
     player: {
       id: player.id,
@@ -1435,7 +1441,8 @@ async function loadPlayerProfile(db, groupId, playerId, events, squashed) {
       events,
       baseline,
       currentElo: player.elo,
-      rosterIds: roster.results.map((row) => row.id),
+      rosterIds: roster.results.filter((row) => row.deleted_at === null).map((row) => row.id),
+      usernames,
       squashed
     })
   };

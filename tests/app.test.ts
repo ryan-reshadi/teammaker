@@ -1336,6 +1336,19 @@ test(
     const groupId = await groupFor(user)
     const [ada, bo, cy] = players as [SeedPlayer, SeedPlayer, SeedPlayer]
 
+    // Handles travel with a referenced player, so the panel can show them.
+    for (const [id, username] of [
+      [bo.id, 'bo_plays'],
+      [cy.id, 'cy_plays'],
+    ] as const)
+      expect(
+        (
+          await call(`/api/groups/${groupId}/players/${id}`, user, 'PATCH', {
+            username,
+          })
+        ).status,
+      ).toBe(200)
+
     type Profile = {
       player: { id: string; name: string; archived: boolean }
       stats: {
@@ -1351,10 +1364,13 @@ test(
         bestWin: { eventId: string; delta: number } | null
         worstLoss: { eventId: string; delta: number } | null
       }
-      teammates: { mostCommon: { playerId: string; matches: number }[] }
+      teammates: {
+        mostCommon: { playerId: string; username: string; matches: number }[]
+      }
       rivals: {
         top: {
           playerId: string
+          username: string
           matches: number
           winsFor: number
           winsAgainst: number
@@ -1397,8 +1413,10 @@ test(
     ])
     expect(before!.rivals.top[0]).toMatchObject({
       playerId: bo.id,
+      username: 'bo_plays',
       matches: 30,
     })
+    expect(before!.teammates.mostCommon[0]!.username).toBe('cy_plays')
     expect(before!.coverage).toMatchObject({
       logMatches: 30,
       foldedEvents: 0,

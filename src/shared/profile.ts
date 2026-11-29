@@ -38,6 +38,8 @@ export type ProfileMark = {
 export type ProfileTeammate = {
   playerId: string
   name: string
+  /** The handle to show beside the name, or '' when they have none. */
+  username: string
   matches: number
   wins: number
   winRate: number
@@ -49,6 +51,7 @@ export type ProfileTeammate = {
 export type ProfileRival = {
   playerId: string
   name: string
+  username: string
   /** Matches where the two were on different teams. */
   matches: number
   /** Those matches the player's team won, and lost. */
@@ -192,6 +195,8 @@ export type ProfileInput = {
   currentElo: number
   /** Live roster, so a removed teammate is not called "least common". */
   rosterIds?: readonly string[]
+  /** Handles by player id, archived players included. */
+  usernames?: Readonly<Record<string, string>>
   squashed?: { removed: number } | null
 }
 
@@ -550,6 +555,7 @@ export function deriveProfile(input: ProfileInput): PlayerProfile {
     .map(([playerId, tally]) => ({
       playerId,
       name: tally.name,
+      username: input.usernames?.[playerId] ?? '',
       matches: tally.matches,
       wins: tally.wins,
       winRate: percent(tally.wins, tally.matches),
@@ -572,6 +578,7 @@ export function deriveProfile(input: ProfileInput): PlayerProfile {
     .map(([playerId, tally]) => ({
       playerId,
       name: tally.name,
+      username: input.usernames?.[playerId] ?? '',
       matches: tally.matches,
       winsFor: tally.winsFor,
       winsAgainst: tally.winsAgainst,

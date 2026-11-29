@@ -221,6 +221,29 @@ test('three-team lobbies count as opponents but not as duels', () => {
   expect(profile.recent[0]).toMatchObject({ won: false })
 })
 
+test('a referenced player shows the username beside their name', () => {
+  const profile = deriveProfile({
+    playerId: 'ada',
+    currentElo: 520,
+    usernames: { di: 'di_plays' },
+    events: [
+      match('m1', 1_000, 0, [
+        [ada(500, 520), player('bo', 'Bo')],
+        [player('di', 'Di')],
+      ]),
+    ],
+  })
+
+  expect(profile.teammates.mostCommon[0]).toMatchObject({
+    playerId: 'bo',
+    username: '',
+  })
+  expect(biggestRival(profile)).toMatchObject({
+    playerId: 'di',
+    username: 'di_plays',
+  })
+})
+
 test('a random is neither a teammate nor a rival', () => {
   const profile = profileOf(
     [

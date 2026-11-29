@@ -29,7 +29,12 @@ const streakLabel = (streak: number) =>
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`
 
-type Link = { playerId: string; name: string; active: boolean }
+type Link = {
+  playerId: string
+  name: string
+  username: string
+  active: boolean
+}
 
 /** A tallied player opens their own profile, but only while they still exist. */
 function PlayerLink({
@@ -39,14 +44,17 @@ function PlayerLink({
   entry: Link
   onOpen: (id: string) => void
 }) {
-  if (!entry.active) return <strong>{entry.name}</strong>
+  const label = entry.username
+    ? `${entry.name} (${entry.username})`
+    : entry.name
+  if (!entry.active) return <strong>{label}</strong>
   return (
     <button
       type="button"
       className="profile-link"
       onClick={() => onOpen(entry.playerId)}
     >
-      {entry.name}
+      {label}
     </button>
   )
 }
