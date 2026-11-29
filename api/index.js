@@ -302,8 +302,8 @@ function emptyBaseline() {
     version: PROFILE_BASELINE_VERSION,
     matches: 0,
     wins: 0,
-    damage: 0,
-    share: 0,
+    teamShare: 0,
+    teamShareMatches: 0,
     peak: null,
     low: null,
     lastElo: null,
@@ -383,8 +383,8 @@ function normalizeBaseline(value) {
     version: PROFILE_BASELINE_VERSION,
     matches: count(record.matches),
     wins: count(record.wins),
-    damage: count(record.damage),
-    share: count(record.share),
+    teamShare: count(record.teamShare),
+    teamShareMatches: count(record.teamShareMatches),
     peak: optionalElo(record.peak),
     low: optionalElo(record.low),
     lastElo: optionalElo(record.lastElo),
@@ -457,13 +457,15 @@ function accumulate(playerId, events, seed) {
       continue;
     const { teamIndex, player } = found;
     const won = teamIndex === event.winner;
-    const lobbyDamage = event.teams.reduce((sum, team) => sum + team.players.reduce((teamSum, entry) => teamSum + entry.damage, 0), 0);
+    const team = event.teams[teamIndex];
+    const teamDamage = team ? team.players.reduce((sum, entry) => sum + entry.damage, 0) : 0;
     baseline.matches += 1;
     if (won)
       baseline.wins += 1;
-    baseline.damage += player.damage;
-    if (lobbyDamage > 0)
-      baseline.share += player.damage / lobbyDamage;
+    if (team && team.players.length > 1 && teamDamage > 0) {
+      baseline.teamShare += player.damage / teamDamage;
+      baseline.teamShareMatches += 1;
+    }
     baseline.streak = won ? Math.max(1, baseline.streak + 1) : Math.min(-1, baseline.streak - 1);
     if (baseline.streak > 0)
       baseline.longestWin = Math.max(baseline.longestWin, baseline.streak);
@@ -612,8 +614,8 @@ function deriveProfile(input) {
       currentElo,
       peakElo,
       lowElo,
-      avgDamage: matches > 0 ? baseline.damage / matches : 0,
-      avgShare: matches > 0 ? baseline.share / matches : 0,
+      avgTeamShare: baseline.teamShareMatches > 0 ? baseline.teamShare / baseline.teamShareMatches : 0,
+      teamShareMatches: baseline.teamShareMatches,
       bestWin: baseline.bestWin,
       worstLoss: baseline.worstLoss
     },

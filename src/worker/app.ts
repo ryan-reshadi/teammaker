@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
   DEFAULT_K_FACTOR,
-  SHORT_HANDED_FORMULA,
+  STRENGTH_FORMULA,
   MAX_DAMAGE,
   MAX_EVENTS,
   MAX_MATCH_PLAYERS,
@@ -2101,7 +2101,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     await pinLegacyK(db, groupId, kFactor)
     const payload: MatchInput = {
       ...input,
-      formula: SHORT_HANDED_FORMULA,
+      formula: STRENGTH_FORMULA,
       k: kFactor,
     }
     await db
@@ -2155,7 +2155,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       )
       if (!(await trackedIdsExist(db, groupId, tracked, true)))
         return c.json({ error: "Those players are no longer on this group's roster." }, 400)
-      let marker: { formula?: 2 | 3 | 4 | 5; k?: number } = {}
+      let marker: { formula?: 2 | 3 | 4 | 5 | 6; k?: number } = {}
       try {
         const existing = JSON.parse(row.payload) as MatchInput
         const version = eventFormula(existing)

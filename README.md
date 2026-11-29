@@ -86,8 +86,8 @@ incomplete sign-in configuration.
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
 - **Profiles** — every roster player has a profile: record and win rate, current
-  and longest streaks, last-10 form, peak and lowest elo, average damage and
-  damage share, an elo chart, recent matches, the most and least common
+  and longest streaks, last-10 form, peak and lowest elo, their average share of
+  their team's damage, an elo chart, recent matches, the most and least common
   teammates, the best duo, and the biggest 1v1 rival with the head-to-head and
   two-team duel record. Any member opens anyone's profile by clicking their
   name in the roster, and teammate and rival names — each followed by that
@@ -101,7 +101,9 @@ incomplete sign-in configuration.
   the browser's back button return to the group. A link opened signed out
   asks you to sign in and then reopens it.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
-  spread and bench in this browser, for this group. It is never synced. Existing
+  spread and bench in this browser, for this group. It is never synced, and each
+  card shows the spread under the current size weighting, so an older snapshot
+  saved with raw sums still reads like the builder would rate it. Existing
   account rounds are offered once for import into the browser.
 - **Live updates** — while a group is open, a small revision poll notices when
   someone else edits the roster, tags, log or K, and reloads the authoritative
@@ -193,9 +195,11 @@ original roles.
   three-way lobby is zero-sum like a duel.
 - **Uneven teams.** Damage is divided by the number of enemies faced before
   shares are compared. A team with fewer players than the largest team in the
-  match also carries a 200-elo handicap per missing player, so being a player
-  down is never mistaken for being the favourite on ratings alone, and a loss
-  while short-handed costs less.
+  match is compared on the builder's size-weighted strength, so being a player
+  down is never mistaken for being the favourite on ratings alone, and a new
+  match's win odds agree with the builder's. Events written before this formula
+  keep the 200-elo handicap per missing player they were rated with, so their
+  stored ratings replay unchanged.
 - **Randoms.** An unnamed player records damage but has no rating row; their
   rating is inferred from the lobby and weighted at half a player. They are
   never updated.
@@ -380,7 +384,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   device-local sit-outs, read-only legacy rounds, and idempotent migration of a
   pre-groups workspace.
 - `tests/profile.test.ts` — the profile derivation (record, streaks, form, peak
-  and low elo, damage share, teammates with least-common and best duo, the
+  and low elo, team damage share, teammates with least-common and best duo, the
   biggest-rival tie-break, three-team and random handling) and the squash fold
   (summary plus window equals the whole log, repeated cuts compose, a corrupt
   baseline is ignored, and a replay can rebuild the views a fold consumes).

@@ -455,7 +455,7 @@ describe('libSQL adapter', () => {
       )
       .bind('legacy')
       .first<{ payload: string }>()
-    expect(JSON.parse(newRow!.payload)).toMatchObject({ formula: 5, k: 64 })
+    expect(JSON.parse(newRow!.payload)).toMatchObject({ formula: 6, k: 64 })
     expect(await results()).toEqual(startResults)
   })
 

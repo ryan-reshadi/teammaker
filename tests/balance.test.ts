@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   arrangementSpread,
   solve,
+  spreadFromSums,
   suggestSitOuts,
   teamSizeFactor,
   teamSizes,
@@ -158,6 +159,28 @@ test('the size factor only moves teams away from an even share', () => {
   expect(teamSizeFactor(5, 5)).toBe(1)
   expect(teamStrength(2000, 3, 2.5)).toBeCloseTo(2050, 6)
   expect(teamStrength(2000, 2, 2.5)).toBeCloseTo(1950, 6)
+})
+
+test('a saved round spread is derived from effective strengths', () => {
+  // Three teams of 2400 read level by raw sums, but the 3-player team sits
+  // below the 11-player even share, so the old `spread 0` no longer holds.
+  expect(
+    spreadFromSums([
+      { sum: 2400, playerCount: 3 },
+      { sum: 2400, playerCount: 4 },
+      { sum: 2400, playerCount: 4 },
+    ]),
+  ).toBeCloseTo(120, 6)
+  // Even teams carry no factor, so every saved round of even teams keeps the
+  // spread it was saved with.
+  expect(
+    spreadFromSums([
+      { sum: 2400, playerCount: 4 },
+      { sum: 2500, playerCount: 4 },
+      { sum: 2500, playerCount: 4 },
+    ]),
+  ).toBeCloseTo(100, 6)
+  expect(spreadFromSums([])).toBe(0)
 })
 
 test('an extra player is worth more than the raw elo total', () => {

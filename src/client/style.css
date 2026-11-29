@@ -1145,6 +1145,11 @@ button.generate {
   color: var(--muted);
 }
 
+.round-team-size {
+  font-size: 10.5px;
+  color: #9a9384;
+}
+
 /* ── roles ────────────────────────────────────────────── */
 
 .draft-roles {

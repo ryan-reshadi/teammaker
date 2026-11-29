@@ -741,7 +741,7 @@ test('editing a stamped match keeps its formula and K after the account K change
     201,
   )
   const second = ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!
-  expect(await stored(second.id)).toMatchObject({ formula: 5, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 6, k: 8 })
   expect(second.teams![1]!.players[0]!.delta).toBe(4)
   const settled = { ada: await eloOf('Ada'), bo: await eloOf('Bo') }
 
@@ -755,7 +755,7 @@ test('editing a stamped match keeps its formula and K after the account K change
       })
     ).status,
   ).toBe(200)
-  expect(await stored(second.id)).toMatchObject({ formula: 5, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 6, k: 8 })
   expect({ ada: await eloOf('Ada'), bo: await eloOf('Bo') }).toEqual(settled)
   expect(
     ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!.teams![1]!
@@ -1415,8 +1415,8 @@ test(
         longestWin: number
         peakElo: number
         lowElo: number
-        avgDamage: number
-        avgShare: number
+        avgTeamShare: number
+        teamShareMatches: number
         bestWin: { eventId: string; delta: number } | null
         worstLoss: { eventId: string; delta: number } | null
       }

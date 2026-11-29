@@ -1,3 +1,4 @@
+import { spreadFromSums, teamSizeHint, teamSizePercent } from '../../shared/balance'
 import type { Round } from '../../shared/types'
 import { teamColor } from '../colors'
 
@@ -35,51 +36,89 @@ export function History({ rounds, onRemove }: Props) {
         </p>
       ) : (
         <ul className="round-list">
-          {rounds.map((round) => (
-            <li key={round.id}>
-              <details className="round-row">
-                <summary>
-                  <span className="round-when">{formatWhen(round.createdAt)}</span>
-                  <span className="round-meta">
-                    <span>
-                      {round.config.teamCount} teams · spread {round.config.spread}{' '}
-                    </span>
-                    <span className="round-meta-sub">
-                      tolerance ±{Math.round(round.config.tolerance)} elo
-                      {round.config.benchedIds.length > 0 &&
-                        ` · ${round.config.benchedIds.length} sat out`}
-                    </span>
-                  </span>
-                  <span className="round-caret" aria-hidden="true">
-                    +
-                  </span>
-                </summary>
-                <div className="round-teams">
-                  {round.config.teams.map((team, index) => (
-                    <div className="round-team" key={index}>
-                      <span
-                        className="round-team-name"
-                        style={{ color: teamColor(index) }}
-                      >
-                        Team {index + 1}
+          {rounds.map((round) => {
+            const referenceCount =
+              round.config.teams.length > 0
+                ? round.config.teams.reduce(
+                    (count, team) => count + team.players.length,
+                    0,
+                  ) / round.config.teams.length
+                : 0
+            // A snapshot saved before the size weighting recorded a raw-sum
+            // spread. Derive it from the teams so the card still agrees with
+            // the builder's size-weighted balance.
+            const spread = spreadFromSums(
+              round.config.teams.map((team) => ({
+                sum: team.sum,
+                playerCount: team.players.length,
+              })),
+            )
+            return (
+              <li key={round.id}>
+                <details className="round-row">
+                  <summary>
+                    <span className="round-when">{formatWhen(round.createdAt)}</span>
+                    <span className="round-meta">
+                      <span>
+                        {round.config.teamCount} teams · spread{' '}
+                        {Math.round(spread)}{' '}
                       </span>
-                      <span className="round-team-players">
-                        {team.players.map((player) => player.name).join(', ') || '—'}
+                      <span className="round-meta-sub">
+                        tolerance ±{Math.round(round.config.tolerance)} elo
+                        {round.config.benchedIds.length > 0 &&
+                          ` · ${round.config.benchedIds.length} sat out`}
                       </span>
-                      <span className="round-team-sum">{team.sum}</span>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="buried-link"
-                  onClick={() => void onRemove(round.id)}
-                >
-                  Delete this round
-                </button>
-              </details>
-            </li>
-          ))}
+                    </span>
+                    <span className="round-caret" aria-hidden="true">
+                      +
+                    </span>
+                  </summary>
+                  <div className="round-teams">
+                    {round.config.teams.map((team, index) => {
+                      const sizePercent = teamSizePercent(
+                        team.players.length,
+                        referenceCount,
+                      )
+                      return (
+                        <div className="round-team" key={index}>
+                          <span
+                            className="round-team-name"
+                            style={{ color: teamColor(index) }}
+                          >
+                            Team {index + 1}
+                          </span>
+                          <span className="round-team-players">
+                            {team.players.map((player) => player.name).join(', ') ||
+                              '—'}
+                          </span>
+                          <span
+                            className="round-team-sum"
+                            title={teamSizeHint(sizePercent)}
+                          >
+                            {team.sum}
+                            {sizePercent !== 0 && (
+                              <span className="round-team-size">
+                                {' · '}
+                                {sizePercent > 0 ? '+' : ''}
+                                {sizePercent}%
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    className="buried-link"
+                    onClick={() => void onRemove(round.id)}
+                  >
+                    Delete this round
+                  </button>
+                </details>
+              </li>
+            )
+          })}
         </ul>
       )}
     </section>

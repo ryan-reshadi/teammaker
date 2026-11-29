@@ -245,9 +245,13 @@ export function PlayerProfile({
           note: `low ${stats.lowElo}`,
         },
         {
-          label: 'Avg damage',
-          value: Math.round(stats.avgDamage),
-          note: `${percent(stats.avgShare)} of the lobby`,
+          label: 'Damage share',
+          value:
+            stats.teamShareMatches > 0 ? percent(stats.avgTeamShare) : '—',
+          note:
+            stats.teamShareMatches > 0
+              ? 'of team damage'
+              : 'no teammate matches yet',
         },
       ]
     : []

@@ -38,9 +38,17 @@ export const FLAT_K_FORMULA = 4
 export const SHORT_HANDED_FORMULA = 5
 /** What one missing team-mate is worth to a team's expectation, in elo. */
 export const SHORT_HANDED_CREDIT = 200
+/**
+ * Effective-strength formula: the flat K above, but every team is compared on
+ * the size-weighted strength the builder shows, so a match's win odds and the
+ * builder's cannot disagree however uneven the teams are. Events written
+ * before it keep the fixed handicap they were rated with, which is why the
+ * short-handed formula stays.
+ */
+export const STRENGTH_FORMULA = 6
 
 /** Every formula a stored event can carry; 1 is unmarked (the legacy shape). */
-export type RatingFormula = 1 | 2 | 3 | 4 | 5
+export type RatingFormula = 1 | 2 | 3 | 4 | 5 | 6
 export const PROVISIONAL_MATCHES = 5
 export const PROVISIONAL_K_MULTIPLIER = 2
 /**
@@ -72,6 +80,31 @@ export const skillFromElo = (elo: number): number =>
 
 export const eloFromSkill = (skill: number): number =>
   clampElo(Math.round(skill) * ELO_PER_SKILL)
+
+/**
+ * Each player above an even share is worth this fraction of their team's total
+ * elo, and each player below it costs the same. An extra body is an advantage
+ * beyond its own rating, so a bigger team's total counts for more even when its
+ * players are rated lower; a team with exactly an even share is unchanged.
+ */
+export const TEAM_SIZE_BONUS = 0.05
+
+/** The multiplier a team of `playerCount` carries against an even share. */
+export function teamSizeFactor(
+  playerCount: number,
+  referenceCount: number,
+): number {
+  return 1 + TEAM_SIZE_BONUS * (playerCount - referenceCount)
+}
+
+/** Effective elo a team brings to a comparison, from its raw total and size. */
+export function teamStrength(
+  sum: number,
+  playerCount: number,
+  referenceCount: number,
+): number {
+  return sum * teamSizeFactor(playerCount, referenceCount)
+}
 
 /**
  * Elo is the stored rating and the 1-10 skill is its mirror. A patch that
@@ -181,6 +214,7 @@ export function isPlacement(places: unknown, teams: number): places is number[] 
  * it always did, which is what keeps every stored rating unchanged.
  */
 export function eventFormula(payload: MatchInput): RatingFormula {
+  if (payload.formula === STRENGTH_FORMULA) return STRENGTH_FORMULA
   if (payload.formula === SHORT_HANDED_FORMULA) return SHORT_HANDED_FORMULA
   if (payload.formula === FLAT_K_FORMULA) return FLAT_K_FORMULA
   if (payload.formula === PLACEMENT_FORMULA) return PLACEMENT_FORMULA
@@ -217,7 +251,7 @@ export type MatchInput = {
    * Only the placement formula reads the finishing order below, and only the
    * pre-v4 formulas read the provisional window.
    */
-  formula?: 2 | 3 | 4 | 5
+  formula?: 2 | 3 | 4 | 5 | 6
   /**
    * Finishing place per team, 1 for first; equal values are a tie. Ignored
    * unless the event carries the placement formula.
@@ -259,7 +293,7 @@ export type MatchTeamResult = { players: MatchPlayerResult[] }
 export type MatchResult = {
   teams: MatchTeamResult[]
   winner: number
-  /** Expected win probability for each team, from the weighted rating sums. */
+  /** Expected win probability per team, from its effective strength. */
   expected: number[]
 }
 
@@ -402,7 +436,10 @@ export function estimateRandomElo(
  * of three against equals is one win and one loss, which is exactly par.
  *
  * A short-handed team is rated with a handicap per missing player, so
- * outnumbering counts for more than the rating gap it hides.
+ * outnumbering counts for more than the rating gap it hides. New matches carry
+ * the effective-strength formula instead: every team is compared on the same
+ * size-weighted strength the builder shows. The handicap stays for the events
+ * that were rated with it, so their stored deltas replay unchanged.
  */
 export function rateMatch(
   input: MatchInput,
@@ -484,14 +521,22 @@ export function rateMatch(
   // handicap on top of the rating slots it is missing: each absent player is
   // worth `SHORT_HANDED_CREDIT` elo, so being a player down is never mistaken
   // for being the favourite just because those who turned up are rated higher.
+  // The size-aware formula compares the builder's effective strength instead,
+  // so a match and the builder never disagree about who is favoured.
   const largest = Math.max(...sizes)
+  const referenceCount =
+    sizes.reduce((sum, size) => sum + size, 0) / teams.length
   const expected = expectationsFromStrengths(
     formula === SHORT_HANDED_FORMULA
       ? strength.map(
           (value, index) =>
             value - (largest - sizes[index]!) * SHORT_HANDED_CREDIT,
         )
-      : strength,
+      : formula === STRENGTH_FORMULA
+        ? strength.map((value, index) =>
+            teamStrength(value, sizes[index]!, referenceCount),
+          )
+        : strength,
   )
   // A placement event replaces the winner flag with the share of the field each
   // team finished above. Without a usable order it keeps the old term rather

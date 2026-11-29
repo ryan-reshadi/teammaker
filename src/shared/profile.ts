@@ -89,9 +89,14 @@ export type ProfileBaseline = {
   /** Rated matches only; adjustments never count here. */
   matches: number
   wins: number
-  damage: number
-  /** Sum of each match's share of the lobby damage; divide by `matches`. */
-  share: number
+  /**
+   * Sum of each match's share of the player's own team's damage; divide by
+   * `teamShareMatches`. A match where the player was alone on their team is
+   * left out, because 100% of one player says nothing about contribution.
+   */
+  teamShare: number
+  /** Matches that contributed a team-damage share. */
+  teamShareMatches: number
   peak: number | null
   low: number | null
   lastElo: number | null
@@ -121,8 +126,10 @@ export type ProfileStats = {
   currentElo: number
   peakElo: number
   lowElo: number
-  avgDamage: number
-  avgShare: number
+  /** Mean share of the player's own team's damage, teammate matches only. */
+  avgTeamShare: number
+  /** Matches that contributed a team-damage share; 0 means none did. */
+  teamShareMatches: number
   bestWin: ProfileMark | null
   worstLoss: ProfileMark | null
 }
@@ -205,8 +212,8 @@ function emptyBaseline(): ProfileBaseline {
     version: PROFILE_BASELINE_VERSION,
     matches: 0,
     wins: 0,
-    damage: 0,
-    share: 0,
+    teamShare: 0,
+    teamShareMatches: 0,
     peak: null,
     low: null,
     lastElo: null,
@@ -298,8 +305,10 @@ export function normalizeBaseline(value: unknown): ProfileBaseline | null {
     version: PROFILE_BASELINE_VERSION,
     matches: count(record.matches),
     wins: count(record.wins),
-    damage: count(record.damage),
-    share: count(record.share),
+    // A summary written before team shares existed has neither field, so the
+    // average starts from whatever matches the log still holds.
+    teamShare: count(record.teamShare),
+    teamShareMatches: count(record.teamShareMatches),
     peak: optionalElo(record.peak),
     low: optionalElo(record.low),
     lastElo: optionalElo(record.lastElo),
@@ -403,16 +412,19 @@ function accumulate(
     if (!found) continue
     const { teamIndex, player } = found
     const won = teamIndex === event.winner
-    const lobbyDamage = event.teams.reduce(
-      (sum, team) =>
-        sum + team.players.reduce((teamSum, entry) => teamSum + entry.damage, 0),
-      0,
-    )
+    const team = event.teams[teamIndex]
+    const teamDamage = team
+      ? team.players.reduce((sum, entry) => sum + entry.damage, 0)
+      : 0
 
     baseline.matches += 1
     if (won) baseline.wins += 1
-    baseline.damage += player.damage
-    if (lobbyDamage > 0) baseline.share += player.damage / lobbyDamage
+    // A lone player always holds 100% of their team's damage, which says
+    // nothing about how much they contributed, so that match is not counted.
+    if (team && team.players.length > 1 && teamDamage > 0) {
+      baseline.teamShare += player.damage / teamDamage
+      baseline.teamShareMatches += 1
+    }
     baseline.streak = won
       ? Math.max(1, baseline.streak + 1)
       : Math.min(-1, baseline.streak - 1)
@@ -616,8 +628,11 @@ export function deriveProfile(input: ProfileInput): PlayerProfile {
       currentElo,
       peakElo,
       lowElo,
-      avgDamage: matches > 0 ? baseline.damage / matches : 0,
-      avgShare: matches > 0 ? baseline.share / matches : 0,
+      avgTeamShare:
+        baseline.teamShareMatches > 0
+          ? baseline.teamShare / baseline.teamShareMatches
+          : 0,
+      teamShareMatches: baseline.teamShareMatches,
       bestWin: baseline.bestWin,
       worstLoss: baseline.worstLoss,
     },

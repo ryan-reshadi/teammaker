@@ -1,7 +1,8 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import {
   TEAM_SIZE_BONUS,
-  teamSizeFactor,
+  teamSizeHint,
+  teamSizePercent,
   type PairRule,
   type SolveResult,
   type SolverTeam,
@@ -59,8 +60,7 @@ function TeamColumn({
   reference: number
 }) {
   const roles = countRoles(team.players, tags.map((tag) => tag.id))
-  const sizePercent =
-    Math.round((teamSizeFactor(team.players.length, reference) - 1) * 1000) / 10
+  const sizePercent = teamSizePercent(team.players.length, reference)
   return (
     <div
       className="team"
@@ -75,11 +75,7 @@ function TeamColumn({
         <span className="team-name">Team {index + 1}</span>
         <span
           className="team-sum"
-          title={
-            sizePercent === 0
-              ? undefined
-              : `Counts ${sizePercent > 0 ? '+' : ''}${sizePercent}% for its team size.`
-          }
+          title={teamSizeHint(sizePercent)}
         >
           {team.sum}
         </span>

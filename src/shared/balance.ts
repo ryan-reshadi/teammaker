@@ -6,7 +6,7 @@
  * that total by its size, so spreads can be fractional.
  */
 
-import { ELO_MAX, clampElo } from './elo'
+import { ELO_MAX, clampElo, teamSizeFactor, teamStrength } from './elo'
 import { normalizeTags } from './roles'
 
 export type SolverPlayer = {
@@ -24,29 +24,26 @@ export type SolverTeam = {
   strength: number
 }
 
-/**
- * Each player above an even share is worth this fraction of their team's total
- * elo, and each player below it costs the same. An extra body is an advantage
- * beyond its own rating, so a bigger team's total counts for more even when its
- * players are rated lower; a team with exactly an even share is unchanged.
- */
-export const TEAM_SIZE_BONUS = 0.05
+// The size weighting lives in `elo.ts` with the rest of the rating maths, so
+// `rateMatch` can read it without importing this module. Re-exported here for
+// the solver and the components that already reach for it in this file.
+export { TEAM_SIZE_BONUS, teamSizeFactor, teamStrength } from './elo'
 
-/** The multiplier a team of `playerCount` carries against an even share. */
-export function teamSizeFactor(
+/** The rounded percentage a team's size adds to its total, for display. */
+export function teamSizePercent(
   playerCount: number,
   referenceCount: number,
 ): number {
-  return 1 + TEAM_SIZE_BONUS * (playerCount - referenceCount)
+  if (!(referenceCount > 0)) return 0
+  return (
+    Math.round((teamSizeFactor(playerCount, referenceCount) - 1) * 1000) / 10
+  )
 }
 
-/** Effective elo a team brings to a comparison, from its raw total and size. */
-export function teamStrength(
-  sum: number,
-  playerCount: number,
-  referenceCount: number,
-): number {
-  return sum * teamSizeFactor(playerCount, referenceCount)
+/** The hint shown beside a team total; absent when the size changes nothing. */
+export function teamSizeHint(percent: number): string | undefined {
+  if (percent === 0) return undefined
+  return `Counts ${percent > 0 ? '+' : ''}${percent}% for its team size.`
 }
 
 export type Arrangement = {
@@ -150,6 +147,25 @@ export function arrangementSpread(teams: { strength: number }[]): number {
     if (team.strength > max) max = team.strength
   }
   return max - min
+}
+
+/**
+ * The effective spread of teams known only by their raw totals and sizes.
+ * Saved rounds are snapshots, and a round saved before the size weighting (or
+ * by an older build) recorded a raw-sum spread; deriving it here keeps the card
+ * comparable with what the builder says about the same teams now.
+ */
+export function spreadFromSums(
+  teams: readonly { sum: number; playerCount: number }[],
+): number {
+  if (teams.length === 0) return 0
+  const playerCount = teams.reduce((count, team) => count + team.playerCount, 0)
+  const reference = playerCount / teams.length
+  return arrangementSpread(
+    teams.map((team) => ({
+      strength: teamStrength(team.sum, team.playerCount, reference),
+    })),
+  )
 }
 
 type Candidate = {

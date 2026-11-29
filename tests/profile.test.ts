@@ -99,11 +99,10 @@ test('a profile counts the record, the streak and the elo line', () => {
     currentElo: 520,
     peakElo: 550,
     lowElo: 500,
-    avgDamage: 100,
   })
   expect(profile.stats.winRate).toBeCloseTo(2 / 3, 6)
-  // The own damage is always 100 of a 340-point lobby.
-  expect(profile.stats.avgShare).toBeCloseTo(100 / 340, 6)
+  // Ada's 100 damage is always half of her 180-point team's damage.
+  expect(profile.stats.avgTeamShare).toBeCloseTo(100 / 180, 6)
   expect(profile.stats.bestWin).toMatchObject({ eventId: 'm1', delta: 32 })
   expect(profile.stats.worstLoss).toMatchObject({ eventId: 'm3', delta: -30 })
   expect(profile.eloSeries.map((point) => point.elo)).toEqual([
@@ -120,6 +119,35 @@ test('a profile counts the record, the streak and the elo line', () => {
     foldedEvents: 0,
     squashedRemoved: 0,
   })
+})
+
+test('a match alone on a team does not count towards the damage share', () => {
+  const profile = profileOf(
+    [
+      match('m1', 1_000, 0, [
+        [ada(500, 520)],
+        [player('bo', 'Bo'), player('cy', 'Cy')],
+      ]),
+      match('m2', 2_000, 0, [
+        [ada(520, 540), player('bo', 'Bo')],
+        [player('cy', 'Cy'), player('di', 'Di')],
+      ]),
+    ],
+    540,
+  )
+
+  // The solo match would be a meaningless 100%, so only the team match counts.
+  expect(profile.stats.matches).toBe(2)
+  expect(profile.stats.teamShareMatches).toBe(1)
+  expect(profile.stats.avgTeamShare).toBeCloseTo(100 / 180, 6)
+
+  // A player whose every match was a duel has no share to report yet.
+  const duels = profileOf(
+    [match('d1', 1_000, 0, [[ada(500, 520)], [player('bo', 'Bo')]])],
+    520,
+  )
+  expect(duels.stats.teamShareMatches).toBe(0)
+  expect(duels.stats.avgTeamShare).toBe(0)
 })
 
 test('teammates rank most common, least common and best duo', () => {
@@ -348,7 +376,7 @@ test('a folded baseline and the kept window derive the same profile', () => {
   expect(folded.stats.longestWin).toBe(3)
   expect(folded.stats.bestWin).toEqual(whole.stats.bestWin)
   expect(folded.stats.worstLoss).toEqual(whole.stats.worstLoss)
-  expect(folded.stats.avgShare).toBeCloseTo(whole.stats.avgShare, 6)
+  expect(folded.stats.avgTeamShare).toBeCloseTo(whole.stats.avgTeamShare, 6)
   expect(
     folded.teammates.mostCommon.map((entry) => [entry.playerId, entry.matches]),
   ).toEqual(whole.teammates.mostCommon.map((entry) => [entry.playerId, entry.matches]))

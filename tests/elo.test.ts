@@ -8,6 +8,7 @@ import {
   PROVISIONAL_MATCHES,
   SHORT_HANDED_CREDIT,
   SHORT_HANDED_FORMULA,
+  STRENGTH_FORMULA,
   clampElo,
   eloFromSkill,
   estimateRandomElo,
@@ -20,6 +21,7 @@ import {
   rateMatch,
   replay,
   skillFromElo,
+  teamStrength,
   type MatchInput,
   type RatingEvent,
 } from '../src/shared/elo'
@@ -1053,6 +1055,77 @@ describe('short-handed teams', () => {
     ])
     const fresh = rateMatch(duel.input, duel.ratings, 32, {
       formula: SHORT_HANDED_FORMULA,
+      priorMatches: new Map([['p0', 0], ['p1', 0]]),
+    })
+    expect(fresh.result.teams[0]!.players[0]!.delta).toBe(16)
+  })
+})
+
+describe('effective-strength teams', () => {
+  /**
+   * Three 800s against two 1200s: the raw sums are level, so the size
+   * weighting is the only thing separating the teams.
+   */
+  const uneven = () =>
+    match([
+      [800, 800, 800].map((elo) => ({ elo, damage: 100 })),
+      [1200, 1200].map((elo) => ({ elo, damage: 150 })),
+    ])
+
+  test('new matches use the same effective strength the builder shows', () => {
+    const { input, ratings } = uneven()
+    const { result } = rateMatch(input, ratings, 32, {
+      formula: STRENGTH_FORMULA,
+    })
+    // The builder scales each raw sum by 5% per player above the 2.5-player
+    // even share, then reads win odds from those strengths.
+    const reference = 5 / 2
+    const builder = expectationsFromStrengths(
+      [2400, 2400].map((sum, index) =>
+        teamStrength(sum, [3, 2][index]!, reference),
+      ),
+    )
+    expect(result.expected).toEqual(builder)
+    // The extra body makes the bigger team the favourite on equal sums.
+    expect(result.expected[0]).toBeCloseTo(0.666, 3)
+  })
+
+  test('a stored short-handed event keeps replaying with its handicap', () => {
+    const { input, ratings } = uneven()
+    const legacy: RatingEvent = {
+      id: 'legacy',
+      position: 0,
+      kind: 'match',
+      createdAt: 0,
+      updatedAt: 0,
+      payload: { ...input, formula: SHORT_HANDED_FORMULA, k: 32 },
+    }
+    const roster = [...ratings].map(([id, elo]) => ({
+      id,
+      name: id,
+      baseElo: elo,
+    }))
+    const { outcomes } = replay([legacy], roster, 32)
+    const outcome = outcomes.get('legacy')!
+    expect(outcome.kind).toBe('match')
+    if (outcome.kind !== 'match') return
+    // One missing player: 2400 - 200 against 2400, exactly as it was rated.
+    expect(outcome.result.expected).toEqual(
+      expectationsFromStrengths([2400 - SHORT_HANDED_CREDIT, 2400]),
+    )
+    expect(outcome.result.expected[0]).toBeCloseTo(0.24025, 4)
+  })
+
+  test('the new marker is recognised and keeps the flat K', () => {
+    expect(
+      eventFormula({ label: '', winner: 0, teams: [], formula: STRENGTH_FORMULA }),
+    ).toBe(STRENGTH_FORMULA)
+    const duel = match([
+      [{ elo: 500, damage: 100 }],
+      [{ elo: 500, damage: 100 }],
+    ])
+    const fresh = rateMatch(duel.input, duel.ratings, 32, {
+      formula: STRENGTH_FORMULA,
       priorMatches: new Map([['p0', 0], ['p1', 0]]),
     })
     expect(fresh.result.teams[0]!.players[0]!.delta).toBe(16)
