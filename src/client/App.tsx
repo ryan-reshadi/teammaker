@@ -31,6 +31,7 @@ import {
   unassignPlayer,
   type BuilderMode,
 } from './customTeams'
+import { parseJoinToken } from './joinRoute'
 import { usePlayerDrag } from './playerDrag'
 import { DropDock } from './components/DropDock'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
@@ -108,7 +109,7 @@ async function loadWorkspace(store: Store) {
 
 const initialJoinToken = () => {
   const match = window.location.pathname.match(/^\/join\/(.+)$/)
-  return match ? decodeURIComponent(match[1]!) : null
+  return match ? parseJoinToken(match[1]) : null
 }
 
 type ProfileRoute = { groupId: string; playerId: string }
