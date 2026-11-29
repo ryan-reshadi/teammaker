@@ -1,5 +1,10 @@
 # Repository guidance
 
+## Commits
+
+Commit every feature you add while working. Keep each feature in its own
+commit, and include the related implementation and documentation changes.
+
 ## Project knowledge graph
 
 Before exploring source files for architecture, code ownership, or cross-module
