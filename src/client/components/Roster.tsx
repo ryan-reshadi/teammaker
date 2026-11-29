@@ -75,6 +75,13 @@ export function Roster({
   const [emailDraft, setEmailDraft] = useState('')
 
   const sitting = new Set(sitOutIds)
+  // #1 is the highest elo. Equal elos keep their roster order, so every player
+  // still gets their own number.
+  const rankById = new Map(
+    [...players]
+      .sort((a, b) => b.elo - a.elo)
+      .map((player, index) => [player.id, index + 1] as const),
+  )
   const total = players.reduce((sum, player) => sum + player.elo, 0)
   const benched = players.filter((player) => sitting.has(player.id)).length
   const average = players.length ? Math.round(total / players.length) : 0
@@ -258,6 +265,7 @@ export function Roster({
                 ? [history[0]!.eloBefore, ...history.map((entry) => entry.eloAfter)]
                 : [player.elo]
             const isSitting = sitting.has(player.id)
+            const rank = rankById.get(player.id)!
             return (
               <li key={player.id} className={`player-row${isSitting ? ' benched' : ''}`}>
                 <div className="player-main">
@@ -375,6 +383,12 @@ export function Roster({
                       }
                     >
                       <span className="player-name-line">
+                        <span
+                          className="player-rank"
+                          title={`Rank ${rank} by elo`}
+                        >
+                          #{rank}
+                        </span>
                         <span className="player-name-text">{player.name}</span>
                         {connectedIds.includes(player.id) && (
                           <span className="chip good player-you">You</span>
