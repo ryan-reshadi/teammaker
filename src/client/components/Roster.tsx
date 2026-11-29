@@ -143,6 +143,13 @@ export function Roster({
     const before = heightsBefore.current
     heightsBefore.current = new Map()
     if (!changed) return
+    // Older engines have no Web Animations; the placard still folds, it just
+    // swaps instantly instead of easing.
+    if (
+      typeof Element === 'undefined' ||
+      typeof Element.prototype.animate !== 'function'
+    )
+      return
     const reduceMotion =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -159,7 +166,7 @@ export function Roster({
           { height: `${from}px`, overflow: 'hidden' },
           { height: `${rect.height}px`, overflow: 'hidden' },
         ],
-        { duration: 260, easing: ease },
+        { duration: 220, easing: ease },
       )
       row
         .querySelector('.collapse-toggle')
@@ -168,7 +175,7 @@ export function Roster({
             { opacity: 0, transform: 'rotate(-45deg) scale(0.85)' },
             { opacity: 1, transform: 'none' },
           ],
-          { duration: 240, easing: ease, fill: 'backwards' },
+          { duration: 200, easing: ease, fill: 'backwards' },
         )
       // The name line leads, then the rating and the footer follow it in.
       row
@@ -182,8 +189,8 @@ export function Roster({
               { opacity: 1, transform: 'none' },
             ],
             {
-              duration: 220,
-              delay: index * 18,
+              duration: 190,
+              delay: index * 16,
               easing: ease,
               fill: 'backwards',
             },
