@@ -336,7 +336,7 @@ const playerSelect = () =>
 type Mounted = { root: ReturnType<typeof createRoot>; host: { remove(): void } }
 let mounted: Mounted | null = null
 
-const mount = async (path: string, user: User) => {
+const mount = async (path: string, user: User | null) => {
   currentUser = user
   win.history.replaceState({}, '', path)
   const host = win.document.createElement('div')
@@ -1388,4 +1388,36 @@ test('the roster editor connects and disconnects player emails', async () => {
       )
     ).players[0]!.emails,
   ).toEqual(['second@example.test'])
+})
+
+test('a device-only roster still offers Edit on each player', async () => {
+  // No account and no group: the roster lives in this browser, where a name
+  // already opens the editor. The row keeps the explicit Edit action a shared
+  // roster shows, so the affordance does not appear and vanish with sign-in.
+  await mount('/', null)
+  await waitForText('This device only', 'the device-only header')
+  await waitFor(
+    () => q('input[aria-label="New player name"]') !== null,
+    'the device-only add form',
+  )
+
+  await typeInto(q<Field>('input[aria-label="New player name"]')!, 'Ada')
+  await waitFor(() => !findButton('Add').disabled, 'a ready Add button')
+  // The device store answers after a tick, so settle it inside the act that
+  // pressed Add rather than leaving the row's arrival outside one.
+  await act(async () => {
+    findButton('Add').dispatchEvent(
+      new win.MouseEvent('click', { bubbles: true }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  await waitForText('Ada', 'the player row')
+
+  const edit = q<Element>('button.player-edit')
+  expect(edit?.getAttribute('aria-label')).toBe('Edit Ada')
+  await click(edit)
+  await waitFor(
+    () => q('input[aria-label="Name for Ada"]') !== null,
+    'the details editor',
+  )
 })
