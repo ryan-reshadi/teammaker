@@ -15,3 +15,12 @@ __pycache__/
 ocr/tests/captures/*
 !ocr/tests/captures/.gitkeep
 !ocr/tests/captures/README.md
+
+# Graphify: commit the shared map (graph.json, GRAPH_REPORT.md) so any clone and
+# any agent can read it without a rebuild. Keep local cache, the redundant HTML
+# render, and machine-specific sidecars (interpreter/scan paths) out of git.
+graphify-out/cache/
+graphify-out/graph.html
+graphify-out/manifest.json
+graphify-out/cost.json
+graphify-out/.graphify_*

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-client/
+.data/
+.wrangler/
+.git/
+.graphify-runtime/
+graphify-out/cache/
+graphify-out/manifest.json
+graphify-out/cost.json
+*.png
+*.jpg
+*.jpeg
+*.webp
