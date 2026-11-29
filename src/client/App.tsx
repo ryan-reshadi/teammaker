@@ -23,12 +23,15 @@ import type {
 import { Build } from './components/Build'
 import { FullRoster } from './components/FullRoster'
 import {
+  assignPlayer,
   emptyTeams,
   reconcileTeams,
   resizeTeams,
   teamOfPlayer,
+  unassignPlayer,
   type BuilderMode,
 } from './customTeams'
+import { usePlayerDrag } from './playerDrag'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
@@ -137,6 +140,7 @@ export function App() {
   const [sitOuts, setSitOuts] = useState<string[]>([])
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [fullRoster, setFullRoster] = useState(false)
+  const [dragNotice, setDragNotice] = useState('')
   const [events, setEvents] = useState<RatingEventView[]>([])
   const [kFactor, setKFactor] = useState(DEFAULT_K_FACTOR)
   const [squashed, setSquashed] = useState<SquashInfo | null>(null)
@@ -697,6 +701,53 @@ export function App() {
     setCustomTeams(emptyTeams(teamCount))
   }, [teamCount])
 
+  /**
+   * Placing a player is the one path shared by dragging and the assign menu:
+   * a team adds or moves them, and unassigned takes them back off. A benched
+   * player is brought back in as soon as they are placed.
+   */
+  const placeCustomPlayer = useCallback(
+    (playerId: string, teamIndex: number | null) => {
+      if (!activeId) return
+      if (
+        teamIndex !== null &&
+        (!Number.isInteger(teamIndex) ||
+          teamIndex < 0 ||
+          teamIndex >= teamCount)
+      )
+        return
+      setCustomTeams((previous) =>
+        teamIndex === null
+          ? unassignPlayer(previous, playerId)
+          : assignPlayer(previous, playerId, teamIndex),
+      )
+      if (sitOuts.includes(playerId)) {
+        const next = sitOuts.filter((id) => id !== playerId)
+        writeSitOuts(activeId, next)
+        setSitOuts(next)
+      }
+      const player = players.find((entry) => entry.id === playerId)
+      if (!player) return
+      setDragNotice(
+        teamIndex === null
+          ? `${player.name} is unassigned.`
+          : `${player.name} is on Team ${teamIndex + 1}.`,
+      )
+    },
+    [activeId, players, sitOuts, teamCount],
+  )
+
+  const dropCustomPlayer = useCallback(
+    (playerId: string, target: { kind: 'team'; teamIndex: number } | { kind: 'roster' }) => {
+      placeCustomPlayer(
+        playerId,
+        target.kind === 'roster' ? null : target.teamIndex,
+      )
+    },
+    [placeCustomPlayer],
+  )
+  const drag = usePlayerDrag(dropCustomPlayer)
+
   const applySitOuts = useCallback(
     (ids: string[]) => {
       if (!activeId) return
@@ -996,6 +1047,20 @@ export function App() {
 
   return (
     <div className="app">
+      {drag.drag && (
+        <div
+          ref={drag.ghostRef}
+          className="drag-ghost"
+          style={{
+            transform: `translate3d(${drag.drag.x}px, ${drag.drag.y}px, 0)`,
+          }}
+        >
+          {drag.drag.name}
+        </div>
+      )}
+      <p className="sr-only" role="status">
+        {dragNotice}
+      </p>
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -1269,6 +1334,22 @@ export function App() {
                 }
                 onExpandAll={() => setAllCollapsed([])}
                 onOpenFullRoster={() => setFullRoster(true)}
+                assignable={builderMode === 'custom'}
+                assignedTeam={
+                  builderMode === 'custom'
+                    ? (id) => teamOfPlayer(customTeams, id)
+                    : undefined
+                }
+                teamCount={teamCount}
+                onAssignPlayer={placeCustomPlayer}
+                onStartDrag={
+                  builderMode === 'custom'
+                    ? (event, player) => drag.start(event, player.id, player.name)
+                    : undefined
+                }
+                dropActive={
+                  builderMode === 'custom' && drag.target?.kind === 'roster'
+                }
                 suggestions={suggestions}
                 canEdit={canEdit}
                 onAdd={addPlayers}
@@ -1291,6 +1372,8 @@ export function App() {
                 onBuilderMode={chooseBuilderMode}
                 onGenerateBalanced={startBalanced}
                 onClearCustom={clearCustomTeams}
+                onAssignPlayer={placeCustomPlayer}
+                dropTarget={builderMode === 'custom' ? drag.target : null}
                 teamCount={teamCount}
                 tolerance={tolerance}
                 onTeamCount={setTeamCount}
@@ -1339,6 +1422,10 @@ export function App() {
             builderMode === 'custom'
               ? (id) => teamOfPlayer(customTeams, id)
               : undefined
+          }
+          teamCount={teamCount}
+          onAssignPlayer={
+            builderMode === 'custom' ? placeCustomPlayer : undefined
           }
           onToggleSit={toggleSit}
           onClose={() => setFullRoster(false)}

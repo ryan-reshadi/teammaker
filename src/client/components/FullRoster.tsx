@@ -24,6 +24,8 @@ type Props = {
   onToggleSit: (id: string) => void
   /** The custom team a player sits on, or null when unassigned. */
   assignedTeam?: (id: string) => number | null
+  teamCount?: number
+  onAssignPlayer?: (id: string, teamIndex: number | null) => void
   onClose: () => void
 }
 
@@ -47,6 +49,8 @@ export function FullRoster({
   sitOutIds,
   onToggleSit,
   assignedTeam,
+  teamCount = 0,
+  onAssignPlayer,
   onClose,
 }: Props) {
   const [view, setView] = useState<RosterView>(() => readRosterView(groupId))
@@ -116,25 +120,31 @@ export function FullRoster({
     }))
   }
 
-  /** Custom order only: move one card to just before another. */
-  const moveBefore = (id: string, beforeId: string) => {
-    if (!id || id === beforeId) return
+  /**
+   * Custom order only: dropping above the source places the card before the
+   * target, and dropping below places it after, so a drag lands where it looks
+   * like it will.
+   */
+  const moveOnto = (id: string, targetId: string) => {
+    if (!id || id === targetId) return
     setView((current) => {
       const order = reconcileOrder(
         current.order,
         players.map((player) => player.id),
       )
       const from = order.indexOf(id)
-      if (from < 0) return current
+      const to = order.indexOf(targetId)
+      if (from < 0 || to < 0) return current
       const [moved] = order.splice(from, 1)
       if (!moved) return current
-      const to = order.indexOf(beforeId)
-      order.splice(to < 0 ? order.length : to, 0, moved)
+      const targetIndex = order.indexOf(targetId)
+      order.splice(from < to ? targetIndex + 1 : targetIndex, 0, moved)
       return { ...current, sort: 'custom', order }
     })
     const moved = players.find((player) => player.id === id)
-    const target = players.find((player) => player.id === beforeId)
-    if (moved && target) setNotice(`${moved.name} moved before ${target.name}.`)
+    const target = players.find((player) => player.id === targetId)
+    if (moved && target)
+      setNotice(`${moved.name} moved next to ${target.name}.`)
   }
 
   const moveBy = (id: string, delta: number) => {
@@ -169,7 +179,7 @@ export function FullRoster({
     if (!customOrder) return
     event.preventDefault()
     const id = event.dataTransfer.getData('text/plain') || dragId
-    if (id) moveBefore(id, targetId)
+    if (id) moveOnto(id, targetId)
     setDragId(null)
   }
 
@@ -287,10 +297,9 @@ export function FullRoster({
                   onDragStart={(event) => dragStart(event, player.id)}
                   onDragEnd={() => setDragId(null)}
                   onDragOver={(event) => {
-                    if (customOrder && dragId && dragId !== player.id) {
-                      event.preventDefault()
-                      event.dataTransfer.dropEffect = 'move'
-                    }
+                    if (!customOrder) return
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = 'move'
                   }}
                   onDrop={(event) => dropOn(event, player.id)}
                 >
@@ -367,7 +376,37 @@ export function FullRoster({
                     {shownFields.includes('team') && (
                       <div>
                         <dt>Team</dt>
-                        <dd>{team === null ? 'Unassigned' : `Team ${team + 1}`}</dd>
+                        <dd>
+                          {onAssignPlayer ? (
+                            <select
+                              className="input assign-select"
+                              aria-label={`Assign ${player.name} to a team`}
+                              value={team === null ? '' : String(team)}
+                              onChange={(event) =>
+                                onAssignPlayer(
+                                  player.id,
+                                  event.target.value === ''
+                                    ? null
+                                    : Number(event.target.value),
+                                )
+                              }
+                            >
+                              <option value="">Unassigned</option>
+                              {Array.from(
+                                { length: teamCount },
+                                (_, index) => (
+                                  <option key={index} value={index}>
+                                    Team {index + 1}
+                                  </option>
+                                ),
+                              )}
+                            </select>
+                          ) : team === null ? (
+                            'Unassigned'
+                          ) : (
+                            `Team ${team + 1}`
+                          )}
+                        </dd>
                       </div>
                     )}
                     {shownFields.includes('tags') && (

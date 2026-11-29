@@ -19,6 +19,7 @@ import {
   customArrangement,
   type BuilderMode,
 } from '../customTeams'
+import type { DropTarget } from '../playerDrag'
 import { syncPairRules } from '../pairRules'
 import { solveInWorker } from '../solverClient'
 import { describeSolveResult } from '../solvePresentation'
@@ -42,6 +43,9 @@ type Props = {
   /** Clears the custom draft and returns to the generated result. */
   onGenerateBalanced: () => void
   onClearCustom: () => void
+  onAssignPlayer: (id: string, teamIndex: number | null) => void
+  /** The team or roster under a pointer drag, for highlighting. */
+  dropTarget: DropTarget | null
   teamCount: number
   tolerance: number
   onTeamCount: (value: number) => void
@@ -61,6 +65,9 @@ function TeamColumn({
   tags,
   reference,
   placeholder,
+  dropEnabled,
+  dropActive,
+  onRemovePlayer,
 }: {
   team: SolverTeam
   index: number
@@ -69,6 +76,10 @@ function TeamColumn({
   tags: GroupTag[]
   /** Shown in place of the player list when a custom team is empty. */
   placeholder?: string
+  /** Marks this column as a drop zone while the custom draft is active. */
+  dropEnabled?: boolean
+  dropActive?: boolean
+  onRemovePlayer?: (id: string) => void
   /** The even share of players, which an uneven team's size is measured against. */
   reference: number
 }) {
@@ -76,7 +87,9 @@ function TeamColumn({
   const sizePercent = teamSizePercent(team.players.length, reference)
   return (
     <div
-      className="team"
+      className={`team${dropActive ? ' drop-active' : ''}`}
+      data-drop-kind={dropEnabled ? 'team' : undefined}
+      data-team-index={dropEnabled ? index : undefined}
       style={
         {
           '--team-color': teamColor(index),
@@ -131,6 +144,17 @@ function TeamColumn({
             <li key={player.id}>
               <span className="team-player">{player.name}</span>
               <span className="team-skill">{player.elo}</span>
+              {onRemovePlayer && (
+                <button
+                  type="button"
+                  className="icon-button team-remove"
+                  aria-label={`Take ${player.name} off Team ${index + 1}`}
+                  title={`Take ${player.name} off this team`}
+                  onClick={() => onRemovePlayer(player.id)}
+                >
+                  ×
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -157,6 +181,8 @@ export function Build({
   onBuilderMode,
   onGenerateBalanced,
   onClearCustom,
+  onAssignPlayer,
+  dropTarget,
   teamCount,
   tolerance,
   onTeamCount,
@@ -236,10 +262,7 @@ export function Build({
   const customView = {
     bestEffort: false,
     coverage: null,
-    notice:
-      custom && !custom.comparable
-        ? 'Assign players to at least two teams to compare win odds and spread.'
-        : null,
+    notice: null,
     offerTolerance: false,
     offerClearPairs: false,
   }
@@ -586,15 +609,28 @@ export function Build({
                   odds={custom.odds[position] ?? null}
                   tags={tags}
                   reference={custom.reference}
-                  placeholder="No players yet"
+                  placeholder="Drag a player here"
+                  dropEnabled
+                  dropActive={
+                    dropTarget?.kind === 'team' &&
+                    dropTarget.teamIndex === position
+                  }
+                  onRemovePlayer={(id) => onAssignPlayer(id, null)}
                 />
               ))}
             </div>
 
             {custom.assignedCount === 0 && (
               <p className="caption">
-                No players assigned yet. Put players on teams to see the live
-                elo, win odds and spread.
+                No players assigned yet. Drag a player from the roster onto a
+                team, or use their team menu, to see live elo, win odds and
+                spread.
+              </p>
+            )}
+            {!custom.comparable && custom.assignedCount > 0 && (
+              <p className="caption">
+                Put players on at least two teams to compare win odds and
+                spread.
               </p>
             )}
             {custom.comparable && (

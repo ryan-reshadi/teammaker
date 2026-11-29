@@ -24,6 +24,14 @@ type Props = {
   onCollapseAll: () => void
   onExpandAll: () => void
   onOpenFullRoster: () => void
+  /** True while the builder is in custom mode and players can be placed. */
+  assignable?: boolean
+  assignedTeam?: (id: string) => number | null
+  teamCount?: number
+  onAssignPlayer?: (id: string, teamIndex: number | null) => void
+  onStartDrag?: (event: React.PointerEvent<Element>, player: Player) => void
+  /** The roster itself is the unassign drop zone for a drag in progress. */
+  dropActive?: boolean
   suggestions: string[]
   canEdit: boolean
   onAdd: (drafts: PlayerDraft[]) => Promise<void>
@@ -57,6 +65,12 @@ export function Roster({
   onCollapseAll,
   onExpandAll,
   onOpenFullRoster,
+  assignable = false,
+  assignedTeam,
+  teamCount = 0,
+  onAssignPlayer,
+  onStartDrag,
+  dropActive = false,
   suggestions,
   canEdit,
   onAdd,
@@ -170,7 +184,11 @@ export function Roster({
   }
 
   return (
-    <section className="panel roster" aria-labelledby="roster-title">
+    <section
+      className={`panel roster${dropActive ? ' drop-target' : ''}`}
+      aria-labelledby="roster-title"
+      data-drop-kind={assignable ? 'roster' : undefined}
+    >
       <div className="panel-head">
         <div>
           <h2 id="roster-title">Roster</h2>
@@ -299,6 +317,7 @@ export function Roster({
                 : [player.elo]
             const isSitting = sitting.has(player.id)
             const isFolded = folded.has(player.id)
+            const team = assignedTeam?.(player.id) ?? null
             const rank = rankById.get(player.id)!
             return (
               <li
@@ -309,6 +328,16 @@ export function Roster({
               >
                 {isFolded ? (
                   <div className="player-compact">
+                    {assignable && onStartDrag && (
+                      <span
+                        className="drag-handle"
+                        aria-hidden="true"
+                        title="Drag to assign"
+                        onPointerDown={(event) => onStartDrag(event, player)}
+                      >
+                        ⠿
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="collapse-toggle"
@@ -353,10 +382,37 @@ export function Roster({
                       {connectedIds.includes(player.id) && (
                         <span className="chip good player-you">You</span>
                       )}
+                      {team !== null && (
+                        <span className="chip good player-team">
+                          Team {team + 1}
+                        </span>
+                      )}
                     </button>
                     <span className="compact-elo" title={`${player.elo} elo`}>
                       {player.elo}
                     </span>
+                    {assignable && onAssignPlayer && (
+                      <select
+                        className="input assign-select"
+                        aria-label={`Assign ${player.name} to a team`}
+                        value={team === null ? '' : String(team)}
+                        onChange={(event) =>
+                          onAssignPlayer(
+                            player.id,
+                            event.target.value === ''
+                              ? null
+                              : Number(event.target.value),
+                          )
+                        }
+                      >
+                        <option value="">No team</option>
+                        {Array.from({ length: teamCount }, (_, index) => (
+                          <option key={index} value={index}>
+                            Team {index + 1}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       type="button"
                       className="sit-toggle compact-sit"
@@ -375,6 +431,16 @@ export function Roster({
                 ) : (
                   <>
                 <div className="player-main">
+                  {assignable && onStartDrag && (
+                    <span
+                      className="drag-handle"
+                      aria-hidden="true"
+                      title="Drag to assign"
+                      onPointerDown={(event) => onStartDrag(event, player)}
+                    >
+                      ⠿
+                    </span>
+                  )}
                   {editing?.id === player.id && canEdit ? (
                     <div className="player-details-editor">
                       <input
@@ -502,6 +568,11 @@ export function Roster({
                         {suggestions.includes(player.id) && (
                           <span className="suggest-badge">bench?</span>
                         )}
+                        {team !== null && (
+                          <span className="chip good player-team">
+                            Team {team + 1}
+                          </span>
+                        )}
                       </span>
                       {player.username && (
                         <span className="player-username">{player.username}</span>
@@ -619,6 +690,28 @@ export function Roster({
                     )}
                   </div>
                   <div className="player-actions">
+                    {assignable && onAssignPlayer && (
+                      <select
+                        className="input assign-select"
+                        aria-label={`Assign ${player.name} to a team`}
+                        value={team === null ? '' : String(team)}
+                        onChange={(event) =>
+                          onAssignPlayer(
+                            player.id,
+                            event.target.value === ''
+                              ? null
+                              : Number(event.target.value),
+                          )
+                        }
+                      >
+                        <option value="">No team</option>
+                        {Array.from({ length: teamCount }, (_, index) => (
+                          <option key={index} value={index}>
+                            Team {index + 1}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       type="button"
                       className="collapse-toggle"
