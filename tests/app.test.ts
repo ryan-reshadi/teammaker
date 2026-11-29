@@ -1320,6 +1320,60 @@ test(
 )
 
 test(
+  'an elo edit announces its revision only after the adjustment is logged',
+  async () => {
+    const user = 'patch-rev'
+    const { players } = await seedLog(user, 3)
+    const groupId = await groupFor(user)
+    const [ada] = players as [SeedPlayer, SeedPlayer, SeedPlayer]
+
+    // Record the SQL in the order the route prepares it; a poller sees the
+    // revision between statements, so the bump has to come last.
+    const sql: string[] = []
+    const real = env.DB as unknown as Database
+    const original = env.DB
+    const recorded: Database = {
+      prepare: (query) => {
+        sql.push(query)
+        return real.prepare(query)
+      },
+      batch: (statements) => real.batch(statements),
+    }
+    env = { ...env, DB: recorded as unknown as D1Database }
+    let response: Response | null = null
+    try {
+      response = await call(`/api/groups/${groupId}/players/${ada.id}`, user, 'PATCH', {
+        elo: 700,
+      })
+    } finally {
+      env = { ...env, DB: original }
+    }
+    expect(response!.status).toBe(200)
+
+    const bumps = sql.filter((query) =>
+      query.startsWith('UPDATE groups SET rev = rev + 1'),
+    )
+    const inserted = sql.findIndex((query) =>
+      query.startsWith('INSERT INTO rating_events'),
+    )
+    expect(inserted).toBeGreaterThan(-1)
+    expect(bumps).toHaveLength(1)
+    expect(sql.indexOf(bumps[0]!)).toBeGreaterThan(inserted)
+
+    // The response and the log agree: the adjustment is in the history.
+    expect(((await response!.json()) as { player: { elo: number } }).player.elo).toBe(700)
+    const log = (await (await call('/api/matches', user)).json()) as {
+      events: { kind: string; playerId?: string; eloAfter?: number }[]
+    }
+    expect(
+      log.events.find((event) => event.kind === 'adjust' && event.playerId === ada.id)
+        ?.eloAfter,
+    ).toBe(700)
+  },
+  60_000,
+)
+
+test(
   'a second squash adds to what the match list says is missing',
   async () => {
     const user = 'squash-note'

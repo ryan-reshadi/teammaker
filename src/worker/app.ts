@@ -2050,12 +2050,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (sets.length === 0) return c.json({ error: 'Nothing to update.' }, 400)
     sets.push('updated_at = ?')
     values.push(Date.now(), id, groupId)
-    await db.batch([
-      db
-        .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
-        .bind(...values),
-      bumpRev(db, groupId),
-    ])
+    // The revision is bumped once, after every write this request makes: a
+    // poller that reacts to a new revision must see the whole change, not half.
+    await db
+      .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
+      .bind(...values)
+      .run()
 
     if (targetElo !== null && logAdjustment && targetElo !== current.elo) {
       await makeRoom(db, groupId)
@@ -2077,6 +2077,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
         )
         .run()
       const players = await recompute(db, groupId, position)
+      await bumpRev(db, groupId).run()
       return c.json({ player: players.find((entry) => entry.id === id) ?? null })
     }
 
@@ -2087,6 +2088,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .bind(id, groupId)
       .first<PlayerRow>()
     if (!row) return c.json({ error: 'Player not found.' }, 404)
+    await bumpRev(db, groupId).run()
     return c.json({
       player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id)),
     })
