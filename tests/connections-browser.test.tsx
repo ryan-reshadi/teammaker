@@ -800,6 +800,18 @@ test('a member without an account email can still ask to be connected, and appro
     () => document.querySelector('.profile-you') === null,
     'the closed profile',
   )
+
+  // The roster name is the other way in: it opens the same profile.
+  await click(document.querySelector('.player-name')!)
+  await waitFor(
+    () => document.querySelector('.profile-you') !== null,
+    'the profile opened from the roster name',
+  )
+  await click(findButton('Close'))
+  await waitFor(
+    () => document.querySelector('.profile-you') === null,
+    'the closed profile again',
+  )
 })
 
 test('a no-email invite visitor supplies an address for a link claim and a create claim', async () => {
@@ -1306,7 +1318,7 @@ test('the roster editor connects and disconnects player emails', async () => {
   await openGroup(groupId, OWNER)
   await waitForText('Ada', 'the roster')
 
-  await click(document.querySelector('.player-name')!)
+  await click(findButton('Edit'))
   await waitForText('Connected emails', 'the player details editor')
   expect(bodyText()).toContain('No emails connected.')
 
@@ -1354,7 +1366,7 @@ test('the roster editor connects and disconnects player emails', async () => {
     'first@example.test · second@example.test',
   )
 
-  await click(document.querySelector('.player-name')!)
+  await click(findButton('Edit'))
   await waitForText('Connected emails', 'the editor again')
   await click(
     document.querySelector(

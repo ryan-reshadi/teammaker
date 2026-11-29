@@ -83,12 +83,13 @@ incomplete sign-in configuration.
   and longest streaks, last-10 form, peak and lowest elo, average damage and
   damage share, an elo chart, recent matches, the most and least common
   teammates, the best duo, and the biggest 1v1 rival with the head-to-head and
-  two-team duel record. Any member can open anyone's profile from the roster,
-  and teammate and rival names link to theirs. The player your approved claim
-  holds is marked **You** and gets a **My profile** shortcut, even when the claim
-  carried a typed address rather than your account's own. Everything is derived from the
-  match log; a squash folds a running summary forward first, so lifetime totals
-  and rivalries survive the log being trimmed.
+  two-team duel record. Any member opens anyone's profile by clicking their
+  name in the roster, and teammate and rival names link to theirs. The player
+  your approved claim holds is marked **You** and gets a **My profile**
+  shortcut, even when the claim carried a typed address rather than your
+  account's own. Everything is derived from the match log; a squash folds a
+  running summary forward first, so lifetime totals and rivalries survive the
+  log being trimmed.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced. Existing
   account rounds are offered once for import into the browser.

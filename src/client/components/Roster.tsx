@@ -27,7 +27,7 @@ type Props = {
   /** Connects an email to this player; false means the server refused it. */
   onConnectEmail: (id: string, email: string) => Promise<boolean>
   onDisconnectEmail: (id: string, email: string) => Promise<void>
-  /** Opens a player's profile; absent in device-only groups. */
+  /** Opens a player's profile from their name; absent in device-only groups. */
   onOpenProfile?: (id: string) => void
   /** Players this account is connected to, for the "You" chip. */
   connectedIds?: string[]
@@ -121,6 +121,16 @@ export function Roster({
       commitDetails(player)
     }
     if (event.key === 'Escape') setEditing(null)
+  }
+
+  /** The row's Edit action; a player's name opens their profile instead. */
+  const openDetails = (player: Player) => {
+    setEmailDraft('')
+    setEditing({
+      id: player.id,
+      name: player.name,
+      username: player.username ?? '',
+    })
   }
 
   const openElo = (player: Player) => {
@@ -350,16 +360,19 @@ export function Roster({
                     <button
                       type="button"
                       className="player-name"
-                      title={canEdit ? 'Edit name and username' : player.name}
-                      disabled={!canEdit}
-                      onClick={() => {
-                        setEmailDraft('')
-                        setEditing({
-                          id: player.id,
-                          name: player.name,
-                          username: player.username ?? '',
-                        })
-                      }}
+                      title={
+                        onOpenProfile
+                          ? `Open ${player.name}'s profile`
+                          : canEdit
+                            ? 'Edit name and username'
+                            : player.name
+                      }
+                      disabled={!onOpenProfile && !canEdit}
+                      onClick={() =>
+                        onOpenProfile
+                          ? onOpenProfile(player.id)
+                          : openDetails(player)
+                      }
                     >
                       <span className="player-name-line">
                         <span className="player-name-text">{player.name}</span>
@@ -486,14 +499,15 @@ export function Roster({
                     )}
                   </div>
                   <div className="player-actions">
-                    {onOpenProfile && (
+                    {canEdit && onOpenProfile && (
                       <button
                         type="button"
-                        className="quiet profile-open"
-                        aria-label={`Profile for ${player.name}`}
-                        onClick={() => onOpenProfile(player.id)}
+                        className="quiet player-edit"
+                        aria-label={`Edit ${player.name}`}
+                        title="Edit name, username and connected emails"
+                        onClick={() => openDetails(player)}
                       >
-                        Profile
+                        Edit
                       </button>
                     )}
                     <button

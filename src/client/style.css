@@ -506,6 +506,11 @@ button.quiet {
   margin-left: auto;
 }
 
+.player-edit {
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
 /* Dimmed, not hidden: 0.7 keeps the row's text above 4.5:1 on the card and
    the "Out" chip carries the state. */
 .player-row.benched {
@@ -2195,11 +2200,6 @@ button.generate {
 .profile-footnote {
   font-size: 11.5px;
   color: var(--muted);
-}
-
-.profile-open {
-  font-size: 12px;
-  padding: 2px 4px;
 }
 
 .profile-you,
