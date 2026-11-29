@@ -1223,3 +1223,33 @@ test('control and bidi characters are stripped from labels', async () => {
   })
   expect(((await tag.json()) as { tag: { label: string } }).tag.label).toBe('DPS')
 })
+
+test('account names are cleaned before they reach the share view', async () => {
+  const group = await createGroup('display-owner')
+  const link = await invite(group, 'display-owner', 'viewer')
+  expect(
+    (await call(`/api/invites/${link.token}/accept`, 'display-guest', 'POST')).status,
+  ).toBe(200)
+
+  // Names arrive from the identity provider, not through the label forms, so
+  // they are cleaned where they are read as well as where they are written.
+  const db = env.DB as unknown as Database
+  await db.batch([
+    db
+      .prepare('UPDATE groups SET owner_name = ? WHERE id = ?')
+      .bind('Boss\u202e\u2066', group.id),
+    db
+      .prepare(
+        'UPDATE group_members SET display_name = ? WHERE group_id = ? AND user_sub = ?',
+      )
+      .bind('Eve\u202e', group.id, 'display-guest'),
+  ])
+
+  const detail = (await (await call(base(group), 'display-owner')).json()) as {
+    group: { ownerName: string; members: { id: string; name: string }[] }
+  }
+  expect(detail.group.ownerName).toBe('Boss')
+  expect(
+    detail.group.members.find((member) => member.id === 'display-guest')!.name,
+  ).toBe('Eve')
+})

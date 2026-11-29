@@ -527,7 +527,7 @@ const mapRequest = (
     username: row.username,
     email: row.email,
     note: row.note,
-    requesterName: row.requester_name || 'Member',
+    requesterName: cleanText(row.requester_name) || 'Member',
     isYou: row.requester_sub === sub,
     createdAt: row.created_at,
     // The link rides with the request so an editor can see how someone was
@@ -603,7 +603,7 @@ async function filePlayerRequest(
           id,
           groupId,
           user.sub,
-          user.name ?? '',
+          cleanText(user.name ?? ''),
           draft.email,
           draft.claim.kind,
           draft.claim.kind === 'link' ? draft.claim.playerId : null,
@@ -996,7 +996,7 @@ async function matchViews(
         updatedAt: event.updatedAt,
         playerId: event.payload.playerId,
         name: row?.name ?? '',
-        reason: event.payload.reason,
+        reason: cleanText(event.payload.reason),
         eloBefore: row?.elo_before ?? event.payload.elo,
         eloAfter: row?.elo_after ?? event.payload.elo,
         delta: row?.delta ?? 0,
@@ -1200,7 +1200,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
         .prepare(
           'UPDATE group_members SET display_name = ?, updated_at = ? WHERE user_sub = ? AND display_name <> ?',
         )
-        .bind(user.name, Date.now(), user.sub, user.name)
+        .bind(cleanText(user.name ?? ''), Date.now(), user.sub, cleanText(user.name ?? ''))
         .run()
     // The share list shows account emails, so a member's own email is kept
     // current the same way their display name is: only they can refresh it.
@@ -1620,7 +1620,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
             invite.groupId,
             user.sub,
             invite.role,
-            user.name ?? '',
+            cleanText(user.name ?? ''),
             readEmail(user.email) ?? '',
             invite.id,
             now,
@@ -2134,12 +2134,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
       return c.json({ error: 'Elo is a whole number from 100 to 1000.' }, 400)
     if (
       record.reason !== undefined &&
-      (typeof record.reason !== 'string' || record.reason.trim().length > MAX_REASON)
+      (typeof record.reason !== 'string' || cleanText(record.reason.trim()).length > MAX_REASON)
     )
       return c.json({ error: 'That reason is too long.' }, 400)
     const reason =
-      typeof record.reason === 'string' && record.reason.trim()
-        ? record.reason.trim()
+      typeof record.reason === 'string' && cleanText(record.reason.trim())
+        ? cleanText(record.reason.trim())
         : 'Manual elo edit'
     const db = c.get('db')
     const groupId = c.get('groupId')

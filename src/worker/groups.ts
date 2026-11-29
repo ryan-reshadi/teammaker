@@ -214,7 +214,7 @@ export async function loadGroupDetail(
   const list: GroupMember[] = [
     {
       id: row.owner_sub,
-      name: row.owner_name || 'Owner',
+      name: cleanText(row.owner_name || '') || 'Owner',
       ...(shareEmails ? { email: row.owner_email || undefined } : {}),
       role: 'owner',
       isYou: row.owner_sub === sub,
@@ -224,7 +224,7 @@ export async function loadGroupDetail(
       const invite = inviteRef(member, role === 'owner' ? origin : undefined)
       return {
         id: member.user_sub,
-        name: member.display_name || 'Member',
+        name: cleanText(member.display_name || '') || 'Member',
         ...(shareEmails ? { email: member.email || undefined } : {}),
         role: member.role === 'editor' ? 'editor' : 'viewer',
         isYou: member.user_sub === sub,
@@ -245,7 +245,7 @@ export async function loadGroupDetail(
     playerCount: row.player_count ?? 0,
     memberCount: list.length,
     updatedAt: row.updated_at,
-    ownerName: row.owner_name || 'Owner',
+    ownerName: cleanText(row.owner_name || '') || 'Owner',
     tags: await loadTags(db, groupId),
     members: list,
   }
@@ -312,7 +312,7 @@ export async function createGroup(
     .bind(
       id,
       user.sub,
-      user.name ?? '',
+      cleanText(user.name ?? ''),
       readEmail(user.email) ?? '',
       name,
       DEFAULT_K_FACTOR,
@@ -440,7 +440,7 @@ export async function ensureGroupForUser(
       .bind(
         groupId,
         user.sub,
-        user.name ?? '',
+        cleanText(user.name ?? ''),
         readEmail(user.email) ?? '',
         'My roster',
         kFactor,
