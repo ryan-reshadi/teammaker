@@ -1470,6 +1470,7 @@ export function App() {
       {dialog === 'requests' && activeGroup && canEdit && (
         <RequestsDialog
           requests={requests}
+          canCopy={role === 'owner'}
           onClose={() => setDialog(null)}
           onApprove={approveRequest}
           onDismiss={dismissRequest}

@@ -191,10 +191,10 @@ export function PlayerClaimForm({
 }
 
 /**
- * The invite a request came through, so an editor can see how the person was
- * invited and hand the same link on when it is still stored.
+ * The invite a request came through, so the reviewer can see how the person
+ * was invited; only the owner is offered the link itself.
  */
-function JoinSource({ invite }: { invite: InviteRef }) {
+function JoinSource({ invite, canCopy }: { invite: InviteRef; canCopy: boolean }) {
   const [copied, setCopied] = useState(false)
 
   const copy = async () => {
@@ -219,7 +219,7 @@ function JoinSource({ invite }: { invite: InviteRef }) {
           {copied ? 'Copied' : 'Copy link'}
         </button>
       )}
-      {!invite.url && !invite.revoked && (
+      {!invite.url && !invite.revoked && canCopy && (
         <span className="hint">link no longer available</span>
       )}
     </p>
@@ -229,11 +229,14 @@ function JoinSource({ invite }: { invite: InviteRef }) {
 /** Editors apply or dismiss the pending claims on roster players. */
 export function RequestsDialog({
   requests,
+  canCopy,
   onClose,
   onApprove,
   onDismiss,
 }: {
   requests: GroupPlayerRequest[]
+  /** Only the owner may be handed the stored invite link again. */
+  canCopy: boolean
   onClose: () => void
   onApprove: (id: string) => Promise<void>
   onDismiss: (id: string) => Promise<void>
@@ -279,7 +282,9 @@ export function RequestsDialog({
                     {new Date(request.createdAt).toLocaleDateString()}
                   </span>
                 </div>
-                {request.joinedVia && <JoinSource invite={request.joinedVia} />}
+                {request.joinedVia && (
+                  <JoinSource invite={request.joinedVia} canCopy={canCopy} />
+                )}
                 <p>
                   {request.kind === 'create'
                     ? `Add “${request.name}”${request.username ? ` (@${request.username})` : ''} as a new player at 0 elo.`

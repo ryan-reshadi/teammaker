@@ -1072,6 +1072,15 @@ test('a join request and the member list name the invite link used to join', asy
     url: editorLink.url,
   })
 
+  // Only the owner is handed the link; an editor sees how the person arrived.
+  const editorQueue = (await (
+    await call(base(group, '/player-requests'), 'source-bo')
+  ).json()) as {
+    requests: { joinedVia?: { role: string; url?: string } }[]
+  }
+  expect(editorQueue.requests[0]!.joinedVia).toMatchObject({ role: 'editor' })
+  expect(editorQueue.requests[0]!.joinedVia!.url).toBeUndefined()
+
   const membersOf = async (user: string) =>
     (
       (await (await call(base(group), user)).json()) as {
@@ -1092,10 +1101,11 @@ test('a join request and the member list name the invite link used to join', asy
   expect(
     ownerView.find((member) => member.id === 'source-mina')!.joinedVia,
   ).toMatchObject({ role: 'viewer', url: viewerLink.url })
-  expect(
-    (await membersOf('source-bo')).find((member) => member.id === 'source-bo')!
-      .joinedVia,
-  ).toMatchObject({ role: 'editor' })
+  const editorView = (await membersOf('source-bo')).find(
+    (member) => member.id === 'source-bo',
+  )!
+  expect(editorView.joinedVia).toMatchObject({ role: 'editor' })
+  expect(editorView.joinedVia!.url).toBeUndefined()
 
   // A viewer keeps the limited view: who is in the group, not how they got in.
   expect(

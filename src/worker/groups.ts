@@ -220,7 +220,7 @@ export async function loadGroupDetail(
       joinedAt: row.created_at,
     },
     ...members.results.map((member): GroupMember => {
-      const invite = inviteRef(member, origin)
+      const invite = inviteRef(member, role === 'owner' ? origin : undefined)
       return {
         id: member.user_sub,
         name: member.display_name || 'Member',
@@ -228,8 +228,8 @@ export async function loadGroupDetail(
         role: member.role === 'editor' ? 'editor' : 'viewer',
         isYou: member.user_sub === sub,
         joinedAt: member.created_at,
-        // Which link brought someone in is share-menu information: owners and
-        // editors see it, viewers keep the same limited view as emails.
+        // Which link brought someone in is share-menu information: the owner
+        // gets the link; editors see the role and date, viewers neither.
         ...(role !== 'viewer' && invite ? { joinedVia: invite } : {}),
       }
     }),

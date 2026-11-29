@@ -1659,7 +1659,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
     ])
     const origin = appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin
     return c.json({
-      requests: rows.results.map((row) => mapRequest(row, user.sub, origin)),
+      requests: rows.results.map((row) =>
+        mapRequest(
+          row,
+          user.sub,
+          c.get('role') === 'owner' ? origin : undefined,
+        ),
+      ),
       connected: mine.results.length > 0,
       playerIds: mine.results.map((row) => row.player_id),
     })
