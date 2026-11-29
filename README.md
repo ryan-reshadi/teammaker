@@ -591,7 +591,9 @@ fallback.
   covers the kept window. A squash keeps its newest 500 whenever they replay to
   the same ratings, and only cuts further to drop a match still inside someone's
   provisional window; if it cannot cut safely it leaves the log alone and the
-  write is refused. Profiles fold a summary of the removed events first,
+  write is refused. The cap covers every event, adjustments included: a
+  rating edit on a full log is refused the same way instead of appending. Profiles
+  fold a summary of the removed events first,
   so their totals, teammates and rivals survive; a cut made before profiles
   existed cannot be recovered and is reported as missing.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.

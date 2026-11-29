@@ -2073,6 +2073,7 @@ var MAX_LABEL = 60;
 var MAX_REASON = 80;
 var SQUASH_KEEP = 500;
 var MATCH_ERROR = "A match needs two to eight teams, damage for every player, a winner and at least one player from your roster.";
+var LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`;
 var readName = (value) => {
   if (typeof value !== "string")
     return null;
@@ -3235,14 +3236,16 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     }
     if (sets.length === 0)
       return c.json({ error: "Nothing to update." }, 400);
+    const adjusting = targetElo !== null && logAdjustment && targetElo !== current.elo;
+    if (adjusting && !await makeRoom(db, groupId))
+      return c.json({ error: LOG_FULL_ERROR }, 400);
     sets.push("updated_at = ?");
     values.push(Date.now(), id, groupId);
     await db.batch([
       db.prepare(`UPDATE players SET ${sets.join(", ")} WHERE id = ? AND group_id = ?`).bind(...values),
       bumpRev(db, groupId)
     ]);
-    if (targetElo !== null && logAdjustment && targetElo !== current.elo) {
-      await makeRoom(db, groupId);
+    if (adjusting) {
       const position = await nextPosition(db, groupId);
       const now = Date.now();
       await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo: targetElo, reason }), now, now).run();
@@ -3297,7 +3300,8 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const player = await db.prepare("SELECT id, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
     if (!player)
       return c.json({ error: "Player not found." }, 404);
-    await makeRoom(db, groupId);
+    if (!await makeRoom(db, groupId))
+      return c.json({ error: LOG_FULL_ERROR }, 400);
     const position = await nextPosition(db, groupId);
     const now = Date.now();
     await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo, reason }), now, now).run();
@@ -3329,7 +3333,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     if (!await trackedIdsExist(db, groupId, tracked))
       return c.json({ error: "Those players are no longer on this group's roster." }, 400);
     if (!await makeRoom(db, groupId))
-      return c.json({ error: `The log holds ${MAX_EVENTS} events. Delete one to add another.` }, 400);
+      return c.json({ error: LOG_FULL_ERROR }, 400);
     const position = await nextPosition(db, groupId);
     const id = crypto.randomUUID();
     const now = Date.now();

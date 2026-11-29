@@ -93,6 +93,8 @@ const MAX_REASON = 80
 export const SQUASH_KEEP = 500
 const MATCH_ERROR =
   'A match needs two to eight teams, damage for every player, a winner and at least one player from your roster.'
+/** The refusal shared by every route that would append to a full log. */
+const LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`
 
 const readName = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
@@ -2125,6 +2127,11 @@ export function createApp(
       values.push(JSON.stringify(tags))
     }
     if (sets.length === 0) return c.json({ error: 'Nothing to update.' }, 400)
+    // A rating edit is logged after the row update, so a full log has to refuse
+    // before the batch: a rename must not land without its adjustment.
+    const adjusting = targetElo !== null && logAdjustment && targetElo !== current.elo
+    if (adjusting && !(await makeRoom(db, groupId)))
+      return c.json({ error: LOG_FULL_ERROR }, 400)
     sets.push('updated_at = ?')
     values.push(Date.now(), id, groupId)
     await db.batch([
@@ -2134,8 +2141,8 @@ export function createApp(
       bumpRev(db, groupId),
     ])
 
-    if (targetElo !== null && logAdjustment && targetElo !== current.elo) {
-      await makeRoom(db, groupId)
+    if (adjusting) {
+      // Room was made before the row update above.
       const position = await nextPosition(db, groupId)
       const now = Date.now()
       await db
@@ -2252,7 +2259,8 @@ export function createApp(
       .first<{ id: string; elo: number }>()
     if (!player) return c.json({ error: 'Player not found.' }, 404)
 
-    await makeRoom(db, groupId)
+    if (!(await makeRoom(db, groupId)))
+      return c.json({ error: LOG_FULL_ERROR }, 400)
     const position = await nextPosition(db, groupId)
     const now = Date.now()
     await db
@@ -2309,7 +2317,7 @@ export function createApp(
       return c.json({ error: "Those players are no longer on this group's roster." }, 400)
     if (!(await makeRoom(db, groupId)))
       return c.json(
-        { error: `The log holds ${MAX_EVENTS} events. Delete one to add another.` },
+        { error: LOG_FULL_ERROR },
         400,
       )
     const position = await nextPosition(db, groupId)

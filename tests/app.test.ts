@@ -1087,7 +1087,13 @@ type SeedPlayer = { id: string; name: string; elo: number }
  * produces, which is the state every write path leaves behind. Building the log
  * through the API would be a thousand round trips per fixture.
  */
-async function seedLog(user: string, count: number, legacyAt = -1) {
+async function seedLog(
+  user: string,
+  count: number,
+  legacyAt = -1,
+  /** Index of the first match a fourth player joins, on the old formula. */
+  newcomerAt = -1,
+) {
   const db = env.DB as unknown as Database
   const groupId = await groupFor(user)
   const created = await call('/api/players', user, 'POST', {
@@ -1095,6 +1101,7 @@ async function seedLog(user: string, count: number, legacyAt = -1) {
       { name: 'Ada', skill: 6 },
       { name: 'Bo', skill: 5 },
       { name: 'Cy', skill: 4 },
+      ...(newcomerAt >= 0 ? [{ name: 'Eve', skill: 5 }] : []),
     ],
   })
   const players = ((await created.json()) as { players: SeedPlayer[] }).players
@@ -1121,6 +1128,18 @@ async function seedLog(user: string, count: number, legacyAt = -1) {
       ],
     }
     if (index === legacyAt) payload.formula = RATING_FORMULA
+    // A newcomer plays only the tail on the old formula, so those events stay
+    // provisional for them and a squash cannot cut past them.
+    if (newcomerAt >= 0 && index >= newcomerAt) {
+      const eve = players[3]!
+      payload.formula = RATING_FORMULA
+      payload.teams[0]!.players.push({
+        id: eve.id,
+        name: eve.name,
+        damage: 100,
+        tracked: true,
+      })
+    }
     return {
       id: `evt-${user}-${index}`,
       position: index,
@@ -1317,6 +1336,60 @@ test(
       expect(player.elo).toBe(elosBefore.get(player.id)!)
   },
   60_000,
+)
+
+test(
+  'an adjustment on a full log that cannot be squashed is refused',
+  async () => {
+    const user = 'adjust-cap'
+    // The newest event is a pre-flat-K match for a fourth player with no
+    // history, so the cut has to run past it and the squash refuses: 1000
+    // events, none of them safely removable.
+    const { db, players } = await seedLog(user, 1000, -1, 999)
+    const [ada, bo] = players as [SeedPlayer, SeedPlayer, SeedPlayer, SeedPlayer]
+    const refused = 'The log holds 1000 events. Delete one to add another.'
+    const roster = (await (await call('/api/players', user)).json()) as {
+      players: { id: string; name: string; elo: number }[]
+    }
+    const before = roster.players.find((player) => player.id === ada.id)!
+    const elo = before.elo >= 900 ? 500 : 900
+
+    // A rename rides along with the rating edit, so it is refused as a whole.
+    const patched = await call(`/api/players/${ada.id}`, user, 'PATCH', {
+      name: 'Ada Prime',
+      elo,
+    })
+    expect(patched.status).toBe(400)
+    expect(await patched.json()).toEqual({ error: refused })
+
+    const posted = await call(`/api/players/${ada.id}/elo`, user, 'POST', {
+      elo,
+      reason: 'Cap check',
+    })
+    expect(posted.status).toBe(400)
+    expect(await posted.json()).toEqual({ error: refused })
+
+    // The refusal the match route has always used is the same one.
+    const matched = await call('/api/matches', user, 'POST', {
+      label: '',
+      winner: 0,
+      teams: [
+        { players: [{ id: ada.id, name: 'Ada', damage: 100, tracked: true }] },
+        { players: [{ id: bo.id, name: 'Bo', damage: 90, tracked: true }] },
+      ],
+    })
+    expect(matched.status).toBe(400)
+    expect(await matched.json()).toEqual({ error: refused })
+
+    // Nothing was written: no 1001st event, no rename, no rating change.
+    expect((await rowCounts(db, user)).events).toBe(1000)
+    const after = ((await (await call('/api/players', user)).json()) as {
+      players: { id: string; name: string; elo: number }[]
+    }).players.find((player) => player.id === ada.id)!
+    expect(after.name).toBe('Ada')
+    expect(after.elo).toBe(before.elo)
+  },
+  90_000,
 )
 
 test(
