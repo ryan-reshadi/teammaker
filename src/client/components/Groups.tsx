@@ -4,7 +4,9 @@ import type {
   GroupInvite,
   GroupInvitePreview,
   GroupTag,
+  Session,
 } from '../../shared/types'
+import { signInHref } from '../../shared/auth'
 import { PlayerClaimForm, type ClaimPayload } from './Requests'
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -575,11 +577,14 @@ export function JoinPanel({
   email,
   onDone,
   onGuest,
+  authMode,
 }: {
   token: string
   signedIn: boolean
   /** The signed-in account's email, shown on the claim form. */
   email?: string
+  /** How this deployment signs people in, so the join page offers it. */
+  authMode: Session['mode']
   onDone: (groupId: string) => void
   /** No account: open the group read-only on this device. */
   onGuest: (groupId: string, name: string) => void
@@ -587,6 +592,7 @@ export function JoinPanel({
   const [preview, setPreview] = useState<GroupInvitePreview | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const joinSignIn = signInHref(authMode, `/join/${token}`)
 
   useEffect(() => {
     let live = true
@@ -675,12 +681,11 @@ export function JoinPanel({
               >
                 {busy ? 'Opening…' : 'Continue as guest'}
               </button>
-              <a
-                className="quiet link-button"
-                href={`/auth/freebuff/signin?returnTo=${encodeURIComponent(`/join/${token}`)}`}
-              >
-                Sign in to join
-              </a>
+              {joinSignIn && (
+                <a className="quiet link-button" href={joinSignIn}>
+                  Sign in to join
+                </a>
+              )}
               <a className="quiet link-button" href="/">
                 Not now
               </a>

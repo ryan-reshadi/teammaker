@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { signInHref, signOutHref } from '../shared/auth'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -1105,12 +1106,16 @@ export function App() {
         token={joinToken}
         signedIn={Boolean(session.user)}
         email={session.user?.email}
+        authMode={session.mode}
         onDone={finishJoin}
         onGuest={finishGuestJoin}
       />
     )
 
   const showWorkspace = Boolean(activeGroup)
+  // One href for the header and the device-only notice; absent when the
+  // deployment has no sign-in configured.
+  const signIn = signInHref(session.mode, '/')
 
   return (
     <div className="app">
@@ -1246,12 +1251,12 @@ export function App() {
             ) : session.user ? (
               <>
                 <span className="account-name">{accountName}</span>
-                <form method="post" action="/auth/freebuff/signout">
+                <form method="post" action={signOutHref(session.mode)}>
                   <button className="link-button">Sign out</button>
                 </form>
               </>
-            ) : session.mode === 'freebuff' ? (
-              <a className="link-button" href="/auth/freebuff/signin?returnTo=%2F">
+            ) : signIn ? (
+              <a className="link-button" href={signIn}>
                 {guestAccess ? 'Sign in to edit' : 'Sign in to share'}
               </a>
             ) : null}
@@ -1277,11 +1282,11 @@ export function App() {
             ratings or keep anything in sync.
           </p>
         )}
-        {session.mode === 'freebuff' && !session.user && !guestAccess && (
+        {signIn && !session.user && !guestAccess && (
           <p className="notice">
             You are working in a device-only group.{' '}
-            <a href="/auth/freebuff/signin?returnTo=%2F">Sign in</a> to create
-            shared groups and sync across devices.
+            <a href={signIn}>Sign in</a> to create shared groups and sync across
+            devices.
           </p>
         )}
         {offline && (
@@ -1308,7 +1313,7 @@ export function App() {
         {session.mode === 'local' && (
           <p className="notice">
             Local preview: everything works here. Published projects use your
-            Freebuff account.
+            Google account.
           </p>
         )}
 
@@ -1591,13 +1596,7 @@ export function App() {
               : undefined
           }
           signedIn={Boolean(session.user)}
-          signInHref={
-            session.mode === 'freebuff'
-              ? `/auth/freebuff/signin?returnTo=${encodeURIComponent(
-                  profilePath(profileRoute),
-                )}`
-              : undefined
-          }
+          signInHref={signInHref(session.mode, profilePath(profileRoute))}
           isYou={myPlayerIds.includes(profileRoute.playerId)}
           onClose={closeFullscreen}
           onOpenPlayer={openFullscreenPlayer}
