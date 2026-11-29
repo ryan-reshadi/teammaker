@@ -12,7 +12,11 @@
 export const SECURITY_HEADERS = {
   'Content-Security-Policy': [
     "default-src 'self'",
-    "script-src 'self' 'wasm-unsafe-eval'",
+    // 'unsafe-eval' is for PaddleOCR's SDK, which builds named error
+    // constructors with `new Function` when it is imported. The app itself
+    // has no eval or Function constructor call, and 'self' still blocks
+    // injected scripts.
+    "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
@@ -40,7 +44,7 @@ export const DEV_SECURITY_HEADERS = {
   ...SECURITY_HEADERS,
   'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy']
     .replace(
-      "script-src 'self' 'wasm-unsafe-eval'",
+      "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
     )
     .replace(
