@@ -1,0 +1,95 @@
+import { expect, test } from 'bun:test'
+import {
+  assignPlayer,
+  customArrangement,
+  emptyTeams,
+  reconcileTeams,
+  resizeTeams,
+  teamOfPlayer,
+  unassignPlayer,
+} from '../src/client/customTeams'
+import { teamStrength } from '../src/shared/balance'
+import type { Player } from '../src/shared/types'
+
+const player = (id: string, name: string, elo: number): Player => ({
+  id,
+  name,
+  elo,
+  skill: Math.round(elo / 100),
+  tags: [],
+  createdAt: 0,
+  updatedAt: 0,
+})
+
+const players = [
+  player('a', 'Ada', 900),
+  player('b', 'Bo', 700),
+  player('c', 'Cy', 500),
+  player('d', 'Dee', 300),
+]
+
+test('assigning moves a player between teams exactly once', () => {
+  let teams = emptyTeams(3)
+  teams = assignPlayer(teams, 'a', 0)
+  teams = assignPlayer(teams, 'b', 0)
+  teams = assignPlayer(teams, 'a', 2)
+  expect(teams).toEqual([['b'], [], ['a']])
+  expect(teamOfPlayer(teams, 'a')).toBe(2)
+  expect(teamOfPlayer(teams, 'missing')).toBeNull()
+
+  teams = unassignPlayer(teams, 'a')
+  expect(teams).toEqual([['b'], [], []])
+})
+
+test('resizing keeps the teams that remain and adds empty columns', () => {
+  const teams = [['a'], ['b', 'c'], ['d']]
+  expect(resizeTeams(teams, 2)).toEqual([['a'], ['b', 'c']])
+  expect(resizeTeams(teams, 5)).toEqual([['a'], ['b', 'c'], ['d'], [], []])
+  expect(teams).toEqual([['a'], ['b', 'c'], ['d']])
+})
+
+test('reconciliation drops sat-out and missing players and collapses duplicates', () => {
+  const teams = [
+    ['a', 'gone', 'a'],
+    ['b', 'c'],
+  ]
+  expect(reconcileTeams(teams, players, ['c'])).toEqual([['a'], ['b']])
+})
+
+test('custom stats use the same size weighting and odds as generated teams', () => {
+  const teams = [['a', 'd'], ['b'], ['c']]
+  const arrangement = customArrangement(teams, players, [], 1000)
+  const reference = 4 / 3
+
+  expect(arrangement.assignedCount).toBe(4)
+  expect(arrangement.unassignedCount).toBe(0)
+  expect(arrangement.teams.map((team) => team.sum)).toEqual([1200, 700, 500])
+  expect(arrangement.teams.map((team) => team.strength)).toEqual([
+    teamStrength(1200, 2, reference),
+    teamStrength(700, 1, reference),
+    teamStrength(500, 1, reference),
+  ])
+  expect(arrangement.comparable).toBe(true)
+  expect(arrangement.withinTolerance).toBe(arrangement.spread <= 1000)
+  expect(
+    arrangement.odds.reduce<number>((sum, odds) => sum + (odds ?? 0), 0),
+  ).toBeCloseTo(1, 6)
+  expect(arrangement.teams[0]).toBeDefined()
+})
+
+test('a draft with fewer than two filled teams has no comparison yet', () => {
+  const arrangement = customArrangement([['a'], [], []], players, [], 0)
+  expect(arrangement.assignedCount).toBe(1)
+  expect(arrangement.unassignedCount).toBe(3)
+  expect(arrangement.comparable).toBe(false)
+  expect(arrangement.spread).toBe(0)
+  expect(arrangement.odds).toEqual([null, null, null])
+  expect(arrangement.teams[1]?.sum).toBe(0)
+})
+
+test('sat-out players are neither counted nor shown on a custom team', () => {
+  const arrangement = customArrangement([['a', 'b'], ['c']], players, ['b'], 300)
+  expect(arrangement.teams[0]?.players.map((entry) => entry.id)).toEqual(['a'])
+  expect(arrangement.assignedCount).toBe(2)
+  expect(arrangement.unassignedCount).toBe(1)
+})

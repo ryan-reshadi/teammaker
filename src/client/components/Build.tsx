@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   TEAM_SIZE_BONUS,
   teamSizeHint,
@@ -15,6 +15,10 @@ import {
 } from '../../shared/roles'
 import type { GroupTag, Player, RoundConfig } from '../../shared/types'
 import { teamColor } from '../colors'
+import {
+  customArrangement,
+  type BuilderMode,
+} from '../customTeams'
 import { syncPairRules } from '../pairRules'
 import { solveInWorker } from '../solverClient'
 import { describeSolveResult } from '../solvePresentation'
@@ -32,6 +36,12 @@ type Props = {
   players: Player[]
   tags: GroupTag[]
   sitOutIds: string[]
+  customTeams: string[][]
+  builderMode: BuilderMode
+  onBuilderMode: (mode: BuilderMode) => void
+  /** Clears the custom draft and returns to the generated result. */
+  onGenerateBalanced: () => void
+  onClearCustom: () => void
   teamCount: number
   tolerance: number
   onTeamCount: (value: number) => void
@@ -50,12 +60,15 @@ function TeamColumn({
   odds,
   tags,
   reference,
+  placeholder,
 }: {
   team: SolverTeam
   index: number
   max: number
-  odds: number
+  odds: number | null
   tags: GroupTag[]
+  /** Shown in place of the player list when a custom team is empty. */
+  placeholder?: string
   /** The even share of players, which an uneven team's size is measured against. */
   reference: number
 }) {
@@ -75,19 +88,27 @@ function TeamColumn({
         <span className="team-name">Team {index + 1}</span>
         <span
           className="team-sum"
-          title={teamSizeHint(sizePercent)}
+          title={team.players.length > 0 ? teamSizeHint(sizePercent) : undefined}
         >
           {team.sum}
         </span>
       </div>
       <div className="team-bar" aria-hidden="true">
-        <span style={{ width: `${Math.max(6, (team.strength / max) * 100)}%` }} />
+        <span
+          style={{
+            width: team.players.length
+              ? `${Math.max(6, (team.strength / max) * 100)}%`
+              : '0%',
+          }}
+        />
       </div>
       <div className="team-odds-row">
-        <span className="team-odds">{Math.round(odds * 100)}%</span>
+        <span className="team-odds">
+          {odds === null ? '—' : `${Math.round(odds * 100)}%`}
+        </span>
         <span className="team-odds-label">
           win odds
-          {sizePercent === 0
+          {team.players.length === 0 || sizePercent === 0
             ? ''
             : ` · size ${sizePercent > 0 ? '+' : ''}${sizePercent}%`}
         </span>
@@ -102,14 +123,18 @@ function TeamColumn({
           ))}
         </div>
       )}
-      <ul className="team-list">
-        {team.players.map((player) => (
-          <li key={player.id}>
-            <span className="team-player">{player.name}</span>
-            <span className="team-skill">{player.elo}</span>
-          </li>
-        ))}
-      </ul>
+      {team.players.length === 0 && placeholder ? (
+        <p className="team-empty">{placeholder}</p>
+      ) : (
+        <ul className="team-list">
+          {team.players.map((player) => (
+            <li key={player.id}>
+              <span className="team-player">{player.name}</span>
+              <span className="team-skill">{player.elo}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -127,6 +152,11 @@ export function Build({
   players,
   tags,
   sitOutIds,
+  customTeams,
+  builderMode,
+  onBuilderMode,
+  onGenerateBalanced,
+  onClearCustom,
   teamCount,
   tolerance,
   onTeamCount,
@@ -193,6 +223,26 @@ export function Build({
   const odds = shown
     ? expectationsFromStrengths(shown.teams.map((team) => team.strength))
     : []
+  const custom = useMemo(
+    () =>
+      builderMode === 'custom'
+        ? customArrangement(customTeams, players, sitOutIds, tolerance)
+        : null,
+    [builderMode, customTeams, players, sitOutIds, tolerance],
+  )
+  const customMax = custom
+    ? Math.max(...custom.teams.map((team) => team.strength), 1)
+    : 1
+  const customView = {
+    bestEffort: false,
+    coverage: null,
+    notice:
+      custom && !custom.comparable
+        ? 'Assign players to at least two teams to compare win odds and spread.'
+        : null,
+    offerTolerance: false,
+    offerClearPairs: false,
+  }
 
   async function generate() {
     if (solving) return
@@ -200,6 +250,7 @@ export function Build({
       setError(`You need at least ${teamCount} available players.`)
       return
     }
+    onGenerateBalanced()
     setSolving(true)
     setError('')
     try {
@@ -285,6 +336,24 @@ export function Build({
             {available.length} available · {teamCount} teams · tolerance ±{tolerance} elo
           </p>
         </div>
+        <div className="builder-mode" role="group" aria-label="Team building mode">
+          <button
+            type="button"
+            className={builderMode === 'balanced' ? 'on' : ''}
+            aria-pressed={builderMode === 'balanced'}
+            onClick={() => onBuilderMode('balanced')}
+          >
+            Balanced
+          </button>
+          <button
+            type="button"
+            className={builderMode === 'custom' ? 'on' : ''}
+            aria-pressed={builderMode === 'custom'}
+            onClick={() => onBuilderMode('custom')}
+          >
+            Custom
+          </button>
+        </div>
       </div>
 
       <div className="controls">
@@ -343,7 +412,7 @@ export function Build({
         </div>
       )}
 
-      {hasRoles && (
+      {builderMode === 'balanced' && hasRoles && (
         <label className="role-toggle">
           <input
             type="checkbox"
@@ -357,7 +426,7 @@ export function Build({
         </label>
       )}
 
-      {hasRoles && spreadRoles && (
+      {builderMode === 'balanced' && hasRoles && spreadRoles && (
         <label className="role-allowance">
           <span className="control-label">Role preference</span>
           <select
@@ -375,6 +444,7 @@ export function Build({
         </label>
       )}
 
+      {builderMode === 'balanced' && (
       <details className="pair-rules">
         <summary>
           Pair rules
@@ -452,7 +522,8 @@ export function Build({
           </button>
         )}
       </details>
-      {pairNotice && (
+      )}
+      {builderMode === 'balanced' && pairNotice && (
         <p className="hint pair-notice" role="status">
           {pairNotice}
         </p>
@@ -465,9 +536,23 @@ export function Build({
           onClick={() => void generate()}
           disabled={solving}
         >
-          {solving ? 'Balancing…' : result ? 'Generate again' : 'Generate teams'}
+          {builderMode === 'custom'
+            ? 'Generate balanced teams'
+            : solving
+              ? 'Balancing…'
+              : result
+                ? 'Generate again'
+                : 'Generate teams'}
         </button>
-        {stale && (
+        {builderMode === 'custom' && (
+          <button type="button" className="quiet" onClick={onClearCustom}>
+            Clear teams
+          </button>
+        )}
+        {builderMode === 'custom' && (
+          <span className="hint">Generating replaces your custom teams.</span>
+        )}
+        {builderMode === 'balanced' && stale && (
           <span className="stale">Roster changed — generate again to update.</span>
         )}
       </div>
@@ -479,7 +564,101 @@ export function Build({
       )}
 
       <div className="results" aria-live="polite">
-        {solving && !shown ? (
+        {custom ? (
+          <>
+            <ResultStatus
+              view={customView}
+              spread={custom.spread}
+              withinTolerance={custom.withinTolerance}
+              totalElo={custom.totalElo}
+              comparable={custom.comparable}
+              unassigned={custom.unassignedCount}
+              onWiden={() => {}}
+            />
+
+            <div className="teams">
+              {custom.teams.map((team, position) => (
+                <TeamColumn
+                  key={position}
+                  team={team}
+                  index={position}
+                  max={customMax}
+                  odds={custom.odds[position] ?? null}
+                  tags={tags}
+                  reference={custom.reference}
+                  placeholder="No players yet"
+                />
+              ))}
+            </div>
+
+            {custom.assignedCount === 0 && (
+              <p className="caption">
+                No players assigned yet. Put players on teams to see the live
+                elo, win odds and spread.
+              </p>
+            )}
+            {custom.comparable && (
+              <p className="caption odds-caption">
+                Win odds are elo-only pre-match estimates; roles and damage can
+                change the outcome.
+              </p>
+            )}
+            {hasRoles &&
+              custom.assignedCount > 0 &&
+              custom.teams.every((team) => team.players.length > 0) &&
+              (() => {
+                const { missing } = roleCoverage(
+                  custom.teams,
+                  tags.map((tag) => tag.id),
+                )
+                if (missing.length === 0)
+                  return (
+                    <p className="caption role-gaps good">
+                      Every shared role is on every team.
+                    </p>
+                  )
+                const shownGaps = missing.slice(0, 3).map(
+                  (gap) =>
+                    `Team ${gap.teamIndex + 1} has no ${tagLabel(tags, gap.role)}`,
+                )
+                return (
+                  <p className="caption role-gaps">
+                    Role gaps: {shownGaps.join(' · ')}
+                    {missing.length > 3 ? ` · +${missing.length - 3} more` : ''}
+                  </p>
+                )
+              })()}
+
+            <div className="result-actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={custom.assignedCount === 0 || solving}
+                onClick={() =>
+                  void onSaveRound({
+                    version: 2,
+                    teamCount,
+                    tolerance,
+                    spread: custom.comparable ? custom.spread : 0,
+                    teams: custom.teams.map((team) => ({
+                      sum: team.sum,
+                      players: team.players.map((player) => ({
+                        id: player.id,
+                        name: player.name,
+                        elo: player.elo,
+                        tags: player.tags,
+                      })),
+                    })),
+                    benchedIds: sitOutIds,
+                  })
+                }
+              >
+                Save round
+              </button>
+              {saved && <span className="saved">{saved}</span>}
+            </div>
+          </>
+        ) : solving && !shown ? (
           <div className="skeleton" aria-label="Balancing teams">
             <span />
             <span />

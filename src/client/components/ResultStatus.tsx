@@ -5,6 +5,10 @@ type Props = {
   spread: number
   withinTolerance: boolean
   totalElo: number
+  /** False for a custom draft with fewer than two filled teams. */
+  comparable?: boolean
+  /** Available players who have not been placed, for a custom draft. */
+  unassigned?: number
   onWiden: () => void
 }
 
@@ -18,15 +22,24 @@ export function ResultStatus({
   spread,
   withinTolerance,
   totalElo,
+  comparable = true,
+  unassigned,
   onWiden,
 }: Props) {
   return (
     <>
       <div className="result-meta">
-        <span className={`chip${withinTolerance ? ' good' : ' warn'}`}>
-          Spread {Math.round(spread)}
+        <span
+          className={`chip${
+            comparable ? (withinTolerance ? ' good' : ' warn') : ''
+          }`}
+        >
+          {comparable ? `Spread ${Math.round(spread)}` : 'Spread —'}
         </span>
         {view.bestEffort && <span className="chip warn">Best effort</span>}
+        {typeof unassigned === 'number' && (
+          <span className="chip">{unassigned} unassigned</span>
+        )}
         <span className="muted">Total elo {totalElo}</span>
       </div>
       {view.notice && (

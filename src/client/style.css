@@ -936,6 +936,43 @@ button.quiet {
   max-width: 56ch;
 }
 
+.builder-mode {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fffefa;
+}
+
+.builder-mode button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  transition:
+    background-color var(--dur-1) var(--ease-soft),
+    color var(--dur-1) var(--ease-soft);
+}
+
+.builder-mode button.on {
+  background: var(--accent);
+  color: #f4f6f0;
+}
+
+.team-empty {
+  padding: 9px 8px;
+  border: 1px dashed
+    color-mix(in oklab, var(--team-color) 30%, var(--line-strong));
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
 .build-actions {
   display: flex;
   align-items: center;

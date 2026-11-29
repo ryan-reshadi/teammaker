@@ -22,6 +22,13 @@ import type {
 } from '../shared/types'
 import { Build } from './components/Build'
 import { FullRoster } from './components/FullRoster'
+import {
+  emptyTeams,
+  reconcileTeams,
+  resizeTeams,
+  teamOfPlayer,
+  type BuilderMode,
+} from './customTeams'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
@@ -135,6 +142,11 @@ export function App() {
   const [squashed, setSquashed] = useState<SquashInfo | null>(null)
   const [teamCount, setTeamCount] = useState(3)
   const [tolerance, setTolerance] = useState(300)
+  /** A manual draft is session-only: no reload, no group switch, no server. */
+  const [builderMode, setBuilderMode] = useState<BuilderMode>('balanced')
+  const [customTeams, setCustomTeams] = useState<string[][]>(() =>
+    emptyTeams(teamCount),
+  )
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [saved, setSaved] = useState('')
@@ -211,7 +223,23 @@ export function App() {
   useEffect(() => {
     setProfileFor(null)
     setFullRoster(false)
+    setBuilderMode('balanced')
+    setCustomTeams(emptyTeams(teamCount))
+    // Only a group switch resets the draft; a team-count change resizes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId])
+
+  // Keep the columns in step with the stepper, preserving placed players.
+  useEffect(() => {
+    setCustomTeams((previous) => resizeTeams(previous, teamCount))
+  }, [teamCount])
+
+  // A player who leaves the roster or sits out cannot stay on a team.
+  useEffect(() => {
+    setCustomTeams((previous) =>
+      reconcileTeams(previous, players, sitOuts),
+    )
+  }, [players, sitOuts])
 
   // The address is the source of truth for a full-screen profile, so the
   // browser's Back and Forward buttons move in and out of it.
@@ -650,6 +678,24 @@ export function App() {
     },
     [activeId],
   )
+
+  const chooseBuilderMode = useCallback(
+    (mode: BuilderMode) => {
+      setBuilderMode(mode)
+      setCustomTeams((previous) => resizeTeams(previous, teamCount))
+    },
+    [teamCount],
+  )
+
+  /** Generating balanced teams is the explicit way to drop the draft. */
+  const startBalanced = useCallback(() => {
+    setBuilderMode('balanced')
+    setCustomTeams(emptyTeams(teamCount))
+  }, [teamCount])
+
+  const clearCustomTeams = useCallback(() => {
+    setCustomTeams(emptyTeams(teamCount))
+  }, [teamCount])
 
   const applySitOuts = useCallback(
     (ids: string[]) => {
@@ -1240,6 +1286,11 @@ export function App() {
                 players={players}
                 tags={activeGroup.tags}
                 sitOutIds={sitOuts}
+                customTeams={customTeams}
+                builderMode={builderMode}
+                onBuilderMode={chooseBuilderMode}
+                onGenerateBalanced={startBalanced}
+                onClearCustom={clearCustomTeams}
                 teamCount={teamCount}
                 tolerance={tolerance}
                 onTeamCount={setTeamCount}
@@ -1284,6 +1335,11 @@ export function App() {
           players={players}
           tags={activeGroup.tags}
           sitOutIds={sitOuts}
+          assignedTeam={
+            builderMode === 'custom'
+              ? (id) => teamOfPlayer(customTeams, id)
+              : undefined
+          }
           onToggleSit={toggleSit}
           onClose={() => setFullRoster(false)}
         />
