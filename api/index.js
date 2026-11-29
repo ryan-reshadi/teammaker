@@ -94,6 +94,7 @@ var PLACEMENT_FORMULA = 3;
 var FLAT_K_FORMULA = 4;
 var SHORT_HANDED_FORMULA = 5;
 var SHORT_HANDED_CREDIT = 200;
+var STRENGTH_FORMULA = 6;
 var PROVISIONAL_MATCHES = 5;
 var PROVISIONAL_K_MULTIPLIER = 2;
 var MAX_EVENTS = 1000;
@@ -110,6 +111,13 @@ var clampElo = (value) => {
   return Math.min(ELO_MAX, Math.max(ELO_MIN, Math.round(value)));
 };
 var skillFromElo = (elo) => Math.min(10, Math.max(1, Math.round(clampElo(elo) / ELO_PER_SKILL)));
+var TEAM_SIZE_BONUS = 0.05;
+function teamSizeFactor(playerCount, referenceCount) {
+  return 1 + TEAM_SIZE_BONUS * (playerCount - referenceCount);
+}
+function teamStrength(sum, playerCount, referenceCount) {
+  return sum * teamSizeFactor(playerCount, referenceCount);
+}
 var isKFactor = (value) => typeof value === "number" && Number.isInteger(value) && value >= MIN_K_FACTOR && value <= MAX_K_FACTOR;
 function provisionalK(baseK, matchesPlayed) {
   const k = isKFactor(baseK) ? baseK : DEFAULT_K_FACTOR;
@@ -153,6 +161,8 @@ function isPlacement(places, teams) {
   return Array.isArray(places) && places.length === teams && places.every((place) => typeof place === "number" && Number.isInteger(place) && place >= 1 && place <= teams);
 }
 function eventFormula(payload) {
+  if (payload.formula === STRENGTH_FORMULA)
+    return STRENGTH_FORMULA;
   if (payload.formula === SHORT_HANDED_FORMULA)
     return SHORT_HANDED_FORMULA;
   if (payload.formula === FLAT_K_FORMULA)
@@ -208,7 +218,8 @@ function rateMatch(input, ratings, kFactor, options = {}) {
   }));
   const strength = teams.map((team, index) => team.players.reduce((sum, _player, slot) => sum + weights[index][slot] * elos[index][slot], 0));
   const largest = Math.max(...sizes);
-  const expected = expectationsFromStrengths(formula === SHORT_HANDED_FORMULA ? strength.map((value, index) => value - (largest - sizes[index]) * SHORT_HANDED_CREDIT) : strength);
+  const referenceCount = sizes.reduce((sum, size) => sum + size, 0) / teams.length;
+  const expected = expectationsFromStrengths(formula === SHORT_HANDED_FORMULA ? strength.map((value, index) => value - (largest - sizes[index]) * SHORT_HANDED_CREDIT) : formula === STRENGTH_FORMULA ? strength.map((value, index) => teamStrength(value, sizes[index], referenceCount)) : strength);
   const placed = formula === PLACEMENT_FORMULA && isPlacement(input.places, teams.length) ? placementScores(input.places) : null;
   const pool = teams.reduce((sum, team, index) => sum + team.players.reduce((teamSum, _player, slot) => teamSum + weights[index][slot] * damagePerEnemy[index][slot], 0), 0);
   const weightTotal = weights.flat().reduce((sum, weight) => sum + weight, 0);
@@ -230,7 +241,9 @@ function rateMatch(input, ratings, kFactor, options = {}) {
         const performance = againstLobby > 0 ? Math.max(predicted, againstLobby) : predicted;
         const outcome = placed ? placed[index] : index === input.winner ? 1 : 0;
         const playerK = usesProvisionalK(formula) && player.tracked ? provisionalK(kFactor, priorMatches?.get(player.id) ?? 0) : kFactor;
-        const delta = Math.round(playerK * (outcome - expected[index] + PERFORMANCE_WEIGHT * performance));
+        const resultTerm = outcome - expected[index];
+        const performanceTerm = PERFORMANCE_WEIGHT * performance;
+        const delta = Math.round(playerK * (resultTerm + performanceTerm));
         const after = player.tracked ? clampElo(before + delta) : before;
         if (player.tracked)
           updates.set(player.id, after);
@@ -242,7 +255,15 @@ function rateMatch(input, ratings, kFactor, options = {}) {
           elo: before,
           eloBefore: before,
           eloAfter: after,
-          delta: player.tracked ? after - before : 0
+          delta: player.tracked ? after - before : 0,
+          ...player.tracked ? {
+            breakdown: {
+              winShare: expected[index],
+              result: resultTerm,
+              performance: performanceTerm,
+              k: playerK
+            }
+          } : {}
         };
       })
     });
@@ -677,7 +698,8 @@ function viewsFromOutcomes(events, outcomes) {
             elo: result?.elo ?? 0,
             eloBefore: result?.eloBefore ?? 0,
             eloAfter: result?.eloAfter ?? 0,
-            delta: result?.delta ?? 0
+            delta: result?.delta ?? 0,
+            breakdown: result?.breakdown
           };
         })
       }))
@@ -1893,6 +1915,38 @@ async function matchViews(db, groupId) {
   const events = await loadEvents(db, groupId);
   const rows = await db.prepare("SELECT event_id, slot, player_id, name, elo_before, elo_after, delta FROM rating_results WHERE group_id = ?").bind(groupId).all();
   const results = new Map(rows.results.map((row) => [`${row.event_id}|${row.slot}`, row]));
+  const kFactor = await getKFactor(db, groupId);
+  const legacyK = await getLegacyK(db, groupId, kFactor);
+  const priorMatches = new Map;
+  const rated = new Map;
+  for (const event of events) {
+    if (event.kind !== "match")
+      continue;
+    const ratings = new Map;
+    event.payload.teams.forEach((team, teamIndex) => team.players.forEach((player, slot) => {
+      if (!player.tracked)
+        return;
+      const row = results.get(`${event.id}|${teamIndex}:${slot}`);
+      if (row)
+        ratings.set(player.id, row.elo_before);
+    }));
+    const formula = eventFormula(event.payload);
+    const eventK = formula !== 1 && isKFactor(event.payload.k) ? event.payload.k : legacyK;
+    const { result } = rateMatch(event.payload, ratings, eventK, {
+      formula,
+      priorMatches
+    });
+    rated.set(event.id, result);
+    if (result.teams.length === 0)
+      continue;
+    const seen = new Set;
+    for (const team of event.payload.teams)
+      for (const player of team.players)
+        if (player.tracked)
+          seen.add(player.id);
+    for (const id of seen)
+      priorMatches.set(id, (priorMatches.get(id) ?? 0) + 1);
+  }
   return events.map((event) => {
     if (event.kind === "adjust") {
       const row = results.get(`${event.id}|0`);
@@ -1921,7 +1975,8 @@ async function matchViews(db, groupId) {
           elo: row?.elo_before ?? 0,
           eloBefore: row?.elo_before ?? 0,
           eloAfter: row?.elo_after ?? 0,
-          delta: row?.delta ?? 0
+          delta: row?.delta ?? 0,
+          breakdown: rated.get(event.id)?.teams[teamIndex]?.players[slot]?.breakdown
         };
       })
     }));
@@ -2617,7 +2672,7 @@ function createApp(authenticate = currentUser) {
     await pinLegacyK(db, groupId, kFactor);
     const payload = {
       ...input,
-      formula: SHORT_HANDED_FORMULA,
+      formula: STRENGTH_FORMULA,
       k: kFactor
     };
     await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, c.get("user").sub, groupId, position, "match", JSON.stringify(payload), now, now).run();

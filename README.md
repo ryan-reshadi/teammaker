@@ -375,7 +375,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (198 tests):
+`bun test` runs these suites (217 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,

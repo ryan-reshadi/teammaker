@@ -1063,13 +1063,13 @@ describe('short-handed teams', () => {
 
 describe('effective-strength teams', () => {
   /**
-   * Three 800s against two 1200s: the raw sums are level, so the size
+   * Three 500s against two 750s: the raw sums are level, so the size
    * weighting is the only thing separating the teams.
    */
   const uneven = () =>
     match([
-      [800, 800, 800].map((elo) => ({ elo, damage: 100 })),
-      [1200, 1200].map((elo) => ({ elo, damage: 150 })),
+      [500, 500, 500].map((elo) => ({ elo, damage: 100 })),
+      [750, 750].map((elo) => ({ elo, damage: 150 })),
     ])
 
   test('new matches use the same effective strength the builder shows', () => {
@@ -1081,13 +1081,13 @@ describe('effective-strength teams', () => {
     // even share, then reads win odds from those strengths.
     const reference = 5 / 2
     const builder = expectationsFromStrengths(
-      [2400, 2400].map((sum, index) =>
+      [1500, 1500].map((sum, index) =>
         teamStrength(sum, [3, 2][index]!, reference),
       ),
     )
     expect(result.expected).toEqual(builder)
     // The extra body makes the bigger team the favourite on equal sums.
-    expect(result.expected[0]).toBeCloseTo(0.666, 3)
+    expect(result.expected[0]).toBeCloseTo(0.606, 3)
   })
 
   test('a stored short-handed event keeps replaying with its handicap', () => {
@@ -1109,11 +1109,11 @@ describe('effective-strength teams', () => {
     const outcome = outcomes.get('legacy')!
     expect(outcome.kind).toBe('match')
     if (outcome.kind !== 'match') return
-    // One missing player: 2400 - 200 against 2400, exactly as it was rated.
+    // One missing player: 1500 against 1500 - 200, exactly as it was rated.
     expect(outcome.result.expected).toEqual(
-      expectationsFromStrengths([2400 - SHORT_HANDED_CREDIT, 2400]),
+      expectationsFromStrengths([1500, 1500 - SHORT_HANDED_CREDIT]),
     )
-    expect(outcome.result.expected[0]).toBeCloseTo(0.24025, 4)
+    expect(outcome.result.expected[1]).toBeCloseTo(0.24025, 4)
   })
 
   test('the new marker is recognised and keeps the flat K', () => {
