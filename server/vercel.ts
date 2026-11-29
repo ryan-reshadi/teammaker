@@ -10,12 +10,14 @@ import type { Database } from '../src/worker/db'
  * `api/` for an ESM project).
  *
  * It runs the same Hono app as the Cloudflare Worker behind `/api/*` and
- * `/auth/freebuff/*` (see vercel.json); Vercel serves the files in dist-client
+ * `/auth/*` (see vercel.json); Vercel serves the files in dist-client
  * itself, so there is no ASSETS binding here.
  *
- * Environment: APP_ORIGIN, FREEBUFF_CLIENT_ID, FREEBUFF_ISSUER,
- * TURSO_DATABASE_URL and TURSO_AUTH_TOKEN. Without the database URL the app
- * stays in guest mode instead of failing requests.
+ * Environment: APP_ORIGIN, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+ * SESSION_SECRET, TURSO_DATABASE_URL and TURSO_AUTH_TOKEN. FREEBUFF_CLIENT_ID
+ * and FREEBUFF_ISSUER are optional and only keep sessions issued before the
+ * switch to Google working. Without the database URL the app stays in guest
+ * mode instead of failing requests.
  */
 function connectDatabase(url: string, authToken?: string): Database | undefined {
   try {
@@ -34,6 +36,9 @@ function readEnv(): Env {
     DB: url ? connectDatabase(url, process.env.TURSO_AUTH_TOKEN) : undefined,
     FREEBUFF_CLIENT_ID: process.env.FREEBUFF_CLIENT_ID,
     FREEBUFF_ISSUER: process.env.FREEBUFF_ISSUER,
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    SESSION_SECRET: process.env.SESSION_SECRET,
     APP_ORIGIN: process.env.APP_ORIGIN,
   }
 }

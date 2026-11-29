@@ -796,9 +796,154 @@ var ROLE_COUNT = ROLE_IDS.length;
 
 // src/worker/auth.ts
 import { createFreebuffAuth } from "@freebuff/auth";
+
+// src/worker/session.ts
+var encoder = new TextEncoder;
+var decoder = new TextDecoder;
+var SESSION_COOKIE = "teammaker_session";
+var OAUTH_COOKIE = "teammaker_oauth";
+var SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+var SESSION_REFRESH_AFTER = 24 * 60 * 60 * 1000;
+var base64url = (bytes) => {
+  let binary = "";
+  for (const byte of bytes)
+    binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+var fromBase64url = (value) => {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(padded + "=".repeat((4 - padded.length % 4) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0;index < binary.length; index += 1)
+    bytes[index] = binary.charCodeAt(index);
+  return bytes;
+};
+function randomToken(bytes) {
+  const buffer = new Uint8Array(bytes);
+  crypto.getRandomValues(buffer);
+  return base64url(buffer);
+}
+async function sha256Base64Url(value) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+  return base64url(new Uint8Array(digest));
+}
+var timingSafeEqual = (a, b) => {
+  if (a.length !== b.length)
+    return false;
+  let difference = 0;
+  for (let index = 0;index < a.length; index += 1)
+    difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  return difference === 0;
+};
+var hmacKey = (secret) => crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+var signature = async (secret, payload) => base64url(new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(secret), encoder.encode(payload))));
+async function seal(secret, value) {
+  const payload = base64url(encoder.encode(JSON.stringify(value)));
+  return `${payload}.${await signature(secret, payload)}`;
+}
+async function open(secret, sealed) {
+  const [payload, mac, ...rest] = sealed.split(".");
+  if (!payload || !mac || rest.length > 0)
+    return null;
+  if (!timingSafeEqual(await signature(secret, payload), mac))
+    return null;
+  try {
+    return JSON.parse(decoder.decode(fromBase64url(payload)));
+  } catch {
+    return null;
+  }
+}
+function readCookie(request, name) {
+  const header = request.headers.get("cookie");
+  if (!header)
+    return null;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1)
+      continue;
+    if (part.slice(0, index).trim() === name)
+      return part.slice(index + 1).trim();
+  }
+  return null;
+}
+function cookie(name, value, options) {
+  const parts = [
+    `${name}=${value}`,
+    `Path=${options.path ?? "/"}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${Math.floor(options.maxAge)}`
+  ];
+  if (options.secure)
+    parts.push("Secure");
+  return parts.join("; ");
+}
+function clearCookie(name, secure, path = "/") {
+  return cookie(name, "", { maxAge: 0, secure, path });
+}
+async function issueSession(secret, user, secure, now = Date.now()) {
+  const issued = Math.floor(now / 1000);
+  const claims = {
+    sub: user.sub,
+    name: user.name,
+    email: user.email,
+    iat: issued,
+    exp: issued + SESSION_MAX_AGE
+  };
+  return cookie(SESSION_COOKIE, await seal(secret, claims), {
+    maxAge: SESSION_MAX_AGE,
+    secure
+  });
+}
+async function readSession(request, env, now = Date.now()) {
+  const secret = env.SESSION_SECRET;
+  if (!secret)
+    return null;
+  const sealed = readCookie(request, SESSION_COOKIE);
+  if (!sealed)
+    return null;
+  const claims = await open(secret, sealed);
+  if (!claims || typeof claims.sub !== "string" || !claims.sub)
+    return null;
+  if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= now)
+    return null;
+  return {
+    user: { sub: claims.sub, name: claims.name, email: claims.email },
+    stale: now - claims.iat * 1000 > SESSION_REFRESH_AFTER
+  };
+}
+async function refreshSession(request, env, secure) {
+  const session = await readSession(request, env);
+  if (!session?.stale || !env.SESSION_SECRET)
+    return null;
+  return issueSession(env.SESSION_SECRET, session.user, secure);
+}
+
+// src/worker/auth.ts
 var LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function isLocalPreview(request, env) {
   return !env.FREEBUFF_CLIENT_ID && !env.APP_ORIGIN && LOOPBACK.has(new URL(request.url).hostname);
+}
+function googleCredentials(env) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.SESSION_SECRET || !env.APP_ORIGIN)
+    return null;
+  try {
+    return {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+      secret: env.SESSION_SECRET,
+      origin: new URL(env.APP_ORIGIN).origin
+    };
+  } catch {
+    return null;
+  }
+}
+function authMode(request, env) {
+  if (isLocalPreview(request, env))
+    return "local";
+  if (googleCredentials(env))
+    return "google";
+  return env.FREEBUFF_CLIENT_ID && env.APP_ORIGIN ? "freebuff" : "setup";
 }
 var cached;
 function getAuth(env) {
@@ -824,6 +969,9 @@ function getAuth(env) {
   return cached.auth;
 }
 async function currentUser(request, env) {
+  const session = await readSession(request, env);
+  if (session)
+    return session.user;
   const auth = getAuth(env);
   if (auth)
     return auth.getUser(request);
@@ -832,6 +980,10 @@ async function currentUser(request, env) {
 function appOrigin(request, env) {
   return env.APP_ORIGIN || (isLocalPreview(request, env) ? new URL(request.url).origin : null);
 }
+
+// src/worker/google.ts
+import { isSameOriginRequest } from "@freebuff/auth";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 
 // src/worker/db.ts
 var schema = [
@@ -992,7 +1144,28 @@ var schema = [
     stats TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, player_id)
-  )`
+  )`,
+  `CREATE TABLE IF NOT EXISTS users (
+    user_sub TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_login_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_identities (
+    provider TEXT NOT NULL,
+    provider_sub TEXT NOT NULL,
+    user_sub TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, provider_sub)
+  )`,
+  `CREATE INDEX IF NOT EXISTS user_identities_user ON user_identities(user_sub)`,
+  `CREATE INDEX IF NOT EXISTS user_identities_email ON user_identities(email)`
 ];
 var REQUIRED_TABLES = [
   "players",
@@ -1010,7 +1183,9 @@ var REQUIRED_TABLES = [
   "group_player_requests",
   "group_rating_meta",
   "group_squashes",
-  "group_player_profiles"
+  "group_player_profiles",
+  "users",
+  "user_identities"
 ];
 var TAG_COLUMN = `ALTER TABLE players ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`;
 var USERNAME_COLUMN = `ALTER TABLE players ADD COLUMN username TEXT NOT NULL DEFAULT ''`;
@@ -1088,6 +1263,24 @@ var groupIndexes = [
   `CREATE INDEX IF NOT EXISTS rating_events_group ON rating_events(group_id, position ASC, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS rating_results_group ON rating_results(group_id, event_id)`
 ];
+var backfill = [
+  `INSERT OR IGNORE INTO users (user_sub, name, email, email_verified, created_at, updated_at, last_login_at)
+   SELECT s, n, e, 0, t, t, NULL FROM (
+     SELECT owner_sub AS s, owner_name AS n, owner_email AS e, created_at AS t FROM groups
+     UNION ALL
+     SELECT user_sub, '', '', created_at FROM group_members
+     UNION ALL
+     SELECT owner_sub, '', '', created_at FROM players
+   )`,
+  `INSERT OR IGNORE INTO user_identities (provider, provider_sub, user_sub, email, email_verified, created_at, last_seen_at)
+   SELECT 'freebuff', user_sub, user_sub, email, 0, created_at, updated_at
+   FROM users WHERE user_sub NOT LIKE 'google:%'`
+];
+function backfillIdentities(db) {
+  return db.batch(backfill.map((sql) => db.prepare(sql))).then(() => {
+    return;
+  });
+}
 var bootstrap = async (db) => {
   const tables = await db.prepare(TABLES).all();
   if (tables.results.length < REQUIRED_TABLES.length) {
@@ -1095,6 +1288,7 @@ var bootstrap = async (db) => {
   }
   await ensureColumns(db);
   await db.batch(groupIndexes.map((sql) => db.prepare(sql)));
+  await backfillIdentities(db);
 };
 var ready = new WeakMap;
 function ensureSchema(db) {
@@ -1174,6 +1368,249 @@ var mapRound = (row) => {
     return null;
   }
 };
+
+// src/worker/identity.ts
+var PROVIDER = "google";
+var MAX_NAME = 80;
+var MAX_EMAIL = 254;
+var NEW_ACCOUNT_PREFIX = "google:";
+var clean = (value, limit) => value.trim().slice(0, limit);
+var upsertUser = (db, sub, name, email, verified, now) => db.prepare(`INSERT INTO users (user_sub, name, email, email_verified, created_at, updated_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_sub) DO UPDATE SET
+         name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE users.name END,
+         email = CASE WHEN excluded.email <> '' THEN excluded.email ELSE users.email END,
+         email_verified = excluded.email_verified,
+         updated_at = excluded.updated_at,
+         last_login_at = excluded.last_login_at`).bind(sub, name, email, verified ? 1 : 0, now, now, now);
+async function linkableAccount(db, email, verified) {
+  if (!verified || !email)
+    return null;
+  const rows = await db.prepare("SELECT DISTINCT user_sub FROM user_identities WHERE lower(email) = lower(?)").bind(email).all();
+  return rows.results.length === 1 ? rows.results[0].user_sub : null;
+}
+async function resolveIdentity(db, profile, now = Date.now()) {
+  const providerSub = profile.sub.trim();
+  if (!providerSub)
+    throw new Error("Google identity has no subject");
+  const email = clean(profile.email, MAX_EMAIL);
+  const name = clean(profile.name, MAX_NAME);
+  const known = await db.prepare("SELECT user_sub FROM user_identities WHERE provider = ? AND provider_sub = ?").bind(PROVIDER, providerSub).first();
+  if (known) {
+    await db.batch([
+      db.prepare(`UPDATE user_identities
+           SET email = ?, email_verified = ?, last_seen_at = ?
+           WHERE provider = ? AND provider_sub = ?`).bind(email, profile.emailVerified ? 1 : 0, now, PROVIDER, providerSub),
+      upsertUser(db, known.user_sub, name, email, profile.emailVerified, now)
+    ]);
+    return { sub: known.user_sub, name, email };
+  }
+  const linked = await linkableAccount(db, email, profile.emailVerified);
+  const sub = linked ?? `${NEW_ACCOUNT_PREFIX}${providerSub}`;
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO user_identities
+           (provider, provider_sub, user_sub, email, email_verified, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(PROVIDER, providerSub, sub, email, profile.emailVerified ? 1 : 0, now, now),
+    upsertUser(db, sub, name, email, profile.emailVerified, now)
+  ]);
+  return { sub, name, email };
+}
+
+// src/worker/limit.ts
+var buckets = new Map;
+var MAX_BUCKETS = 4096;
+var hostPlatform = (env) => env.ASSETS ? "cloudflare" : "vercel";
+function clientKey(request, host = "vercel") {
+  const header = host === "cloudflare" ? request.headers.get("cf-connecting-ip") : request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for");
+  const address = header?.split(",").pop()?.trim().slice(0, 64);
+  return address || "local";
+}
+function allowRequest(key, limit, windowMs = 60000, now = Date.now()) {
+  let bucket = buckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (buckets.size > MAX_BUCKETS) {
+    for (const [entry, value] of buckets)
+      if (value.resetAt <= now)
+        buckets.delete(entry);
+    while (buckets.size > MAX_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined)
+        break;
+      buckets.delete(oldest);
+    }
+  }
+  return bucket.count <= limit;
+}
+
+// src/worker/google.ts
+var AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
+var TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+var JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
+var HANDSHAKE_SECONDS = 10 * 60;
+var MAX_RETURN_TO = 512;
+var redirectUri = (config) => `${config.origin}/auth/google/callback`;
+async function exchangeCode(input) {
+  const response = await fetch(TOKEN_ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code: input.code,
+      client_id: input.clientId,
+      client_secret: input.clientSecret,
+      redirect_uri: input.redirectUri,
+      grant_type: "authorization_code",
+      code_verifier: input.verifier
+    })
+  });
+  if (!response.ok)
+    throw new Error(`Google token exchange failed with ${response.status}`);
+  const tokens = await response.json();
+  if (typeof tokens.id_token !== "string")
+    throw new Error("Google returned no ID token");
+  const { payload } = await jwtVerify(tokens.id_token, JWKS, {
+    issuer: ["https://accounts.google.com", "accounts.google.com"],
+    audience: input.clientId
+  });
+  if (payload.nonce !== input.nonce)
+    throw new Error("Google ID token did not match this sign-in");
+  if (typeof payload.sub !== "string" || !payload.sub)
+    throw new Error("Google ID token had no subject");
+  return {
+    sub: payload.sub,
+    name: typeof payload.name === "string" ? payload.name : "",
+    email: typeof payload.email === "string" ? payload.email : "",
+    emailVerified: payload.email_verified === true || payload.email_verified === "true"
+  };
+}
+var defaultGoogleDeps = { exchange: exchangeCode };
+function safeReturnTo(value) {
+  if (!value || value.length > MAX_RETURN_TO)
+    return "/";
+  if (!value.startsWith("/"))
+    return "/";
+  if (value.startsWith("//") || value.startsWith("/\\"))
+    return "/";
+  if (/[\u0000-\u001f\\]/.test(value))
+    return "/";
+  return value;
+}
+var handshakeCookie = (value, secure) => cookie(OAUTH_COOKIE, value, { maxAge: HANDSHAKE_SECONDS, secure });
+async function freebuffSignOut(request, env, origin) {
+  const auth = getAuth(env);
+  if (!auth)
+    return [];
+  try {
+    const headers = new Headers(request.headers);
+    if (!headers.get("origin"))
+      headers.set("origin", origin);
+    const inner = new Request(new URL("/auth/freebuff/signout", origin), {
+      method: "POST",
+      headers
+    });
+    const response = await auth.wrap(() => new Response(null, { status: 404 }))(inner);
+    return response.headers.getSetCookie?.() ?? [];
+  } catch {
+    return [];
+  }
+}
+function registerGoogleRoutes(app, deps = defaultGoogleDeps) {
+  app.get("/auth/google/start", async (c) => {
+    const config = googleCredentials(c.env);
+    if (!config)
+      return c.json({ error: "Google sign-in is not configured." }, 503);
+    if (!allowRequest(`google-start:${clientKey(c.req.raw, hostPlatform(c.env))}`, 30, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many sign-in attempts. Please try again shortly." }, 429);
+    }
+    const secure = config.origin.startsWith("https:");
+    const state = randomToken(32);
+    const verifier = randomToken(32);
+    const nonce = randomToken(16);
+    const handshake = {
+      state,
+      verifier,
+      nonce,
+      returnTo: safeReturnTo(c.req.query("returnTo")),
+      exp: Date.now() + HANDSHAKE_SECONDS * 1000
+    };
+    const url = new URL(AUTH_ENDPOINT);
+    url.searchParams.set("client_id", config.clientId);
+    url.searchParams.set("redirect_uri", redirectUri(config));
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("scope", "openid email profile");
+    url.searchParams.set("state", state);
+    url.searchParams.set("nonce", nonce);
+    url.searchParams.set("code_challenge", await sha256Base64Url(verifier));
+    url.searchParams.set("code_challenge_method", "S256");
+    url.searchParams.set("prompt", "select_account");
+    c.header("Cache-Control", "private, no-store");
+    c.header("Set-Cookie", handshakeCookie(await seal(config.secret, handshake), secure));
+    return c.redirect(url.toString(), 302);
+  });
+  app.get("/auth/google/callback", async (c) => {
+    const config = googleCredentials(c.env);
+    if (!config)
+      return c.json({ error: "Google sign-in is not configured." }, 503);
+    const secure = config.origin.startsWith("https:");
+    const fail = (returnTo) => {
+      const target = new URL(safeReturnTo(returnTo), config.origin);
+      target.searchParams.set("auth", "error");
+      c.header("Cache-Control", "private, no-store");
+      c.header("Set-Cookie", clearCookie(OAUTH_COOKIE, secure));
+      return c.redirect(target.toString(), 303);
+    };
+    const pending = await open(config.secret, readCookie(c.req.raw, OAUTH_COOKIE) ?? "");
+    if (!pending || !Number.isFinite(pending.exp) || pending.exp <= Date.now())
+      return fail("/");
+    if (!timingSafeEqual(c.req.query("state") ?? "", pending.state))
+      return fail(pending.returnTo);
+    const code = c.req.query("code") ?? "";
+    if (!code || c.req.query("error"))
+      return fail(pending.returnTo);
+    if (!c.env.DB)
+      return fail(pending.returnTo);
+    let profile;
+    try {
+      profile = await deps.exchange({
+        code,
+        verifier: pending.verifier,
+        nonce: pending.nonce,
+        redirectUri: redirectUri(config),
+        clientId: config.clientId,
+        clientSecret: config.clientSecret
+      });
+    } catch (problem) {
+      console.error("Teammaker: Google sign-in failed", problem instanceof Error ? problem.message : problem);
+      return fail(pending.returnTo);
+    }
+    await ensureSchema(c.env.DB);
+    const user = await resolveIdentity(c.env.DB, profile);
+    const target = new URL(safeReturnTo(pending.returnTo), config.origin);
+    c.header("Cache-Control", "private, no-store");
+    c.header("Set-Cookie", clearCookie(OAUTH_COOKIE, secure));
+    c.header("Set-Cookie", await issueSession(config.secret, user, secure), { append: true });
+    return c.redirect(target.toString(), 303);
+  });
+  app.post("/auth/google/signout", async (c) => {
+    const origin = appOrigin(c.req.raw, c.env);
+    if (!origin || !isSameOriginRequest(c.req.raw, origin))
+      return c.json({ error: "Cross-origin request refused." }, 403);
+    const secure = origin.startsWith("https:");
+    for (const stale of await freebuffSignOut(c.req.raw, c.env, origin))
+      c.header("Set-Cookie", stale, { append: true });
+    for (const cleared of [
+      clearCookie(SESSION_COOKIE, secure),
+      clearCookie(OAUTH_COOKIE, secure)
+    ])
+      c.header("Set-Cookie", cleared, { append: true });
+    c.header("Cache-Control", "private, no-store");
+    return c.redirect(new URL("/", origin).toString(), 303);
+  });
+}
 
 // src/shared/text.ts
 var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
@@ -1364,7 +1801,7 @@ async function countOwnedGroups(db, sub) {
   const row = await db.prepare("SELECT COUNT(*) AS total FROM groups WHERE owner_sub = ? AND deleted_at IS NULL").bind(sub).first();
   return row?.total ?? 0;
 }
-var base64url = (bytes) => {
+var base64url2 = (bytes) => {
   let binary = "";
   for (const byte of bytes)
     binary += String.fromCharCode(byte);
@@ -1373,7 +1810,7 @@ var base64url = (bytes) => {
 function newInviteToken() {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  return base64url(bytes);
+  return base64url2(bytes);
 }
 async function hashInviteToken(token) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
@@ -1460,14 +1897,14 @@ function guestCookie(token, secure) {
 }
 
 // src/worker/guard.ts
-import { isSameOriginRequest } from "@freebuff/auth";
+import { isSameOriginRequest as isSameOriginRequest2 } from "@freebuff/auth";
 async function preflight(c, authenticate) {
   const user = await authenticate(c.req.raw, c.env);
   if (!user)
     return { ok: false, response: c.json({ error: "Sign in required." }, 401) };
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const origin = appOrigin(c.req.raw, c.env);
-    if (!origin || !isSameOriginRequest(c.req.raw, origin))
+    if (!origin || !isSameOriginRequest2(c.req.raw, origin))
       return {
         ok: false,
         response: c.json({ error: "Cross-origin request refused." }, 403)
@@ -1497,7 +1934,7 @@ function groupGuard(authenticate, resolveGuest) {
     const user = await authenticate(c.req.raw, c.env);
     if (!read) {
       const origin = appOrigin(c.req.raw, c.env);
-      if (!origin || !isSameOriginRequest(c.req.raw, origin))
+      if (!origin || !isSameOriginRequest2(c.req.raw, origin))
         return c.json({ error: "Cross-origin request refused." }, 403);
     }
     if (!c.env.DB)
@@ -1628,36 +2065,6 @@ var DEV_SECURITY_HEADERS = {
   ...SECURITY_HEADERS,
   "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'", "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'").replace("connect-src 'self' data:", "connect-src 'self' data: ws://127.0.0.1:* ws://localhost:*")
 };
-
-// src/worker/limit.ts
-var buckets = new Map;
-var MAX_BUCKETS = 4096;
-var hostPlatform = (env) => env.ASSETS ? "cloudflare" : "vercel";
-function clientKey(request, host = "vercel") {
-  const header = host === "cloudflare" ? request.headers.get("cf-connecting-ip") : request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for");
-  const address = header?.split(",").pop()?.trim().slice(0, 64);
-  return address || "local";
-}
-function allowRequest(key, limit, windowMs = 60000, now = Date.now()) {
-  let bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    bucket = { count: 0, resetAt: now + windowMs };
-    buckets.set(key, bucket);
-  }
-  bucket.count += 1;
-  if (buckets.size > MAX_BUCKETS) {
-    for (const [entry, value] of buckets)
-      if (value.resetAt <= now)
-        buckets.delete(entry);
-    while (buckets.size > MAX_BUCKETS) {
-      const oldest = buckets.keys().next().value;
-      if (oldest === undefined)
-        break;
-      buckets.delete(oldest);
-    }
-  }
-  return bucket.count <= limit;
-}
 
 // src/worker/app.ts
 var ROSTER_LIMIT = 200;
@@ -2181,7 +2588,7 @@ async function trackedIdsExist(db, groupId, ids, includeArchived = false) {
   const rows = await db.prepare(`SELECT id FROM players WHERE group_id = ?${includeArchived ? "" : " AND deleted_at IS NULL"} AND id IN (${ids.map(() => "?").join(", ")})`).bind(groupId, ...ids).all();
   return rows.results.length === new Set(ids).size;
 }
-function createApp(authenticate = currentUser) {
+function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
   const app = new Hono;
   app.use("*", async (c, next) => {
     const headers = isLocalPreview(c.req.raw, c.env) ? DEV_SECURITY_HEADERS : SECURITY_HEADERS;
@@ -2232,13 +2639,18 @@ function createApp(authenticate = currentUser) {
       if (invite)
         guest = { groupId: invite.groupId, name: invite.name };
     }
+    const origin = appOrigin(c.req.raw, c.env) ?? "";
+    const refreshed = await refreshSession(c.req.raw, c.env, origin.startsWith("https:"));
+    if (refreshed)
+      c.header("Set-Cookie", refreshed);
     return c.json({
       user,
-      mode: isLocalPreview(c.req.raw, c.env) ? "local" : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN ? "freebuff" : "setup",
+      mode: authMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
       guest
     });
   });
+  registerGoogleRoutes(app, google);
   const resolveGuest = async (request, db, groupId) => {
     const token = readGuestToken(request);
     if (!token)
@@ -3063,6 +3475,9 @@ function readEnv() {
     DB: url ? connectDatabase(url, process.env.TURSO_AUTH_TOKEN) : undefined,
     FREEBUFF_CLIENT_ID: process.env.FREEBUFF_CLIENT_ID,
     FREEBUFF_ISSUER: process.env.FREEBUFF_ISSUER,
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    SESSION_SECRET: process.env.SESSION_SECRET,
     APP_ORIGIN: process.env.APP_ORIGIN
   };
 }

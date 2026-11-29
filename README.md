@@ -495,6 +495,10 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   (including a group's own tag ids) and custom-tag ranking.
 - `tests/app.test.ts` — the real API against Miniflare D1: group-scoped CRUD,
   tags, match replay, squash, archived players, isolation and refusals.
+- `tests/auth.test.ts` — the Google round trip with only the token exchange
+  stubbed: PKCE start parameters, open-redirect refusal, a missing or forged
+  handshake, linking an existing account so its groups survive, a tampered or
+  expired session cookie, and signing out of both providers at once.
 - `tests/limit.test.ts` / `tests/joinRoute.test.ts` — the fixed-window limiter
   (keyed by the host's own address header) and the join-token shape that keeps `/join/…` from rewriting an API path.
 - `tests/libsql.test.ts` — the production libSQL adapter against Bun SQLite:
@@ -543,10 +547,12 @@ Run `bun run build:api` and commit `api/index.js` after changing anything under
    `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. No migration step: the first
    request runs `CREATE TABLE IF NOT EXISTS` plus the column guards, including
    the group tables and `group_id` columns.
-3. **Sign-in** — register the exact production origin with
-   `npx @freebuff/auth register`, then set `APP_ORIGIN`, `FREEBUFF_CLIENT_ID` and
-   `FREEBUFF_ISSUER` in **Production** only. Preview deployments rotate their
-   domain, so leaving auth out of Preview keeps them in guest mode.
+3. **Sign-in** — create an OAuth client in Google Cloud Console (type **Web
+   application**) with `https://<your-domain>/auth/google/callback` as a
+   redirect URI, then set `APP_ORIGIN`, `GOOGLE_CLIENT_ID`,
+   `GOOGLE_CLIENT_SECRET` and `SESSION_SECRET` (32+ random bytes) in
+   **Production** only. Publish the consent screen before real users arrive:
+   while it is in Testing, only the accounts you list can sign in.
 4. **Check** — `/` returns HTML, `/api/session` reports `database: true`, and a
    signed-out group route is 401.
 
@@ -557,16 +563,21 @@ Environment names are the same everywhere:
 | `TURSO_DATABASE_URL` | Vercel | libSQL connection |
 | `TURSO_AUTH_TOKEN` | Vercel | libSQL token |
 | `APP_ORIGIN` | Vercel / Sites | canonical origin for cookies, CSRF and invite links |
-| `FREEBUFF_CLIENT_ID` / `FREEBUFF_ISSUER` | Vercel / Sites | public OIDC client |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Vercel / Sites | Google OAuth client; the secret stays server-side |
+| `SESSION_SECRET` | Vercel / Sites | signs the session cookie; rotating it signs everyone out |
+| `FREEBUFF_CLIENT_ID` / `FREEBUFF_ISSUER` | Vercel / Sites | optional: keeps sessions issued before the switch valid |
 
 ## Publishing
 
 Only when asked. Create or inspect the site, run `sites_add_storage` for `DB`,
-run `sites_enable_auth` with the local Worker origin so sign-in works in
-development, then build and deploy with `deploy.json`. Sites injects
-`FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER` and `APP_ORIGIN`; no application secret
-is stored in this project. Read `node_modules/@freebuff/auth/AGENTS.md` before
-changing anything about sign-in.
+then build and deploy with `deploy.json`. Sign-in uses a Google OAuth client
+this project owns, so `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and
+`SESSION_SECRET` belong in Sites → Secrets, never in the repo: the project is
+no longer secret-free, and rotating `SESSION_SECRET` signs every visitor out.
+`APP_ORIGIN` is still the canonical origin. `sites_enable_auth` and `FREEBUFF_*`
+are only needed while sessions issued before the switch are still being
+honoured; read `node_modules/@freebuff/auth/AGENTS.md` before changing that
+fallback.
 
 ## Current limits
 

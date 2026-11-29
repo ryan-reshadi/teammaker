@@ -27,6 +27,7 @@
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index" },
     { "source": "/auth/freebuff/:path*", "destination": "/api/index" },
+    { "source": "/auth/google/:path*", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
