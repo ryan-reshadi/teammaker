@@ -78,6 +78,7 @@ button.primary,
 .elo-badge,
 .history-button,
 .skill-tick,
+.player-edit,
 .sit-toggle,
 .role-option,
 .match-mode .chip,
@@ -103,6 +104,7 @@ button.primary:active:not(:disabled),
 .icon-button:active,
 .elo-badge:active,
 .history-button:active,
+.player-edit:active,
 .sit-toggle:active,
 .role-option:active,
 .match-mode .chip:active {
@@ -506,29 +508,6 @@ button.quiet {
   margin-left: auto;
 }
 
-/* A name opens the profile, so editing needs its own control: a quiet link
-   reads as text, and this pill sits beside Sit out like the other row actions. */
-.player-edit {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 550;
-  padding: 5px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--muted);
-  white-space: nowrap;
-  transition:
-    border-color var(--dur-1) var(--ease-soft),
-    color var(--dur-1) var(--ease-soft);
-}
-
-.player-edit:hover {
-  border-color: #a9a294;
-  color: var(--ink-soft);
-}
-
 /* Dimmed, not hidden: 0.7 keeps the row's text above 4.5:1 on the card and
    the "Out" chip carries the state. */
 .player-row.benched {
@@ -667,8 +646,12 @@ button.quiet {
   text-align: right;
 }
 
-/* ── sit toggle ───────────────────────────────────────── */
+/* ── row action pills ─────────────────────────────────── */
 
+/* A player's name opens their profile, so editing needs its own control: a
+   quiet link reads as text. Edit and Sit out are one pill so the pair of row
+   actions reads as a set. */
+.player-edit,
 .sit-toggle {
   display: inline-flex;
   align-items: center;
@@ -682,6 +665,7 @@ button.quiet {
   white-space: nowrap;
 }
 
+.player-edit:hover,
 .sit-toggle:hover {
   border-color: #a9a294;
   color: var(--ink-soft);
