@@ -67,6 +67,7 @@ import {
 import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './guard'
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
+import { allowRequest, clientKey } from './limit'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -1075,6 +1076,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }),
   )
 
+  app.use('/api/health', async (c, next) => {
+    if (!allowRequest(`health:${clientKey(c.req.raw)}`, 120, 60_000)) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    await next()
+  })
+
   // Reachability probe: one real round trip, no authentication, no rows written.
   app.get('/api/health', async (c) => {
     c.header('Cache-Control', 'private, no-store')
@@ -1119,6 +1128,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
   // A token holder may see which group and role a link is for before signing
   // in: the 32-byte token is the credential. Accepting still needs an account.
+  app.use('/api/invites/:token', async (c, next) => {
+    if (!allowRequest(`invite:${clientKey(c.req.raw)}`, 120, 60_000)) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    await next()
+  })
+
   app.get('/api/invites/:token', async (c) => {
     if (!c.env.DB)
       return c.json(
@@ -1155,6 +1172,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.use('/api/invites/:token/accept', sessionGuard(authenticate))
   app.use('/api/groups/:groupId', guard)
   app.use('/api/groups/:groupId/*', guard)
+  // A profile or the match list rebuilds the whole rating window. That is the
+  // expensive read a viewer can repeat, so it gets a generous per-account cap.
+  app.use('/api/groups/:groupId/*', async (c, next) => {
+    const path = c.req.path
+    const replay =
+      c.req.method === 'GET' &&
+      (path.endsWith('/matches') || path.endsWith('/profile'))
+    if (replay && !allowRequest(`read:${c.get('user').sub}`, 120, 60_000)) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    await next()
+  })
 
   app.get('/api/groups', async (c) => {
     const db = c.get('db')
