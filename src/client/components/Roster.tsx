@@ -18,6 +18,11 @@ type Props = {
   tags: GroupTag[]
   /** The device's local sit-out set for this group. */
   sitOutIds: string[]
+  /** Placards folded down on this device. */
+  collapsedIds: string[]
+  onToggleCollapse: (id: string) => void
+  onCollapseAll: () => void
+  onExpandAll: () => void
   suggestions: string[]
   canEdit: boolean
   onAdd: (drafts: PlayerDraft[]) => Promise<void>
@@ -46,6 +51,10 @@ export function Roster({
   kFactor,
   tags,
   sitOutIds,
+  collapsedIds,
+  onToggleCollapse,
+  onCollapseAll,
+  onExpandAll,
   suggestions,
   canEdit,
   onAdd,
@@ -75,6 +84,9 @@ export function Roster({
   const [emailDraft, setEmailDraft] = useState('')
 
   const sitting = new Set(sitOutIds)
+  const folded = new Set(collapsedIds)
+  const allFolded =
+    players.length > 0 && players.every((player) => folded.has(player.id))
   // #1 is the highest elo. Equal elos keep their roster order, so every player
   // still gets their own number.
   const rankById = new Map(
@@ -166,7 +178,18 @@ export function Roster({
             {benched > 0 && <> · {benched} sitting out</>}
           </p>
         </div>
-        {!canEdit && <span className="chip">View only</span>}
+        <div className="panel-head-actions">
+          {players.length > 0 && (
+            <button
+              type="button"
+              className="quiet collapse-all"
+              onClick={allFolded ? onExpandAll : onCollapseAll}
+            >
+              {allFolded ? 'Uncollapse all' : 'Collapse all'}
+            </button>
+          )}
+          {!canEdit && <span className="chip">View only</span>}
+        </div>
       </div>
 
       {canEdit && (
@@ -265,9 +288,82 @@ export function Roster({
                 ? [history[0]!.eloBefore, ...history.map((entry) => entry.eloAfter)]
                 : [player.elo]
             const isSitting = sitting.has(player.id)
+            const isFolded = folded.has(player.id)
             const rank = rankById.get(player.id)!
             return (
-              <li key={player.id} className={`player-row${isSitting ? ' benched' : ''}`}>
+              <li
+                key={player.id}
+                className={`player-row${isSitting ? ' benched' : ''}${
+                  isFolded ? ' folded' : ''
+                }`}
+              >
+                {isFolded ? (
+                  <div className="player-compact">
+                    <button
+                      type="button"
+                      className="collapse-toggle"
+                      aria-expanded={false}
+                      aria-label={`Expand ${player.name}`}
+                      title="Expand details"
+                      onClick={() => onToggleCollapse(player.id)}
+                    >
+                      ▸
+                    </button>
+                    <button
+                      type="button"
+                      className="player-name compact-name"
+                      title={
+                        onOpenProfile
+                          ? `Open ${player.name}'s profile`
+                          : canEdit
+                            ? 'Edit name and username'
+                            : player.name
+                      }
+                      disabled={!onOpenProfile && !canEdit}
+                      onClick={() =>
+                        onOpenProfile
+                          ? onOpenProfile(player.id)
+                          : openDetails(player)
+                      }
+                    >
+                      <span className="player-name-text">{player.name}</span>
+                      {player.username && (
+                        <span className="player-username compact-handle">
+                          @{player.username}
+                        </span>
+                      )}
+                      {(player.emails ?? []).length > 0 && (
+                        <span
+                          className="player-emails-line compact-email"
+                          title={(player.emails ?? []).join(', ')}
+                        >
+                          {(player.emails ?? []).join(' · ')}
+                        </span>
+                      )}
+                      {connectedIds.includes(player.id) && (
+                        <span className="chip good player-you">You</span>
+                      )}
+                    </button>
+                    <span className="compact-elo" title={`${player.elo} elo`}>
+                      {player.elo}
+                    </span>
+                    <button
+                      type="button"
+                      className="sit-toggle compact-sit"
+                      aria-pressed={isSitting}
+                      title={
+                        isSitting
+                          ? `${player.name} is sitting out on this device — bring them back in`
+                          : `Sit ${player.name} out of this round on this device`
+                      }
+                      onClick={() => onToggleSit(player.id)}
+                    >
+                      <span className="sit-dot" aria-hidden="true" />
+                      {isSitting ? 'Out' : 'Sit out'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
                 <div className="player-main">
                   {editing?.id === player.id && canEdit ? (
                     <div className="player-details-editor">
@@ -513,6 +609,16 @@ export function Roster({
                     )}
                   </div>
                   <div className="player-actions">
+                    <button
+                      type="button"
+                      className="collapse-toggle"
+                      aria-expanded={true}
+                      aria-label={`Collapse ${player.name}`}
+                      title="Collapse details"
+                      onClick={() => onToggleCollapse(player.id)}
+                    >
+                      ▾
+                    </button>
                     {canEdit && (
                       <button
                         type="button"
@@ -609,6 +715,8 @@ export function Roster({
                       </ul>
                     )}
                   </div>
+                )}
+                  </>
                 )}
               </li>
             )

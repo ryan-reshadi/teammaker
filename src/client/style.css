@@ -514,6 +514,94 @@ button.quiet {
   opacity: 0.7;
 }
 
+.panel-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* A placard folds to one skimmable line: handle, identity, elo, sit-out. */
+.player-row.folded {
+  padding: 7px 0;
+}
+
+.player-compact {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.player-name.compact-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.compact-name .player-name-text {
+  flex: 0 1 auto;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.compact-handle,
+.compact-email {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-email {
+  color: #8f887a;
+}
+
+.compact-elo {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.sit-toggle.compact-sit {
+  padding: 4px 7px;
+  font-size: 10.5px;
+}
+
+.collapse-toggle {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  flex: none;
+}
+
+.collapse-toggle:hover {
+  background: var(--paper-deep);
+  color: var(--ink-soft);
+}
+
+.collapse-all {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .player-name {
   display: grid;
   justify-items: start;

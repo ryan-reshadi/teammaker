@@ -30,6 +30,7 @@ import { Roster } from './components/Roster'
 import {
   importLegacyRounds,
   readActiveGroupId,
+  readCollapsed,
   readGuestTags,
   readLocalRounds,
   readSitOuts,
@@ -37,6 +38,7 @@ import {
   saveLocalRound,
   wereLegacyRoundsImported,
   writeActiveGroupId,
+  writeCollapsed,
   writeGuestTags,
   writeSitOuts,
 } from './localState'
@@ -125,6 +127,7 @@ export function App() {
   const [players, setPlayers] = useState<Player[]>([])
   const [rounds, setRounds] = useState<Round[]>([])
   const [sitOuts, setSitOuts] = useState<string[]>([])
+  const [collapsed, setCollapsed] = useState<string[]>([])
   const [events, setEvents] = useState<RatingEventView[]>([])
   const [kFactor, setKFactor] = useState(DEFAULT_K_FACTOR)
   const [squashed, setSquashed] = useState<SquashInfo | null>(null)
@@ -367,6 +370,7 @@ export function App() {
         if (loaded.matches) applyMatches(loaded.matches)
         setRounds(readLocalRounds(activeId))
         setSitOuts(readSitOuts(activeId))
+        setCollapsed(readCollapsed(activeId))
         setError(loaded.failure ?? '')
         if (remote) {
           await loadRequests(activeId)
@@ -438,6 +442,7 @@ export function App() {
     setEvents([])
     setRounds([])
     setSitOuts([])
+    setCollapsed([])
     setRequests([])
     setConnectedPlayers([])
     setLive('')
@@ -615,6 +620,30 @@ export function App() {
         writeSitOuts(activeId, next)
         return next
       })
+    },
+    [activeId],
+  )
+
+  const toggleCollapse = useCallback(
+    (id: string) => {
+      if (!activeId) return
+      setCollapsed((previous) => {
+        const next = previous.includes(id)
+          ? previous.filter((entry) => entry !== id)
+          : [...previous, id]
+        writeCollapsed(activeId, next)
+        return next
+      })
+    },
+    [activeId],
+  )
+
+  const setAllCollapsed = useCallback(
+    (ids: string[]) => {
+      if (!activeId) return
+      const next = [...new Set(ids)]
+      writeCollapsed(activeId, next)
+      setCollapsed(next)
     },
     [activeId],
   )
@@ -1182,6 +1211,14 @@ export function App() {
                 kFactor={kFactor}
                 tags={activeGroup.tags}
                 sitOutIds={sitOuts}
+                collapsedIds={collapsed}
+                onToggleCollapse={toggleCollapse}
+                onCollapseAll={() =>
+                  setAllCollapsed(
+                    players.length > 0 ? players.map((player) => player.id) : [],
+                  )
+                }
+                onExpandAll={() => setAllCollapsed([])}
                 suggestions={suggestions}
                 canEdit={canEdit}
                 onAdd={addPlayers}

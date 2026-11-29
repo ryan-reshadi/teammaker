@@ -2,6 +2,7 @@ import { ROLES, ROLE_IDS } from '../shared/roles'
 import type { GroupTag, Player, Round } from '../shared/types'
 
 const SIT_KEY = 'teammaker.sitouts.v1'
+const COLLAPSED_KEY = 'teammaker.collapsed.v1'
 const ROUNDS_KEY = 'teammaker.rounds.v2'
 const LEGACY_ROUNDS_KEY = 'teammaker.rounds.v1'
 const GROUP_KEY = 'teammaker.activeGroup.v1'
@@ -37,6 +38,19 @@ export function writeSitOuts(groupId: string, ids: string[]) {
   const all = read<Record<string, string[]>>(SIT_KEY, {})
   all[groupId] = [...new Set(ids)]
   write(SIT_KEY, all)
+}
+
+/** Which placards are folded down, remembered per group on this device. */
+export function readCollapsed(groupId: string): string[] {
+  const all = read<Record<string, string[]>>(COLLAPSED_KEY, {})
+  const ids = all[groupId]
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []
+}
+
+export function writeCollapsed(groupId: string, ids: string[]) {
+  const all = read<Record<string, string[]>>(COLLAPSED_KEY, {})
+  all[groupId] = [...new Set(ids)]
+  write(COLLAPSED_KEY, all)
 }
 
 /** Saved team snapshots never leave this browser. */
