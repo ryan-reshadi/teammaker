@@ -588,7 +588,7 @@ export function Matches({
                                   className="match-detail-breakdown"
                                   title={`K ${player.breakdown.k}: elo is K × (result + performance), rounded.`}
                                 >
-                                  expected win{' '}
+                                  expected win share{' '}
                                   {Math.round(player.breakdown.winShare * 100)}% · result{' '}
                                   {term(player.breakdown.result * player.breakdown.k)} ·
                                   performance{' '}

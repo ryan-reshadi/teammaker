@@ -1737,7 +1737,7 @@ button.generate {
 }
 
 .match-detail-breakdown {
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   color: var(--muted);
   font-size: 11px;
   text-align: right;

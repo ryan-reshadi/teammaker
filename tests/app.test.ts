@@ -643,6 +643,62 @@ test('matches tune elo, replay edits, log manual ratings and stay private', asyn
   expect((await call(`/api/matches/${matchId}`, 'gina', 'DELETE')).status).toBe(404)
 })
 
+test('/api/matches carries the breakdown that explains each delta', async () => {
+  type PlayerRow = { id: string; name: string }
+  type Breakdown = { winShare: number; result: number; performance: number; k: number }
+  type Logged = {
+    events: {
+      kind: string
+      teams?: { players: { name: string; delta: number; breakdown?: Breakdown }[] }[]
+    }[]
+  }
+
+  const created = await call('/api/players', 'hana', 'POST', {
+    players: [
+      { name: 'Low', skill: 5 },
+      { name: 'High', skill: 7 },
+    ],
+  })
+  expect(created.status).toBe(201)
+  const roster = ((await created.json()) as { players: PlayerRow[] }).players
+  const id = (name: string) => roster.find((player) => player.name === name)!.id
+
+  expect(
+    (
+      await call('/api/matches', 'hana', 'POST', {
+        label: 'Breakdown',
+        winner: 0,
+        teams: [
+          { players: [{ id: id('Low'), name: 'Low', damage: 339, tracked: true }] },
+          { players: [{ id: id('High'), name: 'High', damage: 781, tracked: true }] },
+        ],
+      })
+    ).status,
+  ).toBe(201)
+
+  const log = (await (await call('/api/matches', 'hana')).json()) as Logged
+  const teams = log.events[0]!.teams!
+  for (const team of teams)
+    for (const player of team.players) {
+      const parts = player.breakdown
+      expect(parts).toBeDefined()
+      expect(parts!.winShare).toBeGreaterThan(0)
+      expect(parts!.winShare).toBeLessThan(1)
+      expect(Number.isInteger(parts!.k)).toBe(true)
+      // This is what the row renders: K scales each term, and their rounded sum
+      // is the delta already stored beside it.
+      expect(Math.round(parts!.k * (parts!.result + parts!.performance))).toBe(
+        player.delta,
+      )
+    }
+  // The two teams' expectations share out exactly one win.
+  expect(teams[0]!.players[0]!.breakdown!.winShare).toBeCloseTo(0.24025, 4)
+  expect(
+    teams[0]!.players[0]!.breakdown!.winShare +
+      teams[1]!.players[0]!.breakdown!.winShare,
+  ).toBeCloseTo(1, 10)
+})
+
 test('editing a stamped match keeps its formula and K after the account K changes', async () => {
   type PlayerRow = { id: string; name: string; elo: number }
   type Logged = {
