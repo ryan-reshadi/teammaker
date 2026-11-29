@@ -1952,15 +1952,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const squash = await db
-      .prepare('SELECT removed, squashed_at FROM group_squashes WHERE group_id = ?')
+      .prepare('SELECT removed FROM group_squashes WHERE group_id = ?')
       .bind(groupId)
-      .first<{ removed: number; squashed_at: number }>()
+      .first<{ removed: number }>()
     const profile = await loadPlayerProfile(
       db,
       groupId,
       c.req.param('playerId'),
       await matchViews(db, groupId),
-      squash ? { removed: squash.removed, at: squash.squashed_at } : null,
+      squash ? { removed: squash.removed } : null,
     )
     return profile
       ? c.json({ profile })

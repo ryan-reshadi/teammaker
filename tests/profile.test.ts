@@ -8,9 +8,8 @@ import {
 } from '../src/shared/elo'
 import {
   deriveProfile,
-  mergeBaseline,
+  foldProfile,
   normalizeBaseline,
-  sliceProfile,
   viewsFromOutcomes,
 } from '../src/shared/profile'
 
@@ -69,6 +68,9 @@ const match = (
 const profileOf = (events: MatchEventView[], currentElo = 500) =>
   deriveProfile({ playerId: 'ada', events, currentElo })
 
+const biggestRival = (profile: ReturnType<typeof deriveProfile>) =>
+  profile.rivals.top[0] ?? null
+
 test('a profile counts the record, the streak and the elo line', () => {
   const events = [
     match('m1', 1_000, 0, [
@@ -112,12 +114,11 @@ test('a profile counts the record, the streak and the elo line', () => {
     ['m2', true],
     ['m1', true],
   ])
-  expect(profile.recent[0]).toMatchObject({ teams: 2, teamSize: 2, damage: 100 })
+  expect(profile.recent[0]).toMatchObject({ damage: 100 })
   expect(profile.coverage).toMatchObject({
     logMatches: 3,
     foldedEvents: 0,
     squashedRemoved: 0,
-    squashedAt: null,
   })
 })
 
@@ -159,7 +160,7 @@ test('teammates rank most common, least common and best duo', () => {
   })
   expect(profile.teammates.leastCommon).toMatchObject({ playerId: 'cy', matches: 1 })
 
-  const di = profile.rivals.biggest
+  const di = biggestRival(profile)
   expect(di).toMatchObject({
     playerId: 'di',
     matches: 3,
@@ -184,7 +185,7 @@ test('the biggest rival breaks a tie by who has beaten them most', () => {
   const profile = profileOf(events, 520)
 
   // Both rivals have three matches; Di has taken two of them.
-  expect(profile.rivals.biggest).toMatchObject({
+  expect(biggestRival(profile)).toMatchObject({
     playerId: 'di',
     matches: 3,
     winsAgainst: 2,
@@ -211,13 +212,13 @@ test('three-team lobbies count as opponents but not as duels', () => {
     500,
   )
 
-  expect(profile.rivals.biggest).toMatchObject({
+  expect(biggestRival(profile)).toMatchObject({
     matches: 1,
     winsAgainst: 1,
     duels: 0,
     duelWins: 0,
   })
-  expect(profile.recent[0]).toMatchObject({ teams: 3, teamSize: 1, won: false })
+  expect(profile.recent[0]).toMatchObject({ won: false })
 })
 
 test('a random is neither a teammate nor a rival', () => {
@@ -300,15 +301,13 @@ test('a folded baseline and the kept window derive the same profile', () => {
   ]
   const whole = profileOf(events, 540)
 
-  const prefix = sliceProfile(events.slice(0, 2), 'ada')
-  prefix.foldedEvents = 2
-  const baseline = mergeBaseline(null, prefix)
+  const baseline = foldProfile(events.slice(0, 2), 'ada', null)
   const folded = deriveProfile({
     playerId: 'ada',
     events: events.slice(2),
     baseline,
     currentElo: 540,
-    squashed: { removed: 2, at: 9_000 },
+    squashed: { removed: 2 },
   })
 
   expect(folded.stats).toMatchObject({
@@ -330,20 +329,12 @@ test('a folded baseline and the kept window derive the same profile', () => {
   expect(
     folded.teammates.mostCommon.map((entry) => [entry.playerId, entry.matches]),
   ).toEqual(whole.teammates.mostCommon.map((entry) => [entry.playerId, entry.matches]))
-  expect(folded.rivals.biggest).toMatchObject({
-    playerId: whole.rivals.biggest!.playerId,
-    matches: whole.rivals.biggest!.matches,
-    winsFor: whole.rivals.biggest!.winsFor,
-    winsAgainst: whole.rivals.biggest!.winsAgainst,
-    duels: whole.rivals.biggest!.duels,
-    duelWins: whole.rivals.biggest!.duelWins,
-  })
+  expect(biggestRival(folded)).toEqual(biggestRival(whole))
   // Only the window is left in the log; the summary reports what it covers.
   expect(folded.coverage).toMatchObject({
     logMatches: 2,
     foldedEvents: 2,
     squashedRemoved: 2,
-    squashedAt: 9_000,
   })
   // The chart resumes from the rating the cut anchored, then follows the kept
   // events; it is a suffix of the whole log's line.
@@ -357,12 +348,8 @@ test('a second cut merges into the summary it already has', () => {
     match('m3', 3_000, 0, [[ada(500, 520)], [player('di', 'Di')]]),
     match('m4', 4_000, 0, [[ada(520, 540)], [player('di', 'Di')]]),
   ]
-  const first = sliceProfile(events.slice(0, 2), 'ada')
-  first.foldedEvents = 2
-  const once = mergeBaseline(null, first)
-  const second = sliceProfile(events.slice(2, 3), 'ada')
-  second.foldedEvents = 1
-  const twice = mergeBaseline(once, second)
+  const once = foldProfile(events.slice(0, 2), 'ada', null)
+  const twice = foldProfile(events.slice(2, 3), 'ada', once)
   const profile = deriveProfile({
     playerId: 'ada',
     events: events.slice(3),
@@ -385,9 +372,10 @@ test('a destroyed or older baseline is ignored instead of trusted', () => {
   expect(normalizeBaseline('nope')).toBeNull()
   expect(normalizeBaseline({ version: 99, matches: 10 })).toBeNull()
 
-  const slice = sliceProfile(
+  const slice = foldProfile(
     [match('m1', 1_000, 0, [[ada(500, 520)], [player('di', 'Di')]])],
     'ada',
+    null,
   )
   const restored = normalizeBaseline(JSON.parse(JSON.stringify(slice)))
   expect(restored).toEqual(slice)

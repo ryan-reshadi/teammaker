@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { sparklinePoints } from '../../shared/history'
 import type {
   PlayerProfileResponse,
+  ProfileMark,
   ProfileRival,
   ProfileTeammate,
 } from '../../shared/profile'
@@ -24,6 +25,9 @@ const signed = (value: number) => (value > 0 ? `+${value}` : String(value))
 
 const streakLabel = (streak: number) =>
   streak > 0 ? `${streak}W` : streak < 0 ? `${-streak}L` : '—'
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`
 
 type Link = { playerId: string; name: string; active: boolean }
 
@@ -58,8 +62,8 @@ const rivalLine = (entry: ProfileRival) =>
 type Props = {
   groupId: string
   playerId: string
-  /** Roster players this account's approved claim (or email) holds. */
-  myPlayerIds: string[]
+  /** This is the player the signed-in account is connected to. */
+  isYou: boolean
   onClose: () => void
   onOpenPlayer: (id: string) => void
 }
@@ -72,7 +76,7 @@ type Props = {
 export function PlayerProfile({
   groupId,
   playerId,
-  myPlayerIds,
+  isYou,
   onClose,
   onOpenPlayer,
 }: Props) {
@@ -114,12 +118,45 @@ export function PlayerProfile({
 
   const player = profile?.player ?? null
   const stats = profile?.stats ?? null
-  const isYou = Boolean(player && myPlayerIds.includes(player.id))
-  const values = profile?.eloSeries.map((point) => point.elo) ?? []
   const coverage = profile?.coverage ?? null
-  const hiddenEntries = coverage
+  const values = profile?.eloSeries.map((point) => point.elo) ?? []
+  const hidden = coverage
     ? Math.max(0, coverage.squashedRemoved - coverage.foldedEvents)
     : 0
+  const [biggest, ...otherRivals] = profile?.rivals.top ?? []
+  const tiles = stats
+    ? [
+        {
+          label: 'Record',
+          value: `${stats.wins}–${stats.losses}`,
+          note: `${percent(stats.winRate)} won`,
+        },
+        {
+          label: 'Matches',
+          value: stats.matches,
+          note: `${stats.longestWin}W best run · ${stats.longestLoss}L worst`,
+        },
+        {
+          label: 'Streak',
+          value: streakLabel(stats.streak),
+          note: stats.form.join(' '),
+        },
+        {
+          label: 'Peak elo',
+          value: stats.peakElo,
+          note: `low ${stats.lowElo}`,
+        },
+        {
+          label: 'Avg damage',
+          value: Math.round(stats.avgDamage),
+          note: `${percent(stats.avgShare)} of the lobby`,
+        },
+      ]
+    : []
+  const milestones: { label: string; mark: ProfileMark }[] = []
+  if (stats?.bestWin) milestones.push({ label: 'Best win', mark: stats.bestWin })
+  if (stats?.worstLoss)
+    milestones.push({ label: 'Worst loss', mark: stats.worstLoss })
 
   return (
     <div
@@ -137,7 +174,7 @@ export function PlayerProfile({
           </p>
         )}
 
-        {!loading && !error && profile && stats && player && (
+        {profile && player && stats && coverage && (
           <>
             <div className="profile-head">
               <div className="profile-head-line">
@@ -160,13 +197,6 @@ export function PlayerProfile({
                   ))}
                 </div>
               )}
-              {isYou && (
-                <p className="hint">
-                  This is the player your account is connected to here.
-                  {player.emails.length > 1 &&
-                    ` Connected emails: ${player.emails.join(' · ')}`}
-                </p>
-              )}
             </div>
 
             {stats.matches === 0 ? (
@@ -177,50 +207,21 @@ export function PlayerProfile({
             ) : (
               <>
                 <div className="profile-stats">
-                  <div className="profile-stat">
-                    <span>Record</span>
-                    <strong>
-                      {stats.wins}–{stats.losses}
-                    </strong>
-                    <span>{percent(stats.winRate)} won</span>
-                  </div>
-                  <div className="profile-stat">
-                    <span>Matches</span>
-                    <strong>{stats.matches}</strong>
-                    <span>
-                      {stats.longestWin}W best run · {stats.longestLoss}L worst
-                    </span>
-                  </div>
-                  <div className="profile-stat">
-                    <span>Streak</span>
-                    <strong>{streakLabel(stats.streak)}</strong>
-                    <span>{stats.form.join(' ')}</span>
-                  </div>
-                  <div className="profile-stat">
-                    <span>Peak elo</span>
-                    <strong>{stats.peakElo}</strong>
-                    <span>low {stats.lowElo}</span>
-                  </div>
-                  <div className="profile-stat">
-                    <span>Avg damage</span>
-                    <strong>{Math.round(stats.avgDamage)}</strong>
-                    <span>{percent(stats.avgShare)} of the lobby</span>
-                  </div>
+                  {tiles.map((tile) => (
+                    <div key={tile.label} className="profile-stat">
+                      <span>{tile.label}</span>
+                      <strong>{tile.value}</strong>
+                      <span>{tile.note}</span>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="profile-milestones">
-                  {stats.bestWin && (
-                    <span>
-                      Best win {signed(stats.bestWin.delta)} ·{' '}
-                      {stats.bestWin.label} · {when(stats.bestWin.at)}
+                  {milestones.map(({ label, mark }) => (
+                    <span key={label}>
+                      {label} {signed(mark.delta)} · {mark.label} · {when(mark.at)}
                     </span>
-                  )}
-                  {stats.worstLoss && (
-                    <span>
-                      Worst loss {signed(stats.worstLoss.delta)} ·{' '}
-                      {stats.worstLoss.label} · {when(stats.worstLoss.at)}
-                    </span>
-                  )}
+                  ))}
                 </div>
 
                 <section className="profile-section">
@@ -237,8 +238,7 @@ export function PlayerProfile({
                       </svg>
                       <div className="profile-chart-foot">
                         <span>
-                          {when(profile.eloSeries[0]?.at ?? 0)} ·{' '}
-                          {values[0]} elo
+                          {when(profile.eloSeries[0]?.at ?? 0)} · {values[0]} elo
                         </span>
                         <span>
                           {values[values.length - 1]} elo now · peak{' '}
@@ -267,16 +267,14 @@ export function PlayerProfile({
                               ? ' · won'
                               : ' · lost'
                             : ''}
-                          {entry.kind === 'match' && entry.damage !== undefined
+                          {entry.damage !== undefined
                             ? ` · ${entry.damage} dmg`
                             : ''}
                         </span>
                         <span className="history-elo">
                           {entry.eloBefore} → {entry.eloAfter}
                         </span>
-                        <span
-                          className={entry.delta >= 0 ? 'good' : 'bad'}
-                        >
+                        <span className={entry.delta >= 0 ? 'good' : 'bad'}>
                           {signed(entry.delta)}
                         </span>
                       </li>
@@ -332,33 +330,31 @@ export function PlayerProfile({
 
                 <section className="profile-section">
                   <h3>Rivals</h3>
-                  {profile.rivals.biggest ? (
+                  {!biggest ? (
+                    <p className="hint">No opponents logged yet.</p>
+                  ) : (
                     <>
                       <div className="profile-rival">
                         <span className="profile-meta">Biggest 1v1 rival</span>
                         <strong>
-                          <PlayerLink
-                            entry={profile.rivals.biggest}
-                            onOpen={onOpenPlayer}
-                          />
+                          <PlayerLink entry={biggest} onOpen={onOpenPlayer} />
                         </strong>
                         <span className="profile-meta">
-                          {rivalLine(profile.rivals.biggest)}
-                          {profile.rivals.biggest.duels > 0
-                            ? ` · ${profile.rivals.biggest.duelWins}–${
-                                profile.rivals.biggest.duels -
-                                profile.rivals.biggest.duelWins
+                          {rivalLine(biggest)}
+                          {biggest.duels > 0
+                            ? ` · ${biggest.duelWins}–${
+                                biggest.duels - biggest.duelWins
                               } in two-team duels`
                             : ''}
                         </span>
                         <span className="profile-meta">
-                          Damage {profile.rivals.biggest.damageFor} for ·{' '}
-                          {profile.rivals.biggest.damageAgainst} against
+                          Damage {biggest.damageFor} for ·{' '}
+                          {biggest.damageAgainst} against
                         </span>
                       </div>
-                      {profile.rivals.top.length > 1 && (
+                      {otherRivals.length > 0 && (
                         <ul className="profile-links">
-                          {profile.rivals.top.slice(1).map((entry) => (
+                          {otherRivals.map((entry) => (
                             <li key={entry.playerId}>
                               <PlayerLink entry={entry} onOpen={onOpenPlayer} />
                               <span className="profile-meta">
@@ -371,7 +367,7 @@ export function PlayerProfile({
                       <div className="profile-callouts">
                         {profile.rivals.toughest &&
                           profile.rivals.toughest.playerId !==
-                            profile.rivals.biggest.playerId && (
+                            biggest.playerId && (
                             <p className="hint">
                               Toughest matchup:{' '}
                               <PlayerLink
@@ -384,7 +380,7 @@ export function PlayerProfile({
                           )}
                         {profile.rivals.favourite &&
                           profile.rivals.favourite.playerId !==
-                            profile.rivals.biggest.playerId && (
+                            biggest.playerId && (
                             <p className="hint">
                               Favourite opponent:{' '}
                               <PlayerLink
@@ -396,29 +392,25 @@ export function PlayerProfile({
                           )}
                       </div>
                     </>
-                  ) : (
-                    <p className="hint">No opponents logged yet.</p>
                   )}
                 </section>
               </>
             )}
 
-            {coverage && (
-              <p className="profile-footnote">
-                Calculated from this group&apos;s match log ({coverage.logMatches}{' '}
-                {coverage.logMatches === 1 ? 'match' : 'matches'} kept).
-                {coverage.foldedEvents > 0
-                  ? ` Includes ${coverage.foldedEvents} folded ${
-                      coverage.foldedEvents === 1 ? 'entry' : 'entries'
-                    } from before the log was trimmed.`
-                  : ''}
-                {hiddenEntries > 0
-                  ? ` ${hiddenEntries} older ${
-                      hiddenEntries === 1 ? 'entry was' : 'entries were'
-                    } trimmed before profiles existed and cannot be counted.`
-                  : ''}
-              </p>
-            )}
+            <p className="profile-footnote">
+              Calculated from this group&apos;s match log (
+              {plural(coverage.logMatches, 'match', 'matches')} kept).
+              {coverage.foldedEvents > 0
+                ? ` Includes ${plural(
+                    coverage.foldedEvents,
+                    'entry',
+                    'entries',
+                  )} from before the log was trimmed.`
+                : ''}
+              {hidden > 0
+                ? ` ${plural(hidden, 'entry', 'entries')} trimmed before profiles existed and cannot be counted.`
+                : ''}
+            </p>
           </>
         )}
 

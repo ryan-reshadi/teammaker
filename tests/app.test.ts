@@ -1337,7 +1337,7 @@ test(
     const [ada, bo, cy] = players as [SeedPlayer, SeedPlayer, SeedPlayer]
 
     type Profile = {
-      player: { id: string; name: string; archived: boolean; emails: string[] }
+      player: { id: string; name: string; archived: boolean }
       stats: {
         matches: number
         wins: number
@@ -1353,19 +1353,18 @@ test(
       }
       teammates: { mostCommon: { playerId: string; matches: number }[] }
       rivals: {
-        biggest: {
+        top: {
           playerId: string
           matches: number
           winsFor: number
           winsAgainst: number
           duels: number
-        } | null
+        }[]
       }
       coverage: {
         logMatches: number
         foldedEvents: number
         squashedRemoved: number
-        squashedAt: number | null
       }
     }
 
@@ -1396,7 +1395,7 @@ test(
     expect(before!.teammates.mostCommon).toEqual([
       expect.objectContaining({ playerId: cy.id, matches: 30 }),
     ])
-    expect(before!.rivals.biggest).toMatchObject({
+    expect(before!.rivals.top[0]).toMatchObject({
       playerId: bo.id,
       matches: 30,
     })
@@ -1404,7 +1403,6 @@ test(
       logMatches: 30,
       foldedEvents: 0,
       squashedRemoved: 0,
-      squashedAt: null,
     })
 
     expect(await compactLog(db, groupId, 10)).toEqual({ removed: 20, kept: 10 })
@@ -1419,7 +1417,6 @@ test(
       foldedEvents: 20,
       squashedRemoved: 20,
     })
-    expect(after!.coverage.squashedAt).toBeGreaterThan(0)
 
     // Any member reads any player's profile; outsiders see nothing.
     const invite = await call(`/api/groups/${groupId}/invites`, user, 'POST', {
@@ -1462,7 +1459,7 @@ test(
     const empty = await profileOf(user, added[0]!.id)
     expect(empty!.stats.matches).toBe(0)
     expect(empty!.teammates.mostCommon).toEqual([])
-    expect(empty!.rivals.biggest).toBeNull()
+    expect(empty!.rivals.top).toEqual([])
   },
   60_000,
 )

@@ -349,7 +349,7 @@ export function ensureSchema(db: Database): Promise<void> {
   return pending
 }
 
-const parseTags = (
+export const parseTags = (
   value: string | null | undefined,
   allowed?: readonly string[],
 ): string[] => {

@@ -1184,7 +1184,7 @@ export function App() {
         <PlayerProfile
           groupId={activeId}
           playerId={profileFor}
-          myPlayerIds={myPlayerIds}
+          isYou={myPlayerIds.includes(profileFor)}
           onClose={() => setProfileFor(null)}
           onOpenPlayer={setProfileFor}
         />

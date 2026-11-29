@@ -1988,12 +1988,14 @@ button.generate {
   white-space: nowrap;
 }
 
-.history-list .good {
+.history-list .good,
+.profile-matches .good {
   color: var(--good);
   text-align: right;
 }
 
-.history-list .bad {
+.history-list .bad,
+.profile-matches .bad {
   color: var(--danger);
   text-align: right;
 }
@@ -2035,13 +2037,17 @@ button.generate {
   gap: 8px;
 }
 
+.profile-stat,
+.profile-rival {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fdfbf5;
+}
+
 .profile-stat {
   display: grid;
   gap: 1px;
   padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fdfbf5;
   font-size: 12px;
 }
 
@@ -2121,16 +2127,6 @@ button.generate {
   border-bottom: 0;
 }
 
-.profile-matches .good {
-  color: var(--good);
-  text-align: right;
-}
-
-.profile-matches .bad {
-  color: var(--danger);
-  text-align: right;
-}
-
 .profile-links {
   display: grid;
   gap: 2px;
@@ -2171,9 +2167,6 @@ button.generate {
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fdfbf5;
 }
 
 .profile-rival strong {
