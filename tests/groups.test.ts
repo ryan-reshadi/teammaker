@@ -1167,3 +1167,43 @@ test('a join request and the member list name the invite link used to join', asy
   expect(fromInside).toBeDefined()
   expect(fromInside!.joinedVia).toBeUndefined()
 })
+
+test('an editor cannot approve their own player request', async () => {
+  const group = await createGroup('self-approve-owner')
+  const link = await invite(group, 'self-approve-owner', 'editor')
+  expect(
+    (
+      await call(
+        `/api/invites/${link.token}/accept`,
+        'self-approve-editor',
+        'POST',
+        { claim: { kind: 'create', name: 'Solo', username: 'solo' } },
+        env.APP_ORIGIN,
+        'solo@example.test',
+      )
+    ).status,
+  ).toBe(200)
+
+  const pending = (await (
+    await call(base(group, '/player-requests'), 'self-approve-editor')
+  ).json()) as { requests: { id: string }[] }
+  const id = pending.requests[0]!.id
+  expect(
+    (
+      await call(
+        base(group, `/player-requests/${id}/approve`),
+        'self-approve-editor',
+        'POST',
+      )
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await call(
+        base(group, `/player-requests/${id}/approve`),
+        'self-approve-owner',
+        'POST',
+      )
+    ).status,
+  ).toBe(200)
+})

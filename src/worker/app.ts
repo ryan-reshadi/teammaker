@@ -1752,6 +1752,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .first<RequestRow>()
     if (!row) return c.json({ error: 'Request not found.' }, 404)
     const now = Date.now()
+    // An editor cannot approve their own claim; the owner is the second pair
+    // of eyes, so a connection is never just self-asserted.
+    if (row.requester_sub === c.get('user').sub && c.get('role') !== 'owner')
+      return c.json(
+        { error: 'Ask the group owner to approve your own claim.' },
+        403,
+      )
+
     // Claim the row first, so two editors cannot both apply it.
     const claimed = await db
       .prepare(
