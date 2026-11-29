@@ -56,6 +56,7 @@ export type MemberRow = {
   invite_role?: string | null
   invite_created_at?: number | null
   invite_token?: string | null
+  invite_revoked_at?: number | null
 }
 
 export const isGroupRole = (value: unknown): value is GroupRole =>
@@ -112,8 +113,8 @@ export const mapTag = (row: TagRow): GroupTag => ({
 
 /**
  * The invite a member or request came through, carrying the copyable link when
- * the token was kept. A link created before tokens were stored still names
- * itself, which is enough to say which invite was used.
+ * the token was kept and the link is still live. A revoked or legacy invite
+ * still names itself, which is enough to say which link was used.
  */
 export const inviteRef = (
   row: {
@@ -121,15 +122,19 @@ export const inviteRef = (
     invite_role?: string | null
     invite_created_at?: number | null
     invite_token?: string | null
+    invite_revoked_at?: number | null
   },
   origin?: string,
 ): InviteRef | null => {
   if (!row.invite_id) return null
+  const revoked = Boolean(row.invite_revoked_at)
   return {
     id: row.invite_id,
     role: row.invite_role === 'editor' ? 'editor' : 'viewer',
     createdAt: row.invite_created_at ?? 0,
-    ...(origin && row.invite_token
+    // Handing back a revoked token would only spread a dead link.
+    ...(revoked ? { revoked: true } : {}),
+    ...(origin && row.invite_token && !revoked
       ? { url: `${origin}/join/${row.invite_token}` }
       : {}),
   }
@@ -197,7 +202,8 @@ export async function loadGroupDetail(
     .prepare(
       `SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
               i.id AS invite_id, i.role AS invite_role,
-              i.created_at AS invite_created_at, i.token AS invite_token
+              i.created_at AS invite_created_at, i.token AS invite_token,
+              i.revoked_at AS invite_revoked_at
        FROM group_members m
        LEFT JOIN group_invites i ON i.id = m.invite_id
        WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`,

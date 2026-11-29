@@ -502,6 +502,7 @@ type RequestRow = {
   invite_role?: string | null
   invite_created_at?: number | null
   invite_token?: string | null
+  invite_revoked_at?: number | null
 }
 
 const mapRequest = (
@@ -1627,7 +1628,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
                   r.player_id, r.name, r.username, r.note, r.created_at,
                   p.name AS player_name,
                   i.id AS invite_id, i.role AS invite_role,
-                  i.created_at AS invite_created_at, i.token AS invite_token
+                  i.created_at AS invite_created_at, i.token AS invite_token,
+                  i.revoked_at AS invite_revoked_at
            FROM group_player_requests r
            LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
            LEFT JOIN group_invites i ON i.id = r.invite_id

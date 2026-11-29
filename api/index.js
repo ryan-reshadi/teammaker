@@ -1207,11 +1207,13 @@ var mapTag = (row) => ({
 var inviteRef = (row, origin) => {
   if (!row.invite_id)
     return null;
+  const revoked = Boolean(row.invite_revoked_at);
   return {
     id: row.invite_id,
     role: row.invite_role === "editor" ? "editor" : "viewer",
     createdAt: row.invite_created_at ?? 0,
-    ...origin && row.invite_token ? { url: `${origin}/join/${row.invite_token}` } : {}
+    ...revoked ? { revoked: true } : {},
+    ...origin && row.invite_token && !revoked ? { url: `${origin}/join/${row.invite_token}` } : {}
   };
 };
 async function loadTags(db, groupId) {
@@ -1245,7 +1247,8 @@ async function loadGroupDetail(db, groupId, sub, origin) {
   const shareEmails = role === "owner";
   const members = await db.prepare(`SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
               i.id AS invite_id, i.role AS invite_role,
-              i.created_at AS invite_created_at, i.token AS invite_token
+              i.created_at AS invite_created_at, i.token AS invite_token,
+              i.revoked_at AS invite_revoked_at
        FROM group_members m
        LEFT JOIN group_invites i ON i.id = m.invite_id
        WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`).bind(groupId).all();
@@ -2384,7 +2387,8 @@ function createApp(authenticate = currentUser) {
                   r.player_id, r.name, r.username, r.note, r.created_at,
                   p.name AS player_name,
                   i.id AS invite_id, i.role AS invite_role,
-                  i.created_at AS invite_created_at, i.token AS invite_token
+                  i.created_at AS invite_created_at, i.token AS invite_token,
+                  i.revoked_at AS invite_revoked_at
            FROM group_player_requests r
            LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
            LEFT JOIN group_invites i ON i.id = r.invite_id

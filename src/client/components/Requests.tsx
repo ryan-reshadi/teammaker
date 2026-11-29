@@ -214,11 +214,12 @@ function JoinSource({ invite }: { invite: InviteRef }) {
         Joined with a {invite.role === 'editor' ? 'editor' : 'viewer'} link
         created {new Date(invite.createdAt).toLocaleDateString()}
       </span>
-      {invite.url ? (
+      {invite.url && (
         <button type="button" className="quiet" onClick={() => void copy()}>
           {copied ? 'Copied' : 'Copy link'}
         </button>
-      ) : (
+      )}
+      {!invite.url && !invite.revoked && (
         <span className="hint">link no longer available</span>
       )}
     </p>

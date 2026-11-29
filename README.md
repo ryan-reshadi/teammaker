@@ -48,7 +48,8 @@ incomplete sign-in configuration.
   with their account email (an account without one is asked for an address on
   the form) and an optional note; joining happens immediately, and any editor
   approves or dismisses the claim from **Requests**, which names the invite link
-  each request arrived through. A member who joined without
+  each request arrived through — a revoked link shows only its role and date, so
+  nobody is handed a dead link. A member who joined without
   connecting is prompted in the group and can file the same request from there;
   once approved, the connection follows the account to any device. An approved
   new player starts at 0 elo with no tags and the proposer's email. Players can

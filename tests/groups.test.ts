@@ -1076,7 +1076,10 @@ test('a join request and the member list name the invite link used to join', asy
     (
       (await (await call(base(group), user)).json()) as {
         group: {
-          members: { id: string; joinedVia?: { role: string; url?: string } }[]
+          members: {
+            id: string
+            joinedVia?: { role: string; url?: string; revoked?: boolean }
+          }[]
         }
       }
     ).group.members
@@ -1098,6 +1101,31 @@ test('a join request and the member list name the invite link used to join', asy
   expect(
     (await membersOf('source-mina')).every((member) => !member.joinedVia),
   ).toBe(true)
+
+  // A revoked link still says which invite it was, but is never handed out as
+  // a copyable address again.
+  expect(
+    (await call(base(group, `/invites/${editorLink.id}`), 'source-owner', 'DELETE'))
+      .status,
+  ).toBe(200)
+  const revokedQueue = (await (
+    await call(base(group, '/player-requests'), 'source-owner')
+  ).json()) as {
+    requests: {
+      joinedVia?: { id: string; role: string; url?: string; revoked?: boolean }
+    }[]
+  }
+  expect(revokedQueue.requests[0]!.joinedVia).toMatchObject({
+    id: editorLink.id,
+    role: 'editor',
+    revoked: true,
+  })
+  expect(revokedQueue.requests[0]!.joinedVia!.url).toBeUndefined()
+  const revokedMember = (await membersOf('source-owner')).find(
+    (member) => member.id === 'source-bo',
+  )!.joinedVia!
+  expect(revokedMember.revoked).toBe(true)
+  expect(revokedMember.url).toBeUndefined()
 
   // A claim filed from inside the group has no invite behind it.
   expect(

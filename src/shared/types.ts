@@ -48,13 +48,15 @@ export type GroupSummary = {
 
 /**
  * The invite someone came through. `url` is present only when the token was
- * kept, so a link created before that can be revoked but not copied again.
+ * kept and the link still works; a revoked or legacy link names only itself.
  */
 export type InviteRef = {
   id: string
   role: 'editor' | 'viewer'
   createdAt: number
   url?: string
+  /** The link was revoked after the join, so it must never be handed back. */
+  revoked?: boolean
 }
 
 export type GroupMember = {
