@@ -150,8 +150,8 @@ export function App() {
   const [profileRoute, setProfileRoute] = useState<ProfileRoute | null>(
     readProfileRoute,
   )
-  /** The first address's group decides the roster behind a shared profile. */
-  const routeGroupRef = useRef(profileRoute?.groupId ?? null)
+  /** A second exit before the traversal lands must not walk past the roster. */
+  const leavingProfile = useRef(false)
 
   const remote = Boolean(session?.user && session.database)
 
@@ -210,7 +210,11 @@ export function App() {
   // The address is the source of truth for a full-screen profile, so the
   // browser's Back and Forward buttons move in and out of it.
   useEffect(() => {
-    const onPop = () => setProfileRoute(readProfileRoute())
+    const onPop = () => {
+      const next = readProfileRoute()
+      if (next) leavingProfile.current = false
+      setProfileRoute(next)
+    }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -225,7 +229,7 @@ export function App() {
     }
   }, [profileRoute])
 
-  // A shared link to another group opens that group's roster behind it.
+  // A profile link, or Forward into one, opens its group behind it.
   useEffect(() => {
     if (!profileRoute || activeId === profileRoute.groupId) return
     if (!groups.some((entry) => entry.id === profileRoute.groupId)) return
@@ -324,14 +328,15 @@ export function App() {
         const list = await api<{ groups: GroupSummary[] }>('/api/groups')
         if (!liveRequest) return
         setGroups(list.groups)
-        const stored = readActiveGroupId()
-        const preferred = routeGroupRef.current ?? stored
+        // A profile's address picks the roster behind it, even when the group
+        // is not the one that was last open.
+        const linked = readProfileRoute()?.groupId
+        const preferred = linked ?? readActiveGroupId()
         const next =
           list.groups.find((entry) => entry.id === preferred) ??
           list.groups[0] ??
           null
-        if (next && routeGroupRef.current === next.id)
-          writeActiveGroupId(next.id)
+        if (linked && next?.id === linked) writeActiveGroupId(linked)
         setActiveId(next?.id ?? null)
         if (!next) {
           setGroup(null)
@@ -840,7 +845,7 @@ export function App() {
   /** Full screen is a real address, so a profile can be copied and sent. */
   const openFullscreen = useCallback((groupId: string, playerId: string) => {
     const route = { groupId, playerId }
-    routeGroupRef.current = groupId
+    leavingProfile.current = false
     window.history.pushState({ profileEntry: true }, '', profilePath(route))
     setProfileFor(null)
     setProfileRoute(route)
@@ -859,6 +864,9 @@ export function App() {
   )
 
   const closeFullscreen = useCallback(() => {
+    // Escape repeats while it is held, and each call would step back again.
+    if (leavingProfile.current) return
+    leavingProfile.current = true
     // Opened from the app: Back restores the roster exactly as it was.
     if (window.history.state?.profileEntry) {
       window.history.back()
@@ -1287,7 +1295,7 @@ export function App() {
           isYou={myPlayerIds.includes(profileFor)}
           onClose={() => setProfileFor(null)}
           onOpenPlayer={setProfileFor}
-          onFullscreen={(id) => openFullscreen(activeId, id)}
+          onFullscreen={() => openFullscreen(activeId, profileFor)}
         />
       )}
       {profileRoute && session && (

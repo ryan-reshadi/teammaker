@@ -2267,15 +2267,20 @@ button.generate {
   font-size: 12px;
 }
 
+.profile-copy {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.profile-copy-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .profile-body {
   display: grid;
   gap: 12px;
-}
-
-.profile-actions {
-  display: flex;
-  gap: 8px;
-  padding-top: 2px;
 }
 
 .profile-signin {

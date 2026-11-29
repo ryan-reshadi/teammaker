@@ -68,8 +68,8 @@ type Props = {
   onOpenPlayer: (id: string) => void
   /** Fill the viewport instead of opening as a dialog. */
   fullscreen?: boolean
-  /** Expand this profile into the full-screen view with its own address. */
-  onFullscreen?: (id: string) => void
+  /** Open this profile in the full-screen view, at its own address. */
+  onFullscreen?: () => void
   /** The group's name, shown beside the player in the full-screen bar. */
   groupName?: string
   /** A shared link opened signed out asks for sign-in instead of failing. */
@@ -102,6 +102,7 @@ export function PlayerProfile({
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const backButton = useRef<HTMLButtonElement>(null)
+  const [copyNote, setCopyNote] = useState('')
 
   useEffect(() => {
     if (signedIn === false) {
@@ -155,6 +156,17 @@ export function PlayerProfile({
   useEffect(() => {
     if (fullscreen) backButton.current?.focus()
   }, [fullscreen])
+
+  // The address is the shareable thing, so the view copies what it shows.
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      setCopyNote('Link copied')
+    } catch {
+      setCopyNote('Could not copy')
+    }
+    window.setTimeout(() => setCopyNote(''), 2500)
+  }
 
   const player = profile?.player ?? null
   const stats = profile?.stats ?? null
@@ -507,15 +519,23 @@ export function PlayerProfile({
               {player?.archived && <span className="chip warn">Archived</span>}
               {player && <span className="chip">{player.elo} elo</span>}
             </div>
+            <div className="profile-copy">
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => void copyLink()}
+              >
+                Copy link
+              </button>
+              {copyNote && (
+                <span className="profile-copy-note" role="status">
+                  {copyNote}
+                </span>
+              )}
+            </div>
           </div>
 
           {body}
-
-          <div className="profile-actions">
-            <button type="button" className="quiet" onClick={onClose}>
-              Back to roster
-            </button>
-          </div>
         </div>
       </div>
     )
@@ -539,7 +559,7 @@ export function PlayerProfile({
             <button
               type="button"
               className="quiet push-right"
-              onClick={() => onFullscreen(playerId)}
+              onClick={onFullscreen}
             >
               Fullscreen
             </button>
