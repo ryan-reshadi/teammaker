@@ -144,6 +144,69 @@ def _column_spans(columns: np.ndarray, gap: int) -> list[tuple[int, int]]:
     return spans
 
 
+#: Share of a band's width one unbroken run of colour has to cover for that
+#: scanline to be part of a player row.
+STRIPE_RUN_SHARE = 0.5
+
+#: How much of a band its solid stripe has to cover before the band is kept as it
+#: is. The stripe gate only exists to throw scenery away, and on a board drawn as
+#: it should be it keeps every scanline except the ones the name text breaks, so
+#: re-cropping the row a pixel or two short would change recognition for nothing.
+STRIPE_KEPT_SHARE = 0.8
+
+
+def _longest_run(row: np.ndarray) -> int:
+    """The longest unbroken run of set pixels on one scanline."""
+    xs = np.flatnonzero(row)
+    if xs.size == 0:
+        return 0
+    breaks = np.flatnonzero(np.diff(xs) > 1)
+    starts = np.concatenate(([0], breaks + 1))
+    ends = np.concatenate((breaks, [xs.size - 1]))
+    return int((xs[ends] - xs[starts] + 1).max())
+
+
+def _band_box(
+    combined: np.ndarray, width: int, y0: int, y1: int
+) -> tuple[int, int, int, int] | None:
+    """The stripe's own rectangle inside a run of scanlines, if there is one."""
+    band = combined[y0:y1]
+    columns = band.sum(axis=0) / 255.0 >= max(2.0, (y1 - y0) * 0.3)
+    xs = np.flatnonzero(columns)
+    if xs.size == 0:
+        return None
+    x0, x1 = int(xs[0]), int(xs[-1]) + 1
+    if x1 - x0 < width * 0.25:
+        return None
+    # A player row is one continuous stripe. The HUD score boxes sit on the
+    # same line but far apart, so a band made of separated blobs is not a row.
+    widest = max(end - start for start, end in _column_spans(xs, max(2, int(round(width * 0.01)))))
+    if widest < (x1 - x0) * 0.8:
+        return None
+    return (y0, y1, x0, x1)
+
+
+def _stripe_runs(
+    combined: np.ndarray, width: int, y0: int, y1: int, minimum: int
+) -> list[tuple[int, int]]:
+    """The scanlines of a band that hold one wide, solid stripe of colour.
+
+    A row is painted as a single unbroken rectangle, so the widest run of colour
+    on a scanline inside it covers most of the panel. The game world behind the
+    HUD is the same hue often enough to reach the coverage floor on every line of
+    the screen: on a cropped 1v1 capture the whole frame became one band, the
+    header and the DMG column were never found and every damage cell came back
+    blank. Blurred scenery has no such run, because its colour is broken up.
+    """
+    meeting = np.zeros(y1 - y0, dtype=bool)
+    for offset in range(y1 - y0):
+        meeting[offset] = _longest_run(combined[y0 + offset] > 0) >= minimum
+    # The name and damage lines break the run inside an otherwise solid row, so
+    # neighbouring qualifying scanlines are joined across a small gap.
+    gap = max(2, int(round(combined.shape[0] * 0.04)))
+    return [(y0 + start, y0 + end) for start, end in _merge(_runs(meeting), gap)]
+
+
 def _bands(combined: np.ndarray, width: int, height: int) -> list[tuple[int, int, int, int]]:
     counts = combined.sum(axis=1) / 255.0
     # A player row is a wide stripe; stray coloured pixels are not.
@@ -153,20 +216,22 @@ def _bands(combined: np.ndarray, width: int, height: int) -> list[tuple[int, int
     for y0, y1 in runs:
         if y1 - y0 < max(6, int(round(height * 0.010))):
             continue
-        band = combined[y0:y1]
-        columns = band.sum(axis=0) / 255.0 >= max(2.0, (y1 - y0) * 0.3)
-        xs = np.flatnonzero(columns)
-        if xs.size == 0:
+        box = _band_box(combined, width, y0, y1)
+        if box is None:
             continue
-        x0, x1 = int(xs[0]), int(xs[-1]) + 1
-        if x1 - x0 < width * 0.25:
-            continue
-        # A player row is one continuous stripe. The HUD score boxes sit on the
-        # same line but far apart, so a band made of separated blobs is not a row.
-        widest = max(end - start for start, end in _column_spans(xs, max(2, int(round(width * 0.01)))))
-        if widest < (x1 - x0) * 0.8:
-            continue
-        bands.append((y0, y1, x0, x1))
+        minimum = max(2, int(round((box[3] - box[2]) * STRIPE_RUN_SHARE)))
+        solid = [
+            part
+            for part in (
+                _band_box(combined, width, start, end)
+                for start, end in _stripe_runs(combined, width, y0, y1, minimum)
+            )
+            if part is not None and part[1] - part[0] >= max(6, int(round(height * 0.010)))
+        ]
+        covered = sum(end - start for start, end, _x0, _x1 in solid)
+        # A board whose stripe is broken on every scanline, or one that already
+        # fills its band, keeps the band the coverage run drew.
+        bands.extend(solid if solid and covered < (y1 - y0) * STRIPE_KEPT_SHARE else [box])
     return bands
 
 

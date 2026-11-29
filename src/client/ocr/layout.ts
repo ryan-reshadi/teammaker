@@ -226,6 +226,87 @@ function rowCounts(mask: Mask, width: number, x0: number, x1: number, y0: number
   return counts
 }
 
+/**
+ * Share of a band's width one unbroken run of colour has to cover for that
+ * scanline to count as part of a player row.
+ *
+ * A row is painted as a single solid rectangle, while the game world behind the
+ * HUD is only the same hue often enough to reach the coverage floor on every
+ * line of the screen: on a cropped 1v1 capture the blurred map above the table
+ * merged the whole frame into one band, so the header and the DMG column were
+ * never located and every damage cell came back blank. Blurred scenery has no
+ * such run, because its colour is broken up.
+ */
+const STRIPE_RUN_SHARE = 0.5
+
+/**
+ * How much of a band its solid stripe has to cover before the band is kept as it
+ * is.
+ *
+ * The stripe gate is only there to throw scenery away, and on a board drawn as
+ * it should be it keeps every scanline except the ones the name text breaks, so
+ * the trimmed box is the same row a pixel or two short. Re-cropping a row by a
+ * pixel is not worth a different recognition, so a band that is already almost
+ * all stripe is left exactly as the coverage run drew it.
+ */
+const STRIPE_KEPT_SHARE = 0.8
+
+/** The longest unbroken run of set pixels on one scanline. */
+function longestRun(mask: Mask, width: number, y: number): number {
+  let best = 0
+  let start = -1
+  for (let x = 0; x < width; x += 1) {
+    if (mask[y * width + x]) {
+      if (start === -1) start = x
+    } else if (start !== -1) {
+      if (x - start > best) best = x - start
+      start = -1
+    }
+  }
+  if (start !== -1 && width - start > best) best = width - start
+  return best
+}
+
+/** The stripe's own rectangle inside a run of scanlines, if there is one. */
+function bandBox(combined: Mask, width: number, y0: number, y1: number): Box | null {
+  const columns: number[] = []
+  const need = Math.max(2, (y1 - y0) * 0.3)
+  for (let x = 0; x < width; x += 1) {
+    let count = 0
+    for (let y = y0; y < y1; y += 1) if (combined[y * width + x]) count += 1
+    if (count >= need) columns.push(x)
+  }
+  if (!columns.length) return null
+  const x0 = columns[0]!
+  const x1 = columns[columns.length - 1]! + 1
+  if (x1 - x0 < width * 0.25) return null
+  // A player row is one continuous stripe. The HUD score boxes sit on the same
+  // line but far apart, so a band made of separated blobs is not a row.
+  const widest = Math.max(
+    ...columnSpans(columns, Math.max(2, Math.round(width * 0.01))).map(([a, b]) => b - a),
+  )
+  if (widest < (x1 - x0) * 0.8) return null
+  return [x0, y0, x1, y1]
+}
+
+/** The scanlines of a band that hold one wide, solid stripe of colour. */
+function stripeRuns(
+  combined: Mask,
+  width: number,
+  height: number,
+  y0: number,
+  y1: number,
+  minimum: number,
+): Run[] {
+  const flags = new Uint8Array(y1 - y0)
+  for (let y = y0; y < y1; y += 1) flags[y - y0] = longestRun(combined, width, y) >= minimum ? 1 : 0
+  // The name and damage lines break the run inside an otherwise solid row, so
+  // neighbouring qualifying scanlines are joined across a small gap.
+  return merge(runs(flags), Math.max(2, Math.round(height * 0.04))).map(
+    ([start, end]) => [y0 + start, y0 + end] as Run,
+  )
+}
+
 function bands(combined: Mask, width: number, height: number): Box[] {
   const counts = rowCounts(combined, width, 0, width, 0, height)
   const flags = new Uint8Array(height)
@@ -235,24 +316,19 @@ function bands(combined: Mask, width: number, height: number): Box[] {
   const found: Box[] = []
   for (const [y0, y1] of merge(runs(flags), Math.max(1, Math.round(height * 0.003)))) {
     if (y1 - y0 < Math.max(6, Math.round(height * 0.01))) continue
-    const columns: number[] = []
-    const need = Math.max(2, (y1 - y0) * 0.3)
-    for (let x = 0; x < width; x += 1) {
-      let count = 0
-      for (let y = y0; y < y1; y += 1) if (combined[y * width + x]) count += 1
-      if (count >= need) columns.push(x)
+    const box = bandBox(combined, width, y0, y1)
+    if (!box) continue
+    const minimum = Math.max(2, Math.round((box[2] - box[0]) * STRIPE_RUN_SHARE))
+    const solid: Box[] = []
+    for (const [start, end] of stripeRuns(combined, width, height, y0, y1, minimum)) {
+      if (end - start < Math.max(6, Math.round(height * 0.01))) continue
+      const part = bandBox(combined, width, start, end)
+      if (part) solid.push(part)
     }
-    if (!columns.length) continue
-    const x0 = columns[0]!
-    const x1 = columns[columns.length - 1]! + 1
-    if (x1 - x0 < width * 0.25) continue
-    // A player row is one continuous stripe. The HUD score boxes sit on the same
-    // line but far apart, so a band made of separated blobs is not a row.
-    const widest = Math.max(
-      ...columnSpans(columns, Math.max(2, Math.round(width * 0.01))).map(([a, b]) => b - a),
-    )
-    if (widest < (x1 - x0) * 0.8) continue
-    found.push([x0, y0, x1, y1])
+    const covered = solid.reduce((total, part) => total + (part[3] - part[1]), 0)
+    // A board whose stripe is broken on every scanline, or one that already fills
+    // its band, keeps the band the coverage run drew.
+    found.push(...(solid.length && covered < (y1 - y0) * STRIPE_KEPT_SHARE ? solid : [box]))
   }
   return found
 }

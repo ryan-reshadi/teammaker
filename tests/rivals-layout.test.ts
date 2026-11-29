@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { damageColumn, parseRow, type TextLine } from '../src/client/ocr/layout'
+import {
+  analyze,
+  damageColumn,
+  parseRow,
+  type Hsv,
+  type TextLine,
+} from '../src/client/ocr/layout'
 
 /**
  * The geometry rules the first 5v5 capture broke, taken from its real boxes.
@@ -43,6 +49,53 @@ describe('the DMG column', () => {
     const parsed = parseRow(lines, column, rowOne)
     expect(parsed.damage).toBe(2107)
     expect(parsed.rawDamage).toBe('2,107')
+  })
+})
+
+/**
+ * A board drawn over a scenery backdrop that is the same two hues.
+ *
+ * The cropped 1v1 capture from the report has the game world filling the frame
+ * behind the HUD: the blurred map is gold above the table and reached the colour
+ * coverage floor on every scanline, so the whole screenshot became one band, the
+ * header was never found and every damage cell came back blank.
+ */
+const scoreboard = (): Hsv => {
+  const width = 400
+  const height = 300
+  const h = new Uint8Array(width * height)
+  const s = new Uint8Array(width * height)
+  const v = new Uint8Array(width * height).fill(20)
+  const paint = (x0: number, y0: number, x1: number, y1: number, hue: number) => {
+    for (let y = y0; y < y1; y += 1)
+      for (let x = x0; x < x1; x += 1) {
+        const index = y * width + x
+        h[index] = hue
+        s[index] = 200
+        v[index] = 180
+      }
+  }
+  // Scenery: lanes of gold down to the table, so every scanline passes the
+  // coverage floor while no run of colour spans the band.
+  for (let y = 0; y < 219; y += 1)
+    for (let x = 0; x < width; x += 1) if (x % 100 < 97) paint(x, y, x + 1, y + 1, 21)
+  // The table, one pixel below: two solid stripes, gold over purple.
+  paint(60, 220, 340, 250, 21)
+  paint(60, 250, 340, 280, 130)
+  return { h, s, v, width, height }
+}
+
+describe('a table over scenery of the same colours', () => {
+  test('the rows are the solid stripes, not the whole frame', () => {
+    const layout = analyze(scoreboard())
+    expect(layout.rows.map((row) => row.color)).toEqual(['gold', 'purple'])
+    expect(layout.rows[0]!.y0).toBe(220)
+    expect(layout.table[1]).toBe(220)
+  })
+
+  test('the header band above the first row is kept', () => {
+    // Without it no DMG column is located, so damage is never read.
+    expect(analyze(scoreboard()).header).not.toBeNull()
   })
 })
 
