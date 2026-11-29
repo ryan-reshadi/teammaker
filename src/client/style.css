@@ -2318,6 +2318,13 @@ button.generate {
     margin: 0 -16px;
     padding: 10px 16px;
   }
+
+  /* Both ways out share the first row; the player's name reads below them. */
+  .profile-topbar-id {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 560px) {
