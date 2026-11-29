@@ -443,8 +443,8 @@ describe('libSQL adapter', () => {
         .first(),
     ).toEqual({ legacy_k: 32 })
 
-    // A new match is stamped v4 with the new K; the legacy event still reads
-    // with its frozen K and its stored results are untouched.
+    // A new match is stamped with the current formula and the new K; the legacy
+    // event still reads with its frozen K and its stored results are untouched.
     expect(
       (await call(env, '/api/matches', 'legacy', 'POST', { ...payload, label: 'New' }))
         .status,
@@ -455,7 +455,7 @@ describe('libSQL adapter', () => {
       )
       .bind('legacy')
       .first<{ payload: string }>()
-    expect(JSON.parse(newRow!.payload)).toMatchObject({ formula: 4, k: 64 })
+    expect(JSON.parse(newRow!.payload)).toMatchObject({ formula: 5, k: 64 })
     expect(await results()).toEqual(startResults)
   })
 

@@ -92,6 +92,8 @@ var MAX_K_FACTOR = 64;
 var RATING_FORMULA = 2;
 var PLACEMENT_FORMULA = 3;
 var FLAT_K_FORMULA = 4;
+var SHORT_HANDED_FORMULA = 5;
+var SHORT_HANDED_CREDIT = 200;
 var PROVISIONAL_MATCHES = 5;
 var PROVISIONAL_K_MULTIPLIER = 2;
 var MAX_EVENTS = 1000;
@@ -151,13 +153,15 @@ function isPlacement(places, teams) {
   return Array.isArray(places) && places.length === teams && places.every((place) => typeof place === "number" && Number.isInteger(place) && place >= 1 && place <= teams);
 }
 function eventFormula(payload) {
+  if (payload.formula === SHORT_HANDED_FORMULA)
+    return SHORT_HANDED_FORMULA;
   if (payload.formula === FLAT_K_FORMULA)
     return FLAT_K_FORMULA;
   if (payload.formula === PLACEMENT_FORMULA)
     return PLACEMENT_FORMULA;
   return payload.formula === RATING_FORMULA ? RATING_FORMULA : 1;
 }
-var usesProvisionalK = (formula) => formula !== 1 && formula !== FLAT_K_FORMULA;
+var usesProvisionalK = (formula) => formula === RATING_FORMULA || formula === PLACEMENT_FORMULA;
 function knownAverage(teams, ratings) {
   let total = 0;
   let count = 0;
@@ -203,7 +207,8 @@ function rateMatch(input, ratings, kFactor, options = {}) {
     return rating === undefined ? clampElo(averageKnown) : clampElo(rating);
   }));
   const strength = teams.map((team, index) => team.players.reduce((sum, _player, slot) => sum + weights[index][slot] * elos[index][slot], 0));
-  const expected = expectationsFromStrengths(strength);
+  const largest = Math.max(...sizes);
+  const expected = expectationsFromStrengths(formula === SHORT_HANDED_FORMULA ? strength.map((value, index) => value - (largest - sizes[index]) * SHORT_HANDED_CREDIT) : strength);
   const placed = formula === PLACEMENT_FORMULA && isPlacement(input.places, teams.length) ? placementScores(input.places) : null;
   const pool = teams.reduce((sum, team, index) => sum + team.players.reduce((teamSum, _player, slot) => teamSum + weights[index][slot] * damagePerEnemy[index][slot], 0), 0);
   const weightTotal = weights.flat().reduce((sum, weight) => sum + weight, 0);
@@ -2610,7 +2615,7 @@ function createApp(authenticate = currentUser) {
     await pinLegacyK(db, groupId, kFactor);
     const payload = {
       ...input,
-      formula: FLAT_K_FORMULA,
+      formula: SHORT_HANDED_FORMULA,
       k: kFactor
     };
     await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, c.get("user").sub, groupId, position, "match", JSON.stringify(payload), now, now).run();

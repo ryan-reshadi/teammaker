@@ -27,6 +27,20 @@ export const PLACEMENT_FORMULA = 3
  * doubled K they were rated with, so their stored ratings replay unchanged.
  */
 export const FLAT_K_FORMULA = 4
+/**
+ * Short-handed formula: the flat K above, plus a handicap for a team that
+ * fields fewer players than the largest team in the match. Every missing
+ * player is worth `SHORT_HANDED_CREDIT` elo against that team's expectation,
+ * so a smaller team is not the favourite just because the players who did
+ * turn up are rated higher, and a loss a player down costs less. Events
+ * written before it keep the ratings they were given.
+ */
+export const SHORT_HANDED_FORMULA = 5
+/** What one missing team-mate is worth to a team's expectation, in elo. */
+export const SHORT_HANDED_CREDIT = 200
+
+/** Every formula a stored event can carry; 1 is unmarked (the legacy shape). */
+export type RatingFormula = 1 | 2 | 3 | 4 | 5
 export const PROVISIONAL_MATCHES = 5
 export const PROVISIONAL_K_MULTIPLIER = 2
 /**
@@ -166,7 +180,8 @@ export function isPlacement(places: unknown, teams: number): places is number[] 
  * placement term: an event that carries places without it replays exactly as
  * it always did, which is what keeps every stored rating unchanged.
  */
-export function eventFormula(payload: MatchInput): 1 | 2 | 3 | 4 {
+export function eventFormula(payload: MatchInput): RatingFormula {
+  if (payload.formula === SHORT_HANDED_FORMULA) return SHORT_HANDED_FORMULA
   if (payload.formula === FLAT_K_FORMULA) return FLAT_K_FORMULA
   if (payload.formula === PLACEMENT_FORMULA) return PLACEMENT_FORMULA
   return payload.formula === RATING_FORMULA ? RATING_FORMULA : 1
@@ -177,8 +192,8 @@ export function eventFormula(payload: MatchInput): 1 | 2 | 3 | 4 {
  * matches, so their update depends on how much history precedes them: a squash
  * must never keep one of these behind a deleted prefix.
  */
-export const usesProvisionalK = (formula: 1 | 2 | 3 | 4): boolean =>
-  formula !== 1 && formula !== FLAT_K_FORMULA
+export const usesProvisionalK = (formula: RatingFormula): boolean =>
+  formula === RATING_FORMULA || formula === PLACEMENT_FORMULA
 
 export type MatchPlayerInput = {
   /** A roster id for a tracked player, or a client key for a random. */
@@ -202,7 +217,7 @@ export type MatchInput = {
    * Only the placement formula reads the finishing order below, and only the
    * pre-v4 formulas read the provisional window.
    */
-  formula?: 2 | 3 | 4
+  formula?: 2 | 3 | 4 | 5
   /**
    * Finishing place per team, 1 for first; equal values are a tie. Ignored
    * unless the event carries the placement formula.
@@ -235,6 +250,8 @@ export type MatchPlayerResult = {
   eloBefore: number
   eloAfter: number
   delta: number
+  /** Tracked players only: the terms the delta was built from. */
+  breakdown?: MatchBreakdown
 }
 
 export type MatchTeamResult = { players: MatchPlayerResult[] }
@@ -383,13 +400,16 @@ export function estimateRandomElo(
  * A placement event rates each team on its place instead of the winner flag: the
  * result term becomes the share of the field that team finished above, so second
  * of three against equals is one win and one loss, which is exactly par.
+ *
+ * A short-handed team is rated with a handicap per missing player, so
+ * outnumbering counts for more than the rating gap it hides.
  */
 export function rateMatch(
   input: MatchInput,
   ratings: ReadonlyMap<string, number>,
   kFactor: number,
   options: {
-    formula?: 1 | 2 | 3 | 4
+    formula?: RatingFormula
     /** Tracked matches played before this event, for the pre-v4 provisional K. */
     priorMatches?: ReadonlyMap<string, number>
   } = {},
@@ -460,7 +480,19 @@ export function rateMatch(
   // the field and normalized so the expectations share out one win between
   // them. For two teams the pair already sums to 1, which keeps the ordinary
   // Elo expectation exactly.
-  const expected = expectationsFromStrengths(strength)
+  // A team with fewer players than the largest one in the match carries a
+  // handicap on top of the rating slots it is missing: each absent player is
+  // worth `SHORT_HANDED_CREDIT` elo, so being a player down is never mistaken
+  // for being the favourite just because those who turned up are rated higher.
+  const largest = Math.max(...sizes)
+  const expected = expectationsFromStrengths(
+    formula === SHORT_HANDED_FORMULA
+      ? strength.map(
+          (value, index) =>
+            value - (largest - sizes[index]!) * SHORT_HANDED_CREDIT,
+        )
+      : strength,
+  )
   // A placement event replaces the winner flag with the share of the field each
   // team finished above. Without a usable order it keeps the old term rather
   // than failing the replay.
@@ -545,6 +577,16 @@ export function rateMatch(
           eloBefore: before,
           eloAfter: after,
           delta: player.tracked ? after - before : 0,
+          ...(player.tracked
+            ? {
+                breakdown: {
+                  winShare: expected[index]!,
+                  result: resultTerm,
+                  performance: performanceTerm,
+                  k: playerK,
+                },
+              }
+            : {}),
         }
       }),
     })

@@ -643,7 +643,7 @@ test('matches tune elo, replay edits, log manual ratings and stay private', asyn
   expect((await call(`/api/matches/${matchId}`, 'gina', 'DELETE')).status).toBe(404)
 })
 
-test('editing a v4 match keeps its stamped formula and K after the account K changes', async () => {
+test('editing a stamped match keeps its formula and K after the account K changes', async () => {
   type PlayerRow = { id: string; name: string; elo: number }
   type Logged = {
     events: {
@@ -685,12 +685,12 @@ test('editing a v4 match keeps its stamped formula and K after the account K cha
     201,
   )
   const second = ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!
-  expect(await stored(second.id)).toMatchObject({ formula: 4, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 5, k: 8 })
   expect(second.teams![1]!.players[0]!.delta).toBe(4)
   const settled = { ada: await eloOf('Ada'), bo: await eloOf('Bo') }
 
-  // Raise the account K, then edit the match. A v4 event keeps the K it was
-  // rated with: the new 16 would move Bo by 7 and the legacy 32 by 17.
+  // Raise the account K, then edit the match. A stamped event keeps the K it
+  // was rated with: the new 16 would move Bo by 7 and the legacy 32 by 17.
   expect((await call('/api/settings', 'jules', 'PUT', { kFactor: 16 })).status).toBe(200)
   expect(
     (
@@ -699,7 +699,7 @@ test('editing a v4 match keeps its stamped formula and K after the account K cha
       })
     ).status,
   ).toBe(200)
-  expect(await stored(second.id)).toMatchObject({ formula: 4, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 5, k: 8 })
   expect({ ada: await eloOf('Ada'), bo: await eloOf('Bo') }).toEqual(settled)
   expect(
     ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!.teams![1]!

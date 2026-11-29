@@ -6,6 +6,8 @@ import {
   FLAT_K_FORMULA,
   PLACEMENT_FORMULA,
   PROVISIONAL_MATCHES,
+  SHORT_HANDED_CREDIT,
+  SHORT_HANDED_FORMULA,
   clampElo,
   eloFromSkill,
   estimateRandomElo,
@@ -981,5 +983,78 @@ describe('provisional K and formula versions', () => {
       priorMatches: new Map([['p0', 5], ['p1', 5]]),
     })
     expect(result.result.teams[0]!.players[0]!.delta).toBe(4)
+  })
+})
+
+describe('short-handed teams', () => {
+  /**
+   * Four 700s against five 500s, each dealing the same damage per enemy. The
+   * rating sums make the team a player down the favourite; the handicap is
+   * what takes that away.
+   */
+  const uneven = (winner: number) =>
+    match(
+      [
+        [700, 700, 700, 700].map((elo) => ({ elo, damage: 125 })),
+        [500, 500, 500, 500, 500].map((elo) => ({ elo, damage: 100 })),
+      ],
+      winner,
+    )
+
+  test('a missing player is worth a handicap, even when the short team is rated higher', () => {
+    const lost = uneven(1)
+    const flat = rateMatch(lost.input, lost.ratings, 32, { formula: FLAT_K_FORMULA })
+    const cushioned = rateMatch(lost.input, lost.ratings, 32, {
+      formula: SHORT_HANDED_FORMULA,
+    })
+    expect(SHORT_HANDED_CREDIT).toBe(200)
+    expect(flat.result.expected[0]).toBeCloseTo(0.849, 3)
+    expect(cushioned.result.expected[0]).toBeCloseTo(0.64, 3)
+    // The same loss costs seven points less to a player on the short team.
+    expect(flat.result.teams[0]!.players[0]!.delta).toBe(-30)
+    expect(cushioned.result.teams[0]!.players[0]!.delta).toBe(-23)
+
+    // The win is worth more instead, because it was less likely.
+    const won = uneven(0)
+    const flatWin = rateMatch(won.input, won.ratings, 32, { formula: FLAT_K_FORMULA })
+    const cushionedWin = rateMatch(won.input, won.ratings, 32, {
+      formula: SHORT_HANDED_FORMULA,
+    })
+    expect(flatWin.result.teams[0]!.players[0]!.delta).toBe(2)
+    expect(cushionedWin.result.teams[0]!.players[0]!.delta).toBe(9)
+  })
+
+  test('a match with even teams is rated exactly as before', () => {
+    const even = match([
+      [
+        { elo: 600, damage: 120 },
+        { elo: 400, damage: 80 },
+      ],
+      [
+        { elo: 500, damage: 100 },
+        { elo: 500, damage: 100 },
+      ],
+    ])
+    const flat = rateMatch(even.input, even.ratings, 32, { formula: FLAT_K_FORMULA })
+    const cushioned = rateMatch(even.input, even.ratings, 32, {
+      formula: SHORT_HANDED_FORMULA,
+    })
+    expect([...cushioned.updates]).toEqual([...flat.updates])
+    expect([...cushioned.result.expected]).toEqual([...flat.result.expected])
+  })
+
+  test('the marker keeps the flat K, so a new player is not doubled', () => {
+    expect(eventFormula({ label: '', winner: 0, teams: [], formula: 5 })).toBe(
+      SHORT_HANDED_FORMULA,
+    )
+    const duel = match([
+      [{ elo: 500, damage: 100 }],
+      [{ elo: 500, damage: 100 }],
+    ])
+    const fresh = rateMatch(duel.input, duel.ratings, 32, {
+      formula: SHORT_HANDED_FORMULA,
+      priorMatches: new Map([['p0', 0], ['p1', 0]]),
+    })
+    expect(fresh.result.teams[0]!.players[0]!.delta).toBe(16)
   })
 })

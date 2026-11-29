@@ -188,7 +188,10 @@ original roles.
   head-to-head expectations are normalized to share out one win, so a settled
   three-way lobby is zero-sum like a duel.
 - **Uneven teams.** Damage is divided by the number of enemies faced before
-  shares are compared.
+  shares are compared. A team with fewer players than the largest team in the
+  match also carries a 200-elo handicap per missing player, so being a player
+  down is never mistaken for being the favourite on ratings alone, and a loss
+  while short-handed costs less.
 - **Randoms.** An unnamed player records damage but has no rating row; their
   rating is inferred from the lobby and weighted at half a player. They are
   never updated.
@@ -364,7 +367,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (193 tests):
+`bun test` runs these suites (198 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -377,9 +380,9 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   biggest-rival tie-break, three-team and random handling) and the squash fold
   (summary plus window equals the whole log, repeated cuts compose, a corrupt
   baseline is ignored, and a replay can rebuild the views a fold consumes).
-- `tests/elo.test.ts` — the scale, even and uneven matches, random inference,
-  deterministic replay, edit/delete/reorder, K changes, squash behaviour and
-  formula compatibility.
+- `tests/elo.test.ts` — the scale, even and uneven matches, the short-handed
+  handicap, random inference, deterministic replay, edit/delete/reorder, K
+  changes, squash behaviour and formula compatibility.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, pair rules, tag coverage ranking and sit-out suggestions.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage
