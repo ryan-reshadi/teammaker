@@ -1,0 +1,120 @@
+import { afterAll, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
+import type { ReactElement } from 'react'
+import type { GroupTag, Player, RoundConfig } from '../src/shared/types'
+
+/**
+ * The custom-team surface in a DOM: what a saved custom round records on the
+ * bench. The real Build component drives it.
+ */
+
+const win = new Window({ url: 'http://custom-teams.test/' })
+Object.assign(
+  globalThis,
+  {
+    window: win,
+    document: win.document,
+    localStorage: win.localStorage,
+    navigator: win.navigator,
+    Node: win.Node,
+    Element: win.Element,
+    HTMLElement: win.HTMLElement,
+    HTMLInputElement: win.HTMLInputElement,
+    HTMLSelectElement: win.HTMLSelectElement,
+    Event: win.Event,
+    MouseEvent: win.MouseEvent,
+    KeyboardEvent: win.KeyboardEvent,
+    SVGElement: win.SVGElement,
+    getComputedStyle: win.getComputedStyle.bind(win),
+    requestAnimationFrame: (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+  } as unknown as Record<string, unknown>,
+)
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true
+
+const React = await import('react')
+const { act } = React
+const { createRoot } = await import('react-dom/client')
+const { Build } = await import('../src/client/components/Build')
+
+afterAll(() => {
+  win.close()
+})
+
+const player = (id: string, name: string, elo: number): Player => ({
+  id,
+  name,
+  elo,
+  skill: Math.round(elo / 100),
+  tags: [],
+  createdAt: 0,
+  updatedAt: 0,
+})
+
+const mount = async (element: ReactElement) => {
+  const host = win.document.createElement('div')
+  win.document.body.append(host)
+  const root = createRoot(host as unknown as HTMLElement)
+  await act(async () => {
+    root.render(element)
+  })
+  return { host, root }
+}
+
+test('saving a custom round puts players left off a team on the bench', async () => {
+  const players = [
+    player('a', 'Ada', 900),
+    player('b', 'Bo', 700),
+    player('c', 'Cy', 500),
+  ]
+  const captured: { config: RoundConfig | null } = { config: null }
+
+  const { host, root } = await mount(
+    React.createElement(Build, {
+      players,
+      tags: [] as GroupTag[],
+      sitOutIds: ['c'],
+      customTeams: [['a'], [], []],
+      builderMode: 'custom',
+      onBuilderMode: () => {},
+      onGenerateBalanced: () => {},
+      onClearCustom: () => {},
+      onAssignPlayer: () => {},
+      dropTarget: null,
+      teamCount: 3,
+      tolerance: 2000,
+      onTeamCount: () => {},
+      onTolerance: () => {},
+      suggestions: [],
+      benchNote: '',
+      onSitOut: () => {},
+      onSaveRound: async (config: RoundConfig) => {
+        captured.config = config
+      },
+      saved: '',
+    }),
+  )
+
+  const save = Array.from(host.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Save round',
+  )
+  expect(save).toBeDefined()
+  await act(async () => {
+    save!.click()
+  })
+
+  const config = captured.config
+  if (!config) throw new Error('Save round did not call onSaveRound.')
+  // The empty column is still part of the saved shape, not a source of players.
+  expect(config.teams.map((team) => team.players.length)).toEqual([1, 0, 0])
+  // Bo was never placed and Cy is sitting out: both are off the teams, so both
+  // must count as benched for the fairness history.
+  expect([...config.benchedIds].sort()).toEqual(['b', 'c'])
+
+  await act(async () => {
+    root.unmount()
+  })
+  host.remove()
+})

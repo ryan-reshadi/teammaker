@@ -689,7 +689,12 @@ export function Build({
                         tags: player.tags,
                       })),
                     })),
-                    benchedIds: sitOutIds,
+                    // Anyone left off a team sits this round too. Without them
+                    // the saved bench undercounts and the fairness history is
+                    // wrong.
+                    benchedIds: [
+                      ...new Set([...sitOutIds, ...custom.unassignedIds]),
+                    ],
                   })
                 }
               >

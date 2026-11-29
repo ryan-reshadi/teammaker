@@ -17,6 +17,8 @@ export type CustomArrangement = {
   assignedCount: number
   /** Available players not yet on a team. */
   unassignedCount: number
+  /** Those unassigned players, in roster order, for the saved round's bench. */
+  unassignedIds: string[]
   totalElo: number
   spread: number
   /** True once at least two teams have players. */
@@ -124,6 +126,9 @@ export function customArrangement(
   for (const team of built)
     team.strength = teamStrength(team.sum, team.players.length, reference)
 
+  const unassignedIds = players
+    .filter((player) => !benched.has(player.id) && !assigned.has(player.id))
+    .map((player) => player.id)
   const comparable = filled.length >= 2
   const spread = comparable ? arrangementSpread(filled) : 0
   const filledOdds = comparable
@@ -134,9 +139,8 @@ export function customArrangement(
     teams: built,
     reference,
     assignedCount,
-    unassignedCount: players.filter(
-      (player) => !benched.has(player.id) && !assigned.has(player.id),
-    ).length,
+    unassignedCount: unassignedIds.length,
+    unassignedIds,
     totalElo: built.reduce((sum, team) => sum + team.sum, 0),
     spread,
     comparable,

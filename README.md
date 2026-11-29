@@ -93,9 +93,10 @@ incomplete sign-in configuration.
   a remove button and dropping back on the roster unassigns. Custom columns show
   the same live elo sum, size weighting, win odds, spread and role coverage as a
   generated split, and can be saved as a round. Empty columns are not teams, so
-  they do not change the even share or inflate the spread. The draft lives for
-  this session only: reloading, switching groups or pressing **Generate
-  balanced teams** replaces it.
+  they do not change the even share or inflate the spread, and everyone left
+  off a team is saved on the bench. The draft lives for this session only:
+  reloading, switching groups or pressing **Generate balanced teams** replaces
+  it.
 - **Sit out** — a per-player toggle. It is stored in this browser only, separately
   for each group, and never written to the shared roster. When the available
   players do not divide evenly, the helper names who should sit (fewest logged
@@ -407,7 +408,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (230 tests):
+`bun test` runs these suites (232 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -429,7 +430,9 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/customTeams.test.ts` — manual assignment and moving between teams,
   team-count resizing, roster/sit-out reconciliation, and the live custom stats
   against the same size weighting and odds the solver uses, and empty columns
-  not inflating the spread.
+  neither inflating the spread nor hiding unassigned bench players.
+- `tests/customTeams-browser.test.tsx` — the real custom-team components in a
+  DOM: a saved round records unassigned players on the bench.
 - `tests/rosterView.test.ts` — full-roster field/density/sort preferences,
   custom-order reconciliation and the rank, elo, name and custom orderings.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage

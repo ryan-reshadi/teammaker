@@ -102,6 +102,12 @@ test('an empty team slot does not inflate the custom spread', () => {
   expect(arrangement.spread).toBeLessThan(withEmptyColumn)
 })
 
+test('unassigned players are named for the bench when a custom round is saved', () => {
+  const arrangement = customArrangement([['a']], players, ['d'], 2000)
+  expect(arrangement.unassignedIds).toEqual(['b', 'c'])
+  expect(arrangement.unassignedCount).toBe(2)
+})
+
 test('sat-out players are neither counted nor shown on a custom team', () => {
   const arrangement = customArrangement([['a', 'b'], ['c']], players, ['b'], 300)
   expect(arrangement.teams[0]?.players.map((entry) => entry.id)).toEqual(['a'])
