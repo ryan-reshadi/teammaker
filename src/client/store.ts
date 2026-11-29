@@ -238,3 +238,26 @@ export { DEFAULT_K_FACTOR }
 export function createStore(remote: boolean, groupId = 'local'): Store {
   return remote ? remoteStore(groupId) : localStore(groupId)
 }
+
+/**
+ * A guest reads the group through the invite cookie and changes nothing: the
+ * server refuses every write, so the store refuses first and says why.
+ */
+export function createGuestStore(groupId: string): Store {
+  const readable = remoteStore(groupId)
+  const signedOut = () => {
+    throw new Error('Sign in to change this group.')
+  }
+  return {
+    ...readable,
+    addPlayers: signedOut,
+    updatePlayer: signedOut,
+    removePlayer: signedOut,
+    addMatch: signedOut,
+    updateMatch: signedOut,
+    moveMatch: signedOut,
+    removeMatch: signedOut,
+    setKFactor: signedOut,
+    scanRivals: signedOut,
+  }
+}

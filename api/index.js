@@ -1257,7 +1257,7 @@ async function roleFor(db, groupId, sub) {
     return "owner";
   return row.role === "editor" || row.role === "viewer" ? row.role : null;
 }
-async function loadGroupDetail(db, groupId, sub, origin) {
+async function loadGroupDetail(db, groupId, sub, origin, roleOverride) {
   const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
@@ -1268,7 +1268,7 @@ async function loadGroupDetail(db, groupId, sub, origin) {
        WHERE g.id = ? AND g.deleted_at IS NULL`).bind(sub, sub, groupId).first();
   if (!row)
     return null;
-  const role = row.owner_sub === sub ? "owner" : row.role;
+  const role = roleOverride ?? (row.owner_sub === sub ? "owner" : row.role);
   if (!isGroupRole(role))
     return null;
   const shareEmails = role === "owner";
@@ -1431,6 +1431,34 @@ async function ensureGroupForUser(db, user) {
   await db.batch(statements);
 }
 
+// src/worker/guest.ts
+var GUEST_COOKIE = "tm_guest";
+function readGuestToken(request) {
+  const header = request.headers.get("Cookie");
+  if (!header)
+    return null;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0 || part.slice(0, index).trim() !== GUEST_COOKIE)
+      continue;
+    try {
+      return decodeURIComponent(part.slice(index + 1).trim()) || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function guestCookie(token, secure) {
+  return [
+    `${GUEST_COOKIE}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    ...secure ? ["Secure"] : []
+  ].join("; ");
+}
+
 // src/worker/guard.ts
 import { isSameOriginRequest } from "@freebuff/auth";
 async function preflight(c, authenticate) {
@@ -1463,15 +1491,29 @@ function sessionGuard(authenticate) {
     await next();
   };
 }
-function groupGuard(authenticate) {
+function groupGuard(authenticate, resolveGuest) {
   return async (c, next) => {
-    const done = await preflight(c, authenticate);
-    if (!done.ok)
-      return done.response;
+    const read = ["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+    const user = await authenticate(c.req.raw, c.env);
+    if (!read) {
+      const origin = appOrigin(c.req.raw, c.env);
+      if (!origin || !isSameOriginRequest(c.req.raw, origin))
+        return c.json({ error: "Cross-origin request refused." }, 403);
+    }
+    if (!c.env.DB)
+      return c.json({ error: "This app is still being set up. Please try again later." }, 503);
+    await ensureSchema(c.env.DB);
+    const db = c.env.DB;
     const groupId = c.req.param("groupId");
-    const role = groupId ? await roleFor(done.db, groupId, done.user.sub) : null;
+    const memberRole = user && groupId ? await roleFor(db, groupId, user.sub) : null;
+    const guest = !user && groupId && resolveGuest ? await resolveGuest(c.req.raw, db, groupId) : null;
+    if (!user && !guest)
+      return c.json({ error: "Sign in required." }, 401);
+    const role = memberRole ?? guest?.role ?? null;
     if (!role)
       return c.json({ error: "Group not found." }, 404);
+    if (!read && guest)
+      return c.json({ error: "Guests can view this group. Sign in to make changes." }, 403);
     const write = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
     if (write) {
       const after = c.req.path.replace(/^\/api\/groups\/[^/]+/, "");
@@ -1483,10 +1525,11 @@ function groupGuard(authenticate) {
       if (!sharing && !deleting && !requesting && role === "viewer")
         return c.json({ error: "You have view-only access to this group." }, 403);
     }
-    c.set("user", done.user);
-    c.set("db", done.db);
+    c.set("user", user ?? { sub: guest.sub, name: "Guest" });
+    c.set("db", db);
     c.set("role", role);
     c.set("groupId", groupId);
+    c.set("guest", Boolean(guest));
     await next();
   };
 }
@@ -2179,12 +2222,31 @@ function createApp(authenticate = currentUser) {
       return c.json({ ok: false, database: "unreachable" }, 503);
     }
   });
-  app.get("/api/session", async (c) => c.json({
-    user: await authenticate(c.req.raw, c.env),
-    mode: isLocalPreview(c.req.raw, c.env) ? "local" : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN ? "freebuff" : "setup",
-    database: Boolean(c.env.DB)
-  }));
-  const guard = groupGuard(authenticate);
+  app.get("/api/session", async (c) => {
+    const user = await authenticate(c.req.raw, c.env);
+    let guest = null;
+    const token = user ? null : readGuestToken(c.req.raw);
+    if (token && c.env.DB) {
+      await ensureSchema(c.env.DB);
+      const invite = await loadInvite(c.env.DB, token);
+      if (invite)
+        guest = { groupId: invite.groupId, name: invite.name };
+    }
+    return c.json({
+      user,
+      mode: isLocalPreview(c.req.raw, c.env) ? "local" : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN ? "freebuff" : "setup",
+      database: Boolean(c.env.DB),
+      guest
+    });
+  });
+  const resolveGuest = async (request, db, groupId) => {
+    const token = readGuestToken(request);
+    if (!token)
+      return null;
+    const invite = await loadInvite(db, token);
+    return invite && invite.groupId === groupId ? { sub: `guest:${invite.id}`, role: "viewer" } : null;
+  };
+  const guard = groupGuard(authenticate, resolveGuest);
   app.use("/api/invites/:token", async (c, next) => {
     if (!allowRequest(`invite:${clientKey(c.req.raw, hostPlatform(c.env))}`, 120, 60000)) {
       c.header("Retry-After", "60");
@@ -2211,6 +2273,17 @@ function createApp(authenticate = currentUser) {
         }))
       }
     });
+  });
+  app.post("/api/invites/:token/guest", async (c) => {
+    if (!c.env.DB)
+      return c.json({ error: "This app is still being set up. Please try again later." }, 503);
+    await ensureSchema(c.env.DB);
+    const invite = await loadInvite(c.env.DB, c.req.param("token"));
+    if (!invite)
+      return c.json({ error: "That invite link is no longer valid." }, 404);
+    c.header("Set-Cookie", guestCookie(c.req.param("token"), new URL(c.req.url).protocol === "https:"));
+    c.header("Cache-Control", "no-store");
+    return c.json({ guest: { groupId: invite.groupId, name: invite.name } });
   });
   app.use("/api/groups", sessionGuard(authenticate));
   app.use("/api/invites/:token/accept", sessionGuard(authenticate));
@@ -2257,7 +2330,7 @@ function createApp(authenticate = currentUser) {
     }, 201);
   });
   app.get("/api/groups/:groupId", async (c) => {
-    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin);
+    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin, c.get("guest") ? "viewer" : undefined);
     return detail ? c.json({ group: detail }) : c.json({ error: "Group not found." }, 404);
   });
   app.patch("/api/groups/:groupId", async (c) => {
@@ -2752,20 +2825,21 @@ function createApp(authenticate = currentUser) {
       return c.json({ error: "Nothing to update." }, 400);
     sets.push("updated_at = ?");
     values.push(Date.now(), id, groupId);
-    await db.prepare(`UPDATE players SET ${sets.join(", ")} WHERE id = ? AND group_id = ?`).bind(...values).run();
+    await db.batch([
+      db.prepare(`UPDATE players SET ${sets.join(", ")} WHERE id = ? AND group_id = ?`).bind(...values),
+      bumpRev(db, groupId)
+    ]);
     if (targetElo !== null && logAdjustment && targetElo !== current.elo) {
       await makeRoom(db, groupId);
       const position = await nextPosition(db, groupId);
       const now = Date.now();
       await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo: targetElo, reason }), now, now).run();
       const players = await recompute(db, groupId, position);
-      await bumpRev(db, groupId).run();
       return c.json({ player: players.find((entry) => entry.id === id) ?? null });
     }
     const row = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
     if (!row)
       return c.json({ error: "Player not found." }, 404);
-    await bumpRev(db, groupId).run();
     return c.json({
       player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id))
     });

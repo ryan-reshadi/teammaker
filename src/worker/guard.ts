@@ -13,10 +13,22 @@ export type AppContext = {
     db: Database
     role: GroupRole
     groupId: string
+    /** A link holder with no account: reads only, never a member. */
+    guest: boolean
   }
 }
 
 export type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
+
+/**
+ * Resolves the invite-link guest behind a read. It must only answer for the
+ * group the link belongs to; anything else stays invisible.
+ */
+export type GuestResolver = (
+  request: Request,
+  db: Database,
+  groupId: string,
+) => Promise<{ sub: string; role: GroupRole } | null>
 
 type Preflight =
   | { ok: true; user: FreebuffUser; db: Database }
@@ -69,16 +81,46 @@ export function sessionGuard(
  * The single choke point for group access. Membership comes from the database,
  * never from the request: a non-member sees 404, a viewer cannot write, and
  * sharing (invites and members) plus deleting the group stay owner-only.
+ *
+ * Without an account, an invite-link guest may read the group its link names.
+ * That role is always viewer, whatever the link was made for, and every write
+ * is refused: nothing a guest does is attributed to anybody.
  */
 export function groupGuard(
   authenticate: Authenticate,
+  resolveGuest?: GuestResolver,
 ): MiddlewareHandler<AppContext> {
   return async (c, next) => {
-    const done = await preflight(c, authenticate)
-    if (!done.ok) return done.response
+    const read = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)
+    const user = await authenticate(c.req.raw, c.env)
+    if (!read) {
+      const origin = appOrigin(c.req.raw, c.env)
+      if (!origin || !isSameOriginRequest(c.req.raw, origin))
+        return c.json({ error: 'Cross-origin request refused.' }, 403)
+    }
+    if (!c.env.DB)
+      return c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      )
+    await ensureSchema(c.env.DB)
+    const db = c.env.DB
     const groupId = c.req.param('groupId')
-    const role = groupId ? await roleFor(done.db, groupId, done.user.sub) : null
+    const memberRole = user && groupId ? await roleFor(db, groupId, user.sub) : null
+    const guest =
+      !user && groupId && resolveGuest
+        ? await resolveGuest(c.req.raw, db, groupId)
+        : null
+    // A signed-out visitor and a dead link get the same answer, so a link never
+    // confirms which group it belongs to.
+    if (!user && !guest) return c.json({ error: 'Sign in required.' }, 401)
+    const role = memberRole ?? guest?.role ?? null
     if (!role) return c.json({ error: 'Group not found.' }, 404)
+    if (!read && guest)
+      return c.json(
+        { error: 'Guests can view this group. Sign in to make changes.' },
+        403,
+      )
 
     const write = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)
     if (write) {
@@ -95,10 +137,11 @@ export function groupGuard(
         return c.json({ error: 'You have view-only access to this group.' }, 403)
     }
 
-    c.set('user', done.user)
-    c.set('db', done.db)
+    c.set('user', user ?? { sub: guest!.sub, name: 'Guest' })
+    c.set('db', db)
     c.set('role', role)
     c.set('groupId', groupId!)
+    c.set('guest', Boolean(guest))
     await next()
   }
 }

@@ -66,7 +66,14 @@ import {
   roleFor,
   type MemberRow,
 } from './groups'
-import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './guard'
+import { guestCookie, readGuestToken } from './guest'
+import {
+  groupGuard,
+  sessionGuard,
+  type AppContext,
+  type Authenticate,
+  type GuestResolver,
+} from './guard'
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 import { cleanText } from '../shared/text'
@@ -1136,19 +1143,42 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }
   })
 
-  app.get('/api/session', async (c) =>
-    c.json({
-      user: await authenticate(c.req.raw, c.env),
+  app.get('/api/session', async (c) => {
+    const user = await authenticate(c.req.raw, c.env)
+    // A signed-out visitor holding an invite keeps a read-only seat at that
+    // group; the app names it so the roster can open without an account.
+    let guest: { groupId: string; name: string } | null = null
+    const token = user ? null : readGuestToken(c.req.raw)
+    if (token && c.env.DB) {
+      await ensureSchema(c.env.DB)
+      const invite = await loadInvite(c.env.DB, token)
+      if (invite) guest = { groupId: invite.groupId, name: invite.name }
+    }
+    return c.json({
+      user,
       mode: isLocalPreview(c.req.raw, c.env)
         ? 'local'
         : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN
           ? 'freebuff'
           : 'setup',
       database: Boolean(c.env.DB),
-    }),
-  )
+      guest,
+    })
+  })
 
-  const guard = groupGuard(authenticate)
+  /** The invite a guest presents, checked against the group being read. */
+  const resolveGuest: GuestResolver = async (request, db, groupId) => {
+    const token = readGuestToken(request)
+    if (!token) return null
+    const invite = await loadInvite(db, token)
+    // A link is scoped to its group: holding one never opens another group,
+    // and an editor link still only buys a viewer seat.
+    return invite && invite.groupId === groupId
+      ? { sub: `guest:${invite.id}`, role: 'viewer' }
+      : null
+  }
+
+  const guard = groupGuard(authenticate, resolveGuest)
 
   // A token holder may see which group and role a link is for before signing
   // in: the 32-byte token is the credential. Accepting still needs an account.
@@ -1188,6 +1218,33 @@ export function createApp(authenticate: Authenticate = currentUser) {
         })),
       },
     })
+  })
+
+  /**
+   * Continue as a guest: the link holder takes a read-only seat at the group
+   * without an account. Nothing is written — no membership, no request — so
+   * signing in later starts from a clean slate and a revoked link revokes the
+   * seat with it.
+   */
+  app.post('/api/invites/:token/guest', async (c) => {
+    if (!c.env.DB)
+      return c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      )
+    await ensureSchema(c.env.DB)
+    const invite = await loadInvite(c.env.DB, c.req.param('token'))
+    if (!invite)
+      return c.json({ error: 'That invite link is no longer valid.' }, 404)
+    c.header(
+      'Set-Cookie',
+      guestCookie(
+        c.req.param('token'),
+        new URL(c.req.url).protocol === 'https:',
+      ),
+    )
+    c.header('Cache-Control', 'no-store')
+    return c.json({ guest: { groupId: invite.groupId, name: invite.name } })
   })
 
   // The group list and accepting an invite are account-level routes; everything
@@ -1273,6 +1330,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       c.get('groupId'),
       c.get('user').sub,
       appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin,
+      c.get('guest') ? 'viewer' : undefined,
     )
     return detail ? c.json({ group: detail }) : c.json({ error: 'Group not found.' }, 404)
   })
@@ -2050,12 +2108,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (sets.length === 0) return c.json({ error: 'Nothing to update.' }, 400)
     sets.push('updated_at = ?')
     values.push(Date.now(), id, groupId)
-    // The revision is bumped once, after every write this request makes: a
-    // poller that reacts to a new revision must see the whole change, not half.
-    await db
-      .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
-      .bind(...values)
-      .run()
+    await db.batch([
+      db
+        .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
+        .bind(...values),
+      bumpRev(db, groupId),
+    ])
 
     if (targetElo !== null && logAdjustment && targetElo !== current.elo) {
       await makeRoom(db, groupId)
@@ -2077,7 +2135,6 @@ export function createApp(authenticate: Authenticate = currentUser) {
         )
         .run()
       const players = await recompute(db, groupId, position)
-      await bumpRev(db, groupId).run()
       return c.json({ player: players.find((entry) => entry.id === id) ?? null })
     }
 
@@ -2088,7 +2145,6 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .bind(id, groupId)
       .first<PlayerRow>()
     if (!row) return c.json({ error: 'Player not found.' }, 404)
-    await bumpRev(db, groupId).run()
     return c.json({
       player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id)),
     })

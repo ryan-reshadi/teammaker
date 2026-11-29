@@ -574,12 +574,15 @@ export function JoinPanel({
   signedIn,
   email,
   onDone,
+  onGuest,
 }: {
   token: string
   signedIn: boolean
   /** The signed-in account's email, shown on the claim form. */
   email?: string
   onDone: (groupId: string) => void
+  /** No account: open the group read-only on this device. */
+  onGuest: (groupId: string, name: string) => void
 }) {
   const [preview, setPreview] = useState<GroupInvitePreview | null>(null)
   const [error, setError] = useState('')
@@ -618,6 +621,25 @@ export function JoinPanel({
     }
   }
 
+  /**
+   * The guest option keeps the invite in an HttpOnly cookie and joins nothing:
+   * the group opens read-only, so no player has to be chosen first.
+   */
+  const continueAsGuest = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const body = await api<{ guest: { groupId: string; name: string } }>(
+        `/api/invites/${encodeURIComponent(token)}/guest`,
+        { method: 'POST' },
+      )
+      onGuest(body.guest.groupId, body.guest.name)
+    } catch (problemValue) {
+      setError(problem(problemValue))
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="join-page">
       <div className="dialog join-dialog">
@@ -634,49 +656,75 @@ export function JoinPanel({
           <>
             <h1>Join “{preview.name}”</h1>
             <p>
-              You are joining as <strong>{roleLabel(preview.role)}</strong>.
-              Sign in with Freebuff to accept the invite and see the group's
-              roster and ratings.
-            </p>
-            <a
-              className="primary link-button"
-              href={`/auth/freebuff/signin?returnTo=${encodeURIComponent(`/join/${token}`)}`}
-            >
-              Sign in to join
-            </a>
-          </>
-        ) : (
-          <>
-            <h1>Join “{preview.name}”</h1>
-            <p>
-              You are joining as <strong>{roleLabel(preview.role)}</strong>.
-              Pick the player you are and an editor will connect your email to
-              them; you can also join now and ask later.
+              You are invited as <strong>{roleLabel(preview.role)}</strong>.
+              Look around the roster and build teams as a guest — no account
+              needed. Sign in when you want to change ratings or keep
+              everything in sync.
             </p>
             {error && (
               <p role="alert" className="error">
                 {error}
               </p>
             )}
-            <PlayerClaimForm
-              players={preview.players}
-              accountEmail={email}
-              submitLabel="Send request and join"
-              busy={busy}
-              onSubmit={(payload) => void accept(payload)}
-            />
             <div className="dialog-actions">
               <button
                 type="button"
-                className="quiet"
+                className="primary"
+                disabled={busy}
+                onClick={() => void continueAsGuest()}
+              >
+                {busy ? 'Opening…' : 'Continue as guest'}
+              </button>
+              <a
+                className="quiet link-button"
+                href={`/auth/freebuff/signin?returnTo=${encodeURIComponent(`/join/${token}`)}`}
+              >
+                Sign in to join
+              </a>
+              <a className="quiet link-button" href="/">
+                Not now
+              </a>
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>Join “{preview.name}”</h1>
+            <p>
+              You are joining as <strong>{roleLabel(preview.role)}</strong>.
+              Joining needs no player: you can connect the player you
+              represent now, or ask an editor later from inside the group.
+            </p>
+            {error && (
+              <p role="alert" className="error">
+                {error}
+              </p>
+            )}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="primary"
                 disabled={busy}
                 onClick={() => void accept()}
               >
-                Continue without connecting
+                {busy ? 'Joining…' : 'Join group'}
               </button>
               <a className="quiet link-button" href="/">
                 Not now
               </a>
+            </div>
+            <div className="join-claim">
+              <h2>Which player are you?</h2>
+              <p className="hint">
+                Optional. Pick the player you are and an editor will connect
+                your email to them; nothing changes until they approve it.
+              </p>
+              <PlayerClaimForm
+                players={preview.players}
+                accountEmail={email}
+                submitLabel="Send request and join"
+                busy={busy}
+                onSubmit={(payload) => void accept(payload)}
+              />
             </div>
           </>
         )}

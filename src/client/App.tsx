@@ -56,6 +56,7 @@ import {
   writeSitOuts,
 } from './localState'
 import {
+  createGuestStore,
   createStore,
   readLocalPlayers,
   type PlayerDraft,
@@ -177,9 +178,16 @@ export function App() {
   const leavingProfile = useRef(false)
 
   const remote = Boolean(session?.user && session.database)
+  /**
+   * A signed-out visitor who arrived on an invite link: the group opens
+   * read-only, straight from the server, and nothing has to be chosen first.
+   */
+  const guestAccess = !remote && session?.guest ? session.guest : null
+  /** Reads come from the server for a member or a guest; writes only members. */
+  const server = remote || Boolean(guestAccess)
 
   const guestGroup = useMemo<GroupDetail | null>(() => {
-    if (!session || remote) return null
+    if (!session || server) return null
     return {
       id: 'local',
       name: 'This device',
@@ -193,8 +201,8 @@ export function App() {
       tags: guestTags,
       members: [],
     }
-  }, [session, remote, players.length, guestTags])
-  const activeGroup: GroupDetail | null = remote ? group : guestGroup
+  }, [session, server, players.length, guestTags])
+  const activeGroup: GroupDetail | null = server ? group : guestGroup
   const role: GroupRole = activeGroup?.role ?? 'viewer'
   const canEdit = role !== 'viewer'
   const groupBase = activeId ? `/api/groups/${encodeURIComponent(activeId)}` : ''
@@ -220,9 +228,18 @@ export function App() {
   )
   const connectedToMe = myPlayers.length > 0
 
+  const storeFor = useCallback(
+    (id: string): Store =>
+      remote
+        ? createStore(true, id)
+        : guestAccess
+          ? createGuestStore(id)
+          : createStore(false, id),
+    [remote, guestAccess],
+  )
   const store = useMemo<Store | null>(
-    () => (session && activeId ? createStore(remote, activeId) : null),
-    [session, remote, activeId],
+    () => (session && activeId ? storeFor(activeId) : null),
+    [session, activeId, storeFor],
   )
 
   // A profile and the full roster belong to the group they were opened in.
@@ -354,11 +371,17 @@ export function App() {
     if (!session) return
     if (!remote) {
       setGroups([])
-      setActiveId('local')
       setGroup(null)
-      setGuestTags(readGuestTags())
       setRequests([])
       setConnectedPlayers([])
+      // A guest opens the group their link names; anyone else gets this
+      // device's own workspace.
+      if (guestAccess) {
+        setActiveId(guestAccess.groupId)
+        return
+      }
+      setActiveId('local')
+      setGuestTags(readGuestTags())
       return
     }
     let liveRequest = true
@@ -392,7 +415,7 @@ export function App() {
     return () => {
       liveRequest = false
     }
-  }, [session, remote])
+  }, [session, remote, guestAccess])
 
   useEffect(() => {
     if (!session || !activeId) return
@@ -400,8 +423,7 @@ export function App() {
     setReady(false)
     void (async () => {
       try {
-        const current = createStore(remote, activeId)
-        const loaded = await loadWorkspace(current)
+        const loaded = await loadWorkspace(storeFor(activeId))
         if (!liveRequest) return
         if (loaded.players) setPlayers(loaded.players)
         if (loaded.matches) applyMatches(loaded.matches)
@@ -409,8 +431,8 @@ export function App() {
         setSitOuts(readSitOuts(activeId))
         setCollapsed(readCollapsed(activeId))
         setError(loaded.failure ?? '')
-        if (remote) {
-          await loadRequests(activeId)
+        if (server) {
+          if (remote) await loadRequests(activeId)
           const response = await fetch(
             `/api/groups/${encodeURIComponent(activeId)}`,
           )
@@ -450,29 +472,29 @@ export function App() {
     return () => {
       liveRequest = false
     }
-  }, [session, remote, activeId, nonce, applyMatches, loadRequests])
+  }, [session, remote, server, activeId, nonce, applyMatches, loadRequests, storeFor])
 
   const reloadGroup = useCallback(async () => {
-    if (!remote || !activeId) return
+    if (!server || !activeId) return
     const response = await fetch(`/api/groups/${encodeURIComponent(activeId)}`)
     const body = (await response.json().catch(() => null)) as {
       group?: GroupDetail
     } | null
     if (response.ok && body?.group) setGroup(body.group)
-  }, [remote, activeId])
+  }, [server, activeId])
 
   /** True only once the new data has landed; false leaves the tab behind. */
   const reloadWorkspace = useCallback(async (): Promise<boolean> => {
     if (!activeId) return false
-    const loaded = await loadWorkspace(createStore(remote, activeId))
+    const loaded = await loadWorkspace(storeFor(activeId))
     // Live sync stays all-or-nothing: never mix a new roster with an old log.
     if (loaded.failure) return false
     if (loaded.players) setPlayers(loaded.players)
     if (loaded.matches) applyMatches(loaded.matches)
     await reloadGroup()
-    await loadRequests(activeId)
+    if (remote) await loadRequests(activeId)
     return true
-  }, [activeId, remote, reloadGroup, applyMatches, loadRequests])
+  }, [activeId, remote, storeFor, reloadGroup, applyMatches, loadRequests])
 
   /** Membership can be revoked while the tab is open; drop what was shared. */
   const loseAccess = useCallback(async () => {
@@ -487,8 +509,13 @@ export function App() {
     setLive(null)
     setReady(true)
     setError('You no longer have access to this group.')
-    await refreshGroups()
-  }, [refreshGroups])
+    // A revoked guest link drops back to this device's own workspace.
+    if (guestAccess)
+      setSession((previous) =>
+        previous ? { ...previous, guest: null } : previous,
+      )
+    if (remote) await refreshGroups()
+  }, [guestAccess, remote, refreshGroups])
 
   // A reload can outlive the tick that started it; the guard keeps a slow one
   // from being restarted, so two responses never land out of order.
@@ -497,7 +524,7 @@ export function App() {
   // Live sync: every content write bumps the group's rev, so one small poll is
   // enough to know when to reload the authoritative data.
   useEffect(() => {
-    if (!remote || !activeId || !group) return
+    if (!server || !activeId || !group) return
     let cancelled = false
     let known = group.rev
     const tick = async () => {
@@ -551,7 +578,7 @@ export function App() {
     }
     // Keyed by the group, not by its object: reloading one replaces that object,
     // and restarting here would cancel the notice the reload just earned.
-  }, [remote, activeId, group?.id, reloadWorkspace, loseAccess])
+  }, [server, activeId, group?.id, reloadWorkspace, loseAccess])
 
   // A guest who signs in can bring the roster from this device.
   useEffect(() => {
@@ -995,6 +1022,21 @@ export function App() {
     })
   }
 
+  /**
+   * A guest joins nothing: the invite cookie opens the group read-only, so the
+   * roster and builder work without an account or a chosen player.
+   */
+  const finishGuestJoin = (groupId: string, name: string) => {
+    setSession((previous) =>
+      previous ? { ...previous, guest: { groupId, name } } : previous,
+    )
+    setJoinToken(null)
+    window.history.replaceState({}, '', '/')
+    setGroup(null)
+    setActiveId(groupId)
+    setNonce((value) => value + 1)
+  }
+
   /** Full screen is a real address, so a profile can be copied and sent. */
   const openFullscreen = useCallback((groupId: string, playerId: string) => {
     const route = { groupId, playerId }
@@ -1064,6 +1106,7 @@ export function App() {
         signedIn={Boolean(session.user)}
         email={session.user?.email}
         onDone={finishJoin}
+        onGuest={finishGuestJoin}
       />
     )
 
@@ -1132,7 +1175,11 @@ export function App() {
             </div>
           ) : (
             <span className="group-switcher">
-              <span className="group-label">This device</span>
+              <span className="group-label">
+                {guestAccess
+                  ? (activeGroup?.name ?? guestAccess.name)
+                  : 'This device'}
+              </span>
             </span>
           )}
           {activeGroup && <span className="chip">{roleName(role)}</span>}
@@ -1191,7 +1238,7 @@ export function App() {
             </span>
           )}
           <span className={`chip${remote ? ' good' : ''}`}>
-            {remote ? 'Synced' : 'This device only'}
+            {remote ? 'Synced' : guestAccess ? 'Guest' : 'This device only'}
           </span>
           <div className="account">
             {session.mode === 'local' ? (
@@ -1205,7 +1252,7 @@ export function App() {
               </>
             ) : session.mode === 'freebuff' ? (
               <a className="link-button" href="/auth/freebuff/signin?returnTo=%2F">
-                Sign in to share
+                {guestAccess ? 'Sign in to edit' : 'Sign in to share'}
               </a>
             ) : null}
           </div>
@@ -1223,7 +1270,14 @@ export function App() {
           </p>
         </div>
 
-        {session.mode === 'freebuff' && !session.user && (
+        {guestAccess && (
+          <p className="notice">
+            You are viewing “{activeGroup?.name ?? guestAccess.name}” as a guest.
+            The roster, ratings and team builder work here; sign in to change
+            ratings or keep anything in sync.
+          </p>
+        )}
+        {session.mode === 'freebuff' && !session.user && !guestAccess && (
           <p className="notice">
             You are working in a device-only group.{' '}
             <a href="/auth/freebuff/signin?returnTo=%2F">Sign in</a> to create
@@ -1389,7 +1443,7 @@ export function App() {
                 onToggleSit={toggleSit}
                 onConnectEmail={connectEmail}
                 onDisconnectEmail={disconnectEmail}
-                onOpenProfile={remote ? setProfileFor : undefined}
+                onOpenProfile={server ? setProfileFor : undefined}
                 connectedIds={myPlayers.map((player) => player.id)}
               />
             </div>
@@ -1426,7 +1480,7 @@ export function App() {
             events={events}
             kFactor={kFactor}
             squashed={squashed}
-            remote={remote}
+            remote={server}
             canEdit={canEdit}
             onSave={saveMatch}
             onDelete={removeMatch}
@@ -1516,7 +1570,7 @@ export function App() {
           onSubmit={fileRequest}
         />
       )}
-      {profileFor && activeId && remote && (
+      {profileFor && activeId && server && (
         <PlayerProfile
           groupId={activeId}
           playerId={profileFor}

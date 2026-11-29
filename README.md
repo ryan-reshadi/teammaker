@@ -34,7 +34,9 @@ incomplete sign-in configuration.
   and groups shared with you appear in one list; the chip beside the switcher
   says whether you are the owner, can edit, or are view-only.
 - **Sharing** — the owner opens **Share** and creates a viewer or editor invite
-  link. Anyone signed in who opens the link joins with that role. Every active
+  link. Anyone signed in who opens the link joins with that role; a visitor
+  without an account can **Continue as guest** instead, which opens the group
+  read-only in that browser from the link alone. Every active
   link stays in the panel with its own **Copy**, so one link goes out to as many
   people as needed instead of minting a new one each time; a link made before
   copying was supported says so and can only be revoked. The same panel lists
@@ -42,9 +44,11 @@ incomplete sign-in configuration.
   remove somebody at any time. Links can be revoked and stop working
   immediately, and only the owner is sent their addresses. There is no email
   lookup or delivery, by design.
-- **Player connections** — after signing in on an invite, the visitor picks the
-  roster player they are (“I'm already on the roster”) or proposes a new one with
-  a display name and username — never an elo. Either choice is sent as a request
+- **Player connections** — joining needs no player: **Join group** grants the
+  role at once, and guests never pick one. Connecting is a separate, optional
+  step: the visitor picks the roster player they are (“I'm already on the
+  roster”) or proposes a new one with a display name and username — never an
+  elo. Either choice is sent as a request
   with their account email (an account without one is asked for an address on
   the form) and an optional note; joining happens immediately, and any editor
   approves or dismisses the claim from **Requests**, which names the invite link
@@ -385,7 +389,8 @@ panel reports it as missing rather than guessing.
 ## Guest mode vs shared
 
 `src/client/store.ts` exposes one `Store` interface scoped to a group, with two
-implementations.
+implementations — plus a read-only guest store that reaches the server through
+the invite cookie and refuses every write.
 
 | | Local (guest) | Shared (signed in) |
 |---|---|---|
@@ -393,6 +398,14 @@ implementations.
 | Header chip | "This device only" | "Synced" |
 | Sharing | — | invite links with owner/editor/viewer |
 | Survives reload | yes, on this browser | yes, on any device |
+
+**Continue as guest** on an invite is a third mode: no account, no membership,
+no player chosen. The invite token rides in an HttpOnly, `SameSite=Lax` cookie
+and the group's read routes answer exactly as they would for a viewer — the
+roster, the match log, profiles and the live poll — while every write answers
+403. The seat lasts for the visit, is scoped to the one group its link names,
+and dies when the owner revokes the link. Signing in later starts an ordinary
+join, and a signed-in visitor never sees the guest seat at all.
 
 When a signed-in account has an empty group and this device holds a guest
 roster, an import prompt copies the players in, creating any missing tags by
@@ -440,6 +453,7 @@ group is remembered per device too.
 | DELETE | `/api/groups/:id/players/:pid/emails/:email` | disconnect an email; editor |
 | GET | `/api/invites/:token` | preview before joining, including the roster |
 | POST | `/api/invites/:token/accept` | joins with the link's role; an optional `{ claim, note? }` files a request |
+| POST | `/api/invites/:token/guest` | read-only guest seat: sets an HttpOnly cookie so the link's group answers reads without an account |
 | GET | `/api/groups/:id/rounds` | legacy snapshots for one-time import |
 
 Data routes answer 401 when signed out, 404 for a group you cannot see, 403 for
@@ -448,7 +462,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (242 tests):
+`bun test` runs these suites (249 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
@@ -489,7 +503,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   through the actual Worker into a group.
 - `tests/connections-browser.test.tsx` — the whole player-connection journey
   through the real components: invite preview, link and new-player claims,
-  joining without connecting, member-filed claims, invite-page claims where an
+  joining without connecting, a signed-out visitor continuing as a guest to
+  read and use the roster with no player picked, member-filed claims, invite-page claims where an
   account with no email types an address (both link and create, validated and
   normalised), viewer refusals, the editor review queue, cancellation and
   dismissal, replaying an already-approved claim without duplicating anything,

@@ -111,6 +111,35 @@ const originalFetch = globalThis.fetch
 /** Every request the rendered components make, for wiring assertions. */
 const calls: { method: string; path: string; body: string | null }[] = []
 
+/**
+ * This origin's cookies, the way a browser holds them across requests. The app
+ * never reads them (the guest cookie is HttpOnly), so the jar lives here rather
+ * than in the DOM.
+ */
+const cookieJar = new Map<string, string>()
+
+function storeCookies(response: Response) {
+  const list =
+    typeof response.headers.getSetCookie === 'function'
+      ? response.headers.getSetCookie()
+      : [response.headers.get('set-cookie')].filter(
+          (value): value is string => Boolean(value),
+        )
+  for (const cookie of list) {
+    const [pair, ...attributes] = cookie.split(';')
+    const index = pair!.indexOf('=')
+    if (index <= 0) continue
+    const name = pair!.slice(0, index).trim()
+    const value = pair!.slice(index + 1).trim()
+    const expired = attributes.some((attribute) => {
+      const [key, ...rest] = attribute.trim().toLowerCase().split('=')
+      return key === 'max-age' && Number(rest.join('=')) <= 0
+    })
+    if (expired) cookieJar.delete(name)
+    else cookieJar.set(name, value)
+  }
+}
+
 function installFetchShim() {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), ORIGIN)
@@ -121,10 +150,17 @@ function installFetchShim() {
       body: typeof init?.body === 'string' ? init.body : null,
     })
     const headers = new Headers(request.headers)
+    if (!headers.has('cookie') && cookieJar.size > 0)
+      headers.set(
+        'cookie',
+        [...cookieJar].map(([name, value]) => `${name}=${value}`).join('; '),
+      )
     headers.set('Sec-Fetch-Site', 'same-origin')
     if (!headers.has('Origin') && request.method !== 'GET')
       headers.set('Origin', ORIGIN)
-    return app.fetch(new Request(request, { headers }), env)
+    const response = await app.fetch(new Request(request, { headers }), env)
+    storeCookies(response)
+    return response
   }) as typeof fetch
 }
 
@@ -381,6 +417,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await unmount()
   win.localStorage.clear()
+  cookieJar.clear()
   calls.length = 0
   currentUser = null
 })
@@ -567,7 +604,7 @@ test('joining without connecting leaves a prompt that files, blocks approval and
 
   await mount(`/join/${token}`, skipper)
   await waitForText('Join “Skip group”', 'the invite preview')
-  await click(findButton('Continue without connecting'))
+  await click(findButton('Join group'))
   await waitForText(
     'No player is connected to skip@example.test in this group.',
     'the connect prompt',
@@ -681,7 +718,7 @@ test('a member without an account email can still ask to be connected, and appro
   expect(document.querySelector('.claim-email')).toBeNull()
   expect(q<Field>('input[placeholder="you@example.com"]')).not.toBeNull()
 
-  await click(findButton('Continue without connecting'))
+  await click(findButton('Join group'))
   await waitForText(
     'No player is connected to your account yet.',
     'the connect prompt',
@@ -1434,4 +1471,44 @@ test('a device-only roster still offers Edit on each player', async () => {
     () => q('input[aria-label="Name for Ada"]') !== null,
     'the details editor',
   )
+})
+
+test('an invite opens read-only to a guest with no account and no player chosen', async () => {
+  const { groupId } = await newGroup('Guest browse group', [
+    { name: 'Ada', skill: 5 },
+  ])
+  const token = await inviteToken(groupId)
+
+  // A signed-out visitor sees the invitation, not a sign-in wall.
+  await mount(`/join/${token}`, null)
+  await waitForText('Join “Guest browse group”', 'the invite preview')
+  expect(bodyText()).toContain('Continue as guest')
+  expect(bodyText()).not.toContain('Which player are you?')
+  expect(document.querySelector('select[aria-label="Your player on the roster"]')).toBeNull()
+
+  await click(findButton('Continue as guest'))
+  await waitForText('Ada', 'the guest roster')
+
+  // The group opens read-only, with its own name in the header and no share
+  // controls; the roster and the builder stay usable.
+  expect(bodyText()).toContain('as a guest')
+  expect(bodyText()).toContain('500')
+  expect(
+    qa('button').some((entry) =>
+      ['Share', 'Settings', 'Tags'].includes(norm(entry.textContent ?? '')),
+    ),
+  ).toBe(false)
+  await click(findButton('Sit out'))
+  await waitForText('Out', 'the local sit-out toggle')
+
+  // Joining as a guest wrote nothing to the group: the only POST was the seat.
+  expect(
+    calls.filter(
+      (entry) => entry.method !== 'GET' && !entry.path.endsWith('/guest'),
+    ),
+  ).toEqual([])
+  const roster = await jsonOf<{ players: { name: string; elo: number }[] }>(
+    await api(OWNER, `/api/groups/${groupId}/players`),
+  )
+  expect(roster.players).toMatchObject([{ name: 'Ada', elo: 500 }])
 })

@@ -179,6 +179,12 @@ export async function loadGroupDetail(
   sub: string,
   /** Canonical origin, so a kept token can be handed back as a link. */
   origin?: string,
+  /**
+   * The guard's verdict for a caller with no row of their own: an invite-link
+   * guest reads as a viewer. Membership still comes from the database for
+   * everyone else.
+   */
+  roleOverride?: GroupRole,
 ): Promise<GroupDetail | null> {
   const row = await db
     .prepare(
@@ -194,7 +200,7 @@ export async function loadGroupDetail(
     .bind(sub, sub, groupId)
     .first<GroupRow>()
   if (!row) return null
-  const role = row.owner_sub === sub ? 'owner' : row.role
+  const role = roleOverride ?? (row.owner_sub === sub ? 'owner' : row.role)
   if (!isGroupRole(role)) return null
   // Account emails are personal, so only the owner's share view receives them.
   const shareEmails = role === 'owner'

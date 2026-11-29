@@ -163,4 +163,9 @@ export type Session = {
   user: { sub: string; name?: string; email?: string } | null
   mode: 'local' | 'freebuff' | 'setup'
   database: boolean
+  /**
+   * A signed-out visitor who arrived on an invite link: they read the named
+   * group as a guest, with no membership and nothing they can change.
+   */
+  guest?: { groupId: string; name: string } | null
 }

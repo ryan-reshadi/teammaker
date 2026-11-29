@@ -57,6 +57,7 @@ async function call(
   body?: unknown,
   origin: string | null = env.APP_ORIGIN!,
   email?: string,
+  cookie?: string,
 ): Promise<Response> {
   return app.request(
     `https://app.example.test${path}`,
@@ -65,6 +66,7 @@ async function call(
       headers: {
         ...(user ? { 'test-user': user, 'test-name': `Name ${user}` } : {}),
         ...(email ? { 'test-email': email } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
         ...(origin ? { Origin: origin } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
@@ -1252,4 +1254,60 @@ test('account names are cleaned before they reach the share view', async () => {
   expect(
     detail.group.members.find((member) => member.id === 'display-guest')!.name,
   ).toBe('Eve')
+})
+
+test('an invite opens the group read-only to a guest without an account', async () => {
+  const group = await createGroup('guest-owner', 'Guest group')
+  expect(
+    (await call(base(group, '/players'), 'guest-owner', 'POST', {
+      name: 'Ada',
+      skill: 5,
+    })).status,
+  ).toBe(201)
+  // Even an editor link gives a guest a viewer seat: nothing they do is theirs.
+  const link = await invite(group, 'guest-owner', 'editor')
+
+  const seated = await call(`/api/invites/${link.token}/guest`, undefined, 'POST')
+  expect(seated.status).toBe(200)
+  expect(await seated.json()).toMatchObject({ guest: { groupId: group.id } })
+  const setCookie = seated.headers.get('set-cookie')!
+  expect(setCookie).toContain('HttpOnly')
+  expect(setCookie).toContain('SameSite=Lax')
+  const cookie = setCookie.split(';')[0]!
+
+  const asGuest = (path: string, method = 'GET', body?: unknown) =>
+    call(path, undefined, method, body, env.APP_ORIGIN!, undefined, cookie)
+
+  const session = (await (
+    await asGuest('/api/session')
+  ).json()) as { user: unknown; guest: { groupId: string; name: string } | null }
+  expect(session.user).toBeNull()
+  expect(session.guest).toMatchObject({ groupId: group.id, name: 'Guest group' })
+
+  const detail = await asGuest(base(group))
+  expect(detail.status).toBe(200)
+  expect(
+    ((await detail.json()) as { group: { role: string; members: { email?: string }[] } })
+      .group,
+  ).toMatchObject({ role: 'viewer' })
+  const players = await asGuest(base(group, '/players'))
+  expect(players.status).toBe(200)
+  expect(
+    ((await players.json()) as { players: { name: string }[] }).players[0]!.name,
+  ).toBe('Ada')
+  expect((await asGuest(base(group, '/matches'))).status).toBe(200)
+  expect(
+    (await asGuest(base(group, '/players'), 'POST', { name: 'X', skill: 5 })).status,
+  ).toBe(403)
+
+  // The seat is scoped to the one group the link names, and dies with the link.
+  const other = await createGroup('guest-owner', 'Other group')
+  expect((await asGuest(base(other))).status).toBe(401)
+  expect(
+    (await call(base(group), undefined, 'GET', undefined, env.APP_ORIGIN!, undefined, 'tm_guest=nonsense')).status,
+  ).toBe(401)
+  expect(
+    (await call(base(group, `/invites/${link.id}`), 'guest-owner', 'DELETE')).status,
+  ).toBe(200)
+  expect((await asGuest(base(group))).status).toBe(401)
 })

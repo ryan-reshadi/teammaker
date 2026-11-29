@@ -3632,6 +3632,20 @@ button.generate {
   align-self: center;
 }
 
+/* Connecting a player is optional, so it sits below the join action, set apart
+   by a rule instead of competing with it. */
+.join-claim {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+}
+
+.join-claim h2 {
+  font-size: 16px;
+}
+
 @media (max-width: 720px) {
   .header-right {
     flex-wrap: wrap;
