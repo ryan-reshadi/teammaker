@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { sparklinePoints } from '../../shared/history'
 import type {
   PlayerProfileResponse,
   ProfileMark,
@@ -28,6 +27,47 @@ const streakLabel = (streak: number) =>
 
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`
+
+const CHART = {
+  width: 360,
+  height: 150,
+  pad: { top: 8, right: 8, bottom: 20, left: 40 },
+}
+
+/**
+ * Grid, ticks and points for the elo chart in its own viewBox units. The elo
+ * ladder is rounded out to whole ticks so every label is a round number.
+ */
+function eloChart(values: number[]) {
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = Math.max(1, max - min)
+  const step =
+    [25, 50, 100, 200, 250, 500, 1000].find((size) => span / size <= 4) ?? 2000
+  let low = Math.floor(min / step) * step
+  let high = Math.ceil(max / step) * step
+  if (low === high) {
+    low -= step
+    high += step
+  }
+  const plotWidth = CHART.width - CHART.pad.left - CHART.pad.right
+  const plotHeight = CHART.height - CHART.pad.top - CHART.pad.bottom
+  const x = (index: number) =>
+    CHART.pad.left + (index / Math.max(1, values.length - 1)) * plotWidth
+  const y = (value: number) =>
+    CHART.pad.top + plotHeight - ((value - low) / (high - low)) * plotHeight
+  const ticks: { value: number; y: number }[] = []
+  for (let value = low; value <= high; value += step)
+    ticks.push({ value, y: y(value) })
+  return {
+    ticks,
+    x,
+    y,
+    points: values
+      .map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`)
+      .join(' '),
+  }
+}
 
 type Link = { playerId: string; name: string; active: boolean }
 
@@ -172,6 +212,12 @@ export function PlayerProfile({
   const stats = profile?.stats ?? null
   const coverage = profile?.coverage ?? null
   const values = profile?.eloSeries.map((point) => point.elo) ?? []
+  const chart = values.length > 1 ? eloChart(values) : null
+  /** First, middle and last change carry the x axis labels. */
+  const chartMarks = chart
+    ? [...new Set([0, Math.floor((values.length - 1) / 2), values.length - 1])]
+    : []
+  const lastMark = chartMarks.length - 1
   const hidden = coverage
     ? Math.max(0, coverage.squashedRemoved - coverage.foldedEvents)
     : 0
@@ -298,15 +344,63 @@ export function PlayerProfile({
               <div className="profile-body">
                 <section className="profile-section">
                   <h3>Elo history</h3>
-                  {values.length > 1 ? (
+                  {chart ? (
                     <>
                       <svg
                         className="profile-chart"
-                        viewBox="0 0 320 96"
+                        viewBox={`0 0 ${CHART.width} ${CHART.height}`}
                         role="img"
-                        aria-label={`Elo history for ${player.name}`}
+                        aria-label={`Elo history for ${player.name}: ${values[0]} to ${
+                          values[values.length - 1]
+                        } across ${plural(values.length, 'rating', 'ratings')}`}
                       >
-                        <polyline points={sparklinePoints(values, 320, 96)} />
+                        {chart.ticks.map((tick) => (
+                          <g key={tick.value}>
+                            <line
+                              className="profile-chart-grid"
+                              x1={CHART.pad.left}
+                              x2={CHART.width - CHART.pad.right}
+                              y1={tick.y}
+                              y2={tick.y}
+                            />
+                            <text
+                              className="profile-chart-label"
+                              x={CHART.pad.left - 8}
+                              y={tick.y + 3}
+                              textAnchor="end"
+                            >
+                              {tick.value}
+                            </text>
+                          </g>
+                        ))}
+                        {chartMarks.map((index) => (
+                          <line
+                            key={`mark-${index}`}
+                            className="profile-chart-grid"
+                            x1={chart.x(index)}
+                            x2={chart.x(index)}
+                            y1={CHART.pad.top}
+                            y2={CHART.height - CHART.pad.bottom}
+                          />
+                        ))}
+                        <polyline points={chart.points} />
+                        {chartMarks.map((index, position) => (
+                          <text
+                            key={`label-${index}`}
+                            className="profile-chart-label"
+                            x={chart.x(index)}
+                            y={CHART.height - 5}
+                            textAnchor={
+                              position === 0
+                                ? 'start'
+                                : position === lastMark
+                                  ? 'end'
+                                  : 'middle'
+                            }
+                          >
+                            {index + 1}
+                          </text>
+                        ))}
                       </svg>
                       <div className="profile-chart-foot">
                         <span>
