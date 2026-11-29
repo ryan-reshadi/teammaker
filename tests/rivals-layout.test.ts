@@ -3,9 +3,11 @@ import {
   analyze,
   damageColumn,
   parseRow,
+  readScoreNumber,
   type Hsv,
   type TextLine,
 } from '../src/client/ocr/layout'
+import { confirmScore } from '../src/client/ocr/pipeline'
 
 /**
  * The geometry rules the first 5v5 capture broke, taken from its real boxes.
@@ -96,6 +98,57 @@ describe('a table over scenery of the same colours', () => {
   test('the header band above the first row is kept', () => {
     // Without it no DMG column is located, so damage is never read.
     expect(analyze(scoreboard()).header).not.toBeNull()
+  })
+})
+
+/**
+ * A team's score box also holds avatars, coin badges and a level bar.
+ *
+ * On the cropped 1v1 board the purple box was located without its numeral, and
+ * its avatar tile came back as `2` at 59 %, which was taken as the score: gold 3
+ * vs purple 2 named the gold team the winner of a 3-5 board.
+ */
+describe('a numeral inside a score box', () => {
+  test('is refused when the recogniser was only guessing', () => {
+    const lines = [
+      line('3', 0.594, [0, 0, 20, 12]),
+      line('2', 0.589, [0, 0, 22, 25]),
+    ]
+
+    expect(readScoreNumber(lines)).toEqual({ value: null, confidence: 0 })
+  })
+
+  test('is refused when it is merely plausible', () => {
+    expect(readScoreNumber([line('7', 0.85, [0, 0, 30, 42])]).value).toBeNull()
+  })
+
+  test('is the score when it is read with confidence', () => {
+    const read = readScoreNumber([line('5', 0.97, [0, 0, 30, 42])])
+    expect(read.value).toBe(5)
+    expect(read.confidence).toBeCloseTo(0.97, 3)
+  })
+})
+
+/**
+ * The score is read twice, from where it is drawn and from the whole box.
+ *
+ * A single digit decides the winner: the 1-5 board was reported as a gold win
+ * because the badge's `1` came back as `7` from one crop.
+ */
+describe('a score the whole box contradicts', () => {
+  test('is not taken as the score', () => {
+    expect(confirmScore({ value: 7, confidence: 0.99 }, { value: 1, confidence: 0.99 })).toEqual({
+      value: null,
+      confidence: 0,
+    })
+  })
+
+  test('is the score when both looks agree', () => {
+    expect(confirmScore({ value: 5, confidence: 0.99 }, { value: 5, confidence: 0.98 }).value).toBe(5)
+  })
+
+  test('stands when the other crop sees no numeral at all', () => {
+    expect(confirmScore({ value: 1, confidence: 0.999 }, { value: null, confidence: 0 }).value).toBe(1)
   })
 })
 

@@ -24,7 +24,7 @@ export function ResultStatus({
     <>
       <div className="result-meta">
         <span className={`chip${withinTolerance ? ' good' : ' warn'}`}>
-          Spread {spread}
+          Spread {Math.round(spread)}
         </span>
         {view.bestEffort && <span className="chip warn">Best effort</span>}
         <span className="muted">Total elo {totalElo}</span>
@@ -34,7 +34,7 @@ export function ResultStatus({
           <p>{view.notice}</p>
           {view.offerTolerance && (
             <button type="button" className="quiet" onClick={onWiden}>
-              Allow a spread of {spread}
+              Allow a spread of {Math.ceil(spread)}
             </button>
           )}
         </div>

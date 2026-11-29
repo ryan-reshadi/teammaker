@@ -171,17 +171,33 @@ async function readScoreCrop(
   return readScoreNumber(lines, minimum * factor)
 }
 
+type ScoreValue = { value: number | null; confidence: number }
+
+/**
+ * Two looks at the same score must agree.
+ *
+ * A single digit is all that stands between a team and the winner, so a score is
+ * read twice from different crops: where it is drawn, and from the whole box. One
+ * crop seeing a numeral the other cannot is allowed — an avatar can spoil either
+ * view — but a numeral the other crop contradicts is refused, and the import asks
+ * for the scores instead of naming a winner from one glyph. A `1` read as `7`
+ * named gold the winner of a 1-5 board for exactly this reason.
+ */
+export function confirmScore(facing: ScoreValue, whole: ScoreValue): ScoreValue {
+  if (facing.value === null) return whole
+  if (whole.value === null) return facing
+  return whole.value === facing.value ? facing : { value: null, confidence: 0 }
+}
+
 /** A team's score, read where it is drawn and never from a badge. */
-async function readScore(
-  color: TeamColor,
-  box: Box,
-  reader: TextReader,
-  image: Bitmap,
-): Promise<{ value: number | null; confidence: number }> {
-  const facing = scoreFacing(box, image.width)
+async function readScore(color: TeamColor, box: Box, reader: TextReader, image: Bitmap): Promise<ScoreValue> {
+  const facingBox = scoreFacing(box, image.width)
   for (const factor of SCORE_SCALES) {
-    const read = await readScoreCrop(color, facing, reader, image, 0, factor)
-    if (read.value !== null) return read
+    const facing = await readScoreCrop(color, facingBox, reader, image, 0, factor)
+    if (facing.value === null) continue
+    // The whole box at the same scale, as an independent second look.
+    const whole = await readScoreCrop(color, box, reader, image, 0, factor)
+    return confirmScore(facing, whole)
   }
   // Second look at the whole box, still refusing anything smaller than a score.
   const minimum = (box[3] - box[1]) * SCORE_MIN_HEIGHT

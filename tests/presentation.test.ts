@@ -27,19 +27,48 @@ const renderResult = (result: SolveResult, index = 0) => {
 }
 
 test('an early-stopped fallback inside tolerance is still labelled best effort', () => {
-  // An exact partition exists, but the node cap stops the search before it finds
-  // one; the fallback happens to land on a perfect 0-spread split.
-  const result = solve(
-    roster([
-      425, 925, 375, 650, 725, 500, 750, 750, 400, 450, 925, 325, 925, 725,
-    ]),
-    { teamCount: 3, tolerance: 0, maxNodes: 1, timeBudgetMs: 0 },
-  )
-  expect(result.exhaustive).toBe(false)
-  expect(result.validCount).toBe(0)
+  // A node cap can stop the search before it records the split the fallback
+  // happens to land on. The budget is only checked every 1024 nodes, and the
+  // solver now reaches a fitting split before that on every test roster, so the
+  // state is built directly: a fallback inside the tolerance with no complete
+  // count behind it.
+  const result: SolveResult = {
+    arrangements: [
+      {
+        teams: [
+          {
+            players: [
+              { id: 'p0', name: 'Player 0', elo: 900 },
+              { id: 'p1', name: 'Player 1', elo: 400 },
+            ],
+            sum: 1300,
+            strength: 1300,
+          },
+          {
+            players: [
+              { id: 'p2', name: 'Player 2', elo: 700 },
+              { id: 'p3', name: 'Player 3', elo: 650 },
+            ],
+            sum: 1350,
+            strength: 1350,
+          },
+        ],
+        spread: 50,
+        withinTolerance: true,
+      },
+    ],
+    validCount: 0,
+    exhaustive: false,
+    playerCount: 4,
+    teamCount: 2,
+    tolerance: 100,
+    totalElo: 2650,
+    pairRules: 0,
+    constraintFailure: false,
+    roleAllowance: 0,
+  }
   const shown = result.arrangements[0]
   expect(shown?.withinTolerance).toBe(true)
-  expect(shown?.spread).toBe(0)
 
   const view = describeSolveResult(result, 0)
   expect(view.bestEffort).toBe(true)

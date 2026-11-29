@@ -2,10 +2,11 @@
  * Pure, deterministic team balancing. No React, no DOM, no network — so the
  * same module runs in the browser Worker, in tests, and on the server.
  *
- * Ratings are elo (100 - 1000) integers, so sums and spreads stay exact.
+ * Ratings are elo (100 - 1000) integers; a team's effective strength scales
+ * that total by its size, so spreads can be fractional.
  */
 
-import { clampElo } from './elo'
+import { ELO_MAX, clampElo } from './elo'
 import { normalizeTags } from './roles'
 
 export type SolverPlayer = {
@@ -15,7 +16,38 @@ export type SolverPlayer = {
   tags?: string[]
 }
 
-export type SolverTeam = { players: SolverPlayer[]; sum: number }
+export type SolverTeam = {
+  players: SolverPlayer[]
+  /** Raw elo total: the sum of the listed players' ratings. */
+  sum: number
+  /** Effective elo used for comparisons: `sum` scaled by the team's size. */
+  strength: number
+}
+
+/**
+ * Each player above an even share is worth this fraction of their team's total
+ * elo, and each player below it costs the same. An extra body is an advantage
+ * beyond its own rating, so a bigger team's total counts for more even when its
+ * players are rated lower; a team with exactly an even share is unchanged.
+ */
+export const TEAM_SIZE_BONUS = 0.05
+
+/** The multiplier a team of `playerCount` carries against an even share. */
+export function teamSizeFactor(
+  playerCount: number,
+  referenceCount: number,
+): number {
+  return 1 + TEAM_SIZE_BONUS * (playerCount - referenceCount)
+}
+
+/** Effective elo a team brings to a comparison, from its raw total and size. */
+export function teamStrength(
+  sum: number,
+  playerCount: number,
+  referenceCount: number,
+): number {
+  return sum * teamSizeFactor(playerCount, referenceCount)
+}
 
 export type Arrangement = {
   teams: SolverTeam[]
@@ -109,13 +141,13 @@ export function teamSizes(playerCount: number, teamCount: number): number[] {
   )
 }
 
-export function arrangementSpread(teams: { sum: number }[]): number {
+export function arrangementSpread(teams: { strength: number }[]): number {
   if (teams.length === 0) return 0
   let min = Number.POSITIVE_INFINITY
   let max = Number.NEGATIVE_INFINITY
   for (const team of teams) {
-    if (team.sum < min) min = team.sum
-    if (team.sum > max) max = team.sum
+    if (team.strength < min) min = team.strength
+    if (team.strength > max) max = team.strength
   }
   return max - min
 }
@@ -181,9 +213,9 @@ function selectDiverse(
 
 /**
  * Best-effort closest split: start greedily, then repeatedly swap two players
- * between teams to shrink the spread. Used when the search found no valid
- * split, so the interface can show something instead of an empty result. The
- * greedy start and local swaps are not guaranteed to reach the true minimum
+ * between teams to shrink the effective spread. Used when the search found no
+ * valid split, so the interface can show something instead of an empty result.
+ * The greedy start and local swaps are not guaranteed to reach the true minimum
  * spread.
  */
 function tightestReachable(
@@ -192,51 +224,67 @@ function tightestReachable(
   teamCount: number,
 ): Arrangement | null {
   if (players.length === 0 || players.length < teamCount) return null
+  // Every team's final size is fixed by `sizes`, so its size factor is known
+  // before a single player is placed.
+  const reference = players.length / teamCount
+  const factors = sizes.map((size) => teamSizeFactor(size, reference))
   const order = [...players].sort((a, b) => b.elo - a.elo)
   const groups: SolverPlayer[][] = Array.from({ length: teamCount }, () => [])
   const sums = new Array<number>(teamCount).fill(0)
+  const strengths = new Array<number>(teamCount).fill(0)
+  const refresh = () => {
+    for (let t = 0; t < teamCount; t++) strengths[t] = sums[t] * factors[t]
+  }
   for (const player of order) {
     let target = -1
     for (let t = 0; t < teamCount; t++) {
       if (groups[t].length >= sizes[t]) continue
-      if (target === -1 || sums[t] < sums[target]) target = t
+      // Compare where this player would leave each team's effective strength.
+      const next = (sums[t] + player.elo) * factors[t]
+      if (target === -1 || next < (sums[target] + player.elo) * factors[target])
+        target = t
     }
     if (target === -1) return null
     groups[target].push(player)
     sums[target] += player.elo
   }
+  refresh()
 
-  const total = sums.reduce((sum, value) => sum + value, 0)
-  const mean = total / teamCount
   const measure = (values: number[]) => {
     let min = Number.POSITIVE_INFINITY
     let max = Number.NEGATIVE_INFINITY
+    let total = 0
     for (const value of values) {
       if (value < min) min = value
       if (value > max) max = value
+      total += value
     }
-    return {
-      spread: max - min,
-      deviation: values.reduce((sum, value) => sum + (value - mean) ** 2, 0),
-    }
+    const mean = total / teamCount
+    let deviation = 0
+    for (const value of values) deviation += (value - mean) ** 2
+    return { spread: max - min, deviation }
   }
   const better = (a: { spread: number; deviation: number }, b: { spread: number; deviation: number }) =>
     a.spread < b.spread ||
     (a.spread === b.spread && a.deviation < b.deviation - 1e-9)
 
-  let current = measure(sums)
+  let current = measure(strengths)
   for (let step = 0; step < 500; step++) {
     let best: { i: number; j: number; a: number; b: number; next: typeof current } | null = null
     for (let i = 0; i < teamCount; i++) {
       for (let j = i + 1; j < teamCount; j++) {
         for (let a = 0; a < groups[i].length; a++) {
           for (let b = 0; b < groups[j].length; b++) {
-            const delta = groups[i][a].elo - groups[j][b].elo
-            if (delta === 0) continue
-            const nextSums = sums.slice()
-            nextSums[i] -= delta
-            nextSums[j] += delta
-            const next = measure(nextSums)
+            const leaving = groups[i][a].elo
+            const arriving = groups[j][b].elo
+            if (leaving === arriving) continue
+            const keepI = strengths[i]
+            const keepJ = strengths[j]
+            strengths[i] = (sums[i] - leaving + arriving) * factors[i]
+            strengths[j] = (sums[j] - arriving + leaving) * factors[j]
+            const next = measure(strengths)
+            strengths[i] = keepI
+            strengths[j] = keepJ
             if (better(next, current) && (!best || better(next, best.next)))
               best = { i, j, a, b, next }
           }
@@ -250,13 +298,18 @@ function tightestReachable(
     groups[best.j][best.b] = leaving
     sums[best.i] += arriving.elo - leaving.elo
     sums[best.j] += leaving.elo - arriving.elo
+    refresh()
     current = best.next
   }
 
-  const teams = groups.map((list) => ({
-    players: [...list].sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name)),
-    sum: list.reduce((sum, player) => sum + player.elo, 0),
-  }))
+  const teams = groups.map((list, index) => {
+    const sum = list.reduce((value, player) => value + player.elo, 0)
+    return {
+      players: [...list].sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name)),
+      sum,
+      strength: sum * factors[index],
+    }
+  })
   const spread = arrangementSpread(teams)
   return { teams, spread, withinTolerance: false }
 }
@@ -337,14 +390,28 @@ export function solve(
   const base = Math.floor(playerCount / teamCount)
   const extra = playerCount % teamCount
   const hi = extra > 0 ? base + 1 : base
+  // Splits are compared on effective strength, and a team's size factor depends
+  // only on how many players it ends up with, so the two possible sizes cover
+  // every split. A roster that divides evenly keeps a factor of 1.
+  const reference = playerCount / teamCount
+  const sizeFactor = (size: number) => teamSizeFactor(size, reference)
+  const baseFactor = sizeFactor(base)
+  const hiFactor = sizeFactor(hi)
+  const minFactor = Math.min(baseFactor, hiFactor)
+  const maxFactor = Math.max(baseFactor, hiFactor)
   const order = players
     .map((_, index) => index)
     .sort((a, b) => players[b].elo - players[a].elo || a - b)
 
-  // For a valid split every team sum must sit inside these bounds, because
-  // max - min <= tolerance implies max <= (S + (n-1)t)/n and min >= (S - (n-1)t)/n.
-  const upper = Math.floor((totalElo + (teamCount - 1) * tolerance) / teamCount)
-  const lower = Math.ceil((totalElo - (teamCount - 1) * tolerance) / teamCount)
+  // A valid split's effective strengths all sit inside `tolerance`, so the raw
+  // sums behind them can sit further apart: the size factors move a team by at
+  // most `(maxFactor / minFactor - 1)` of a full team's raw elo. The bounds use
+  // that widened tolerance so a split that fits is never pruned, and `record`
+  // checks the exact effective spread.
+  const boundTolerance =
+    tolerance / minFactor + (maxFactor / minFactor - 1) * hi * ELO_MAX
+  const upper = Math.floor((totalElo + (teamCount - 1) * boundTolerance) / teamCount)
+  const lower = Math.ceil((totalElo - (teamCount - 1) * boundTolerance) / teamCount)
 
   const assign = new Int8Array(playerCount)
   const members: number[][] = Array.from({ length: teamCount }, () => [])
@@ -404,17 +471,22 @@ export function solve(
   }
 
   const record = () => {
+    const strengths: number[] = []
+    let effectiveTotal = 0
     let min = Number.POSITIVE_INFINITY
     let max = Number.NEGATIVE_INFINITY
-    for (const sum of sums) {
-      if (sum < min) min = sum
-      if (sum > max) max = sum
+    for (let team = 0; team < teamCount; team++) {
+      const strength = sums[team] * sizeFactor(members[team].length)
+      strengths.push(strength)
+      effectiveTotal += strength
+      if (strength < min) min = strength
+      if (strength > max) max = strength
     }
     const spread = max - min
     if (spread > tolerance) return
-    const mean = totalElo / teamCount
+    const mean = effectiveTotal / teamCount
     let deviation = 0
-    for (const sum of sums) deviation += (sum - mean) ** 2
+    for (const strength of strengths) deviation += (strength - mean) ** 2
     const key = members
       .map((list) => list.map((index) => players[index].id).sort().join(','))
       .join('|')
@@ -518,7 +590,8 @@ export function solve(
         const list = players
           .filter((_, index) => candidate.assign[index] === team)
           .sort((a, b) => b.elo - a.elo || a.name.localeCompare(b.name))
-        return { players: list, sum: list.reduce((sum, player) => sum + player.elo, 0) }
+        const sum = list.reduce((value, player) => value + player.elo, 0)
+        return { players: list, sum, strength: sum * sizeFactor(list.length) }
       })
       const spread = arrangementSpread(teams)
       return { teams, spread, withinTolerance: spread <= tolerance }

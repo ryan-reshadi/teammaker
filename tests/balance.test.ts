@@ -3,10 +3,13 @@ import {
   arrangementSpread,
   solve,
   suggestSitOuts,
+  teamSizeFactor,
   teamSizes,
+  teamStrength,
   type Arrangement,
   type SolverPlayer,
 } from '../src/shared/balance'
+import { expectationsFromStrengths } from '../src/shared/elo'
 
 /** Ratings are elo; the helper takes rating points so the old cases still read. */
 const roster = (points: number[]): SolverPlayer[] =>
@@ -94,14 +97,16 @@ test('uneven team sizes are complete: strong players may stand alone', () => {
   const players = roster([9, 9, 8, 8, 7, 7, 6, 6, 5, 4, 3])
   const result = solve(players, {
     teamCount: 8,
-    tolerance: T(4),
+    tolerance: 450,
     timeBudgetMs: 5000,
     maxNodes: 2_000_000,
   })
   expect(result.validCount).toBeGreaterThan(0)
   expect(result.exhaustive).toBe(true)
   const best = result.arrangements[0]!
-  expect(best.spread).toBe(T(4))
+  // Three pairs and five singles: the pairs count for more than their raw sums,
+  // so the closest split lands at 447.5 effective elo rather than a raw 400.
+  expect(best.spread).toBeCloseTo(447.5, 6)
   expect(best.withinTolerance).toBe(true)
   // Three teams of two, five of one.
   expect(best.teams.map((team) => team.players.length).sort()).toEqual([
@@ -114,16 +119,25 @@ test('uneven team sizes are complete: strong players may stand alone', () => {
 test('uneven sizes agree with brute force on a five-player roster', () => {
   const points = [9, 7, 5, 3, 1]
   const players = roster(points)
-  const total = points.reduce((sum, point) => sum + point, 0)
-  for (const tolerance of [0, 1, 2, 3, 4, 6]) {
-    // Teams of 3 and 2: every partition is one choice of the two-player team.
-    let expected = 0
-    for (let a = 0; a < points.length; a++) {
-      for (let b = a + 1; b < points.length; b++) {
-        const small = points[a]! + points[b]!
-        if (Math.abs(small - (total - small)) <= tolerance) expected++
-      }
+  const elos = players.map((player) => player.elo)
+  const totalElo = elos.reduce((sum, elo) => sum + elo, 0)
+  const reference = elos.length / 2
+  // Teams of 3 and 2: every partition is one choice of the two-player team. The
+  // pair is the smaller team, so its total counts less than the trio's.
+  const spreads: number[] = []
+  for (let a = 0; a < elos.length; a++) {
+    for (let b = a + 1; b < elos.length; b++) {
+      const small = elos[a]! + elos[b]!
+      spreads.push(
+        Math.abs(
+          teamStrength(small, 2, reference) -
+            teamStrength(totalElo - small, 3, reference),
+        ),
+      )
     }
+  }
+  for (const tolerance of [0, 1, 2, 3, 4, 6]) {
+    const expected = spreads.filter((spread) => spread <= T(tolerance)).length
     const result = solve(players, {
       teamCount: 2,
       tolerance: T(tolerance),
@@ -137,6 +151,33 @@ test('uneven sizes agree with brute force on a five-player roster', () => {
     })
     expect(result.exhaustive).toBe(true)
   }
+})
+
+test('the size factor only moves teams away from an even share', () => {
+  expect(teamSizeFactor(4, 4)).toBe(1)
+  expect(teamSizeFactor(5, 5)).toBe(1)
+  expect(teamStrength(2000, 3, 2.5)).toBeCloseTo(2050, 6)
+  expect(teamStrength(2000, 2, 2.5)).toBeCloseTo(1950, 6)
+})
+
+test('an extra player is worth more than the raw elo total', () => {
+  // Five players at the same rating into two teams: 3 and 2.
+  const players = roster([5, 5, 5, 5, 5])
+  const result = solve(players, { teamCount: 2, tolerance: T(6) })
+  const shown = result.arrangements[0]!
+  const [three, two] = [...shown.teams].sort(
+    (a, b) => b.players.length - a.players.length,
+  )
+  expect(three!.players).toHaveLength(3)
+  expect(two!.players).toHaveLength(2)
+  // Raw sums are 1500 and 1000; the size factor moves them to 1537.5 and 975.
+  expect(three!.strength).toBeCloseTo(1537.5, 6)
+  expect(two!.strength).toBeCloseTo(975, 6)
+  expect(shown.spread).toBeCloseTo(562.5, 6)
+  // The bigger team's odds rise above what the raw sums alone would give it.
+  const weighted = expectationsFromStrengths([three!.strength, two!.strength])
+  const raw = expectationsFromStrengths([three!.sum, two!.sum])
+  expect(weighted[0]!).toBeGreaterThan(raw[0]!)
 })
 
 test('impossible tolerances fall back to the closest achievable split', () => {
@@ -167,15 +208,16 @@ test('uneven rosters still place everyone on exactly one team', () => {
 })
 
 test('a fallback inside the tolerance is not labelled as over it', () => {
-  // 11 players into 8 teams can only reach a spread of 4, which fits a
-  // tolerance of 4 and must not be reported as a failed search.
+  // 11 players into 8 teams can only reach 447.5 effective elo — the pairs
+  // count for more than their raw sums — which fits a 450 tolerance and must
+  // not be reported as a failed search.
   const players = roster([9, 9, 8, 8, 7, 7, 6, 6, 5, 4, 3])
-  const impossible = solve(players, { teamCount: 8, tolerance: T(3) })
+  const impossible = solve(players, { teamCount: 8, tolerance: 447 })
   expect(impossible.arrangements[0]!.withinTolerance).toBe(false)
-  expect(impossible.arrangements[0]!.spread).toBe(T(4))
-  const reachable = solve(players, { teamCount: 8, tolerance: T(4) })
+  expect(impossible.arrangements[0]!.spread).toBeCloseTo(447.5, 6)
+  const reachable = solve(players, { teamCount: 8, tolerance: 450 })
   expect(reachable.arrangements[0]!.withinTolerance).toBe(true)
-  expect(reachable.arrangements[0]!.spread).toBe(T(4))
+  expect(reachable.arrangements[0]!.spread).toBeCloseTo(447.5, 6)
 })
 
 test('a short budget stops early but still returns usable teams', () => {

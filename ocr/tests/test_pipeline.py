@@ -19,9 +19,10 @@ from rivals_ocr.layout import (  # noqa: E402
     Row,
     ScoreboardError,
     parse_row,
+    read_score_number,
     refine_rows,
 )
-from rivals_ocr.pipeline import scan_image  # noqa: E402
+from rivals_ocr.pipeline import _confirm_score, scan_image  # noqa: E402
 from rivals_ocr.recognize import TextLine  # noqa: E402
 
 ROWS = [
@@ -274,6 +275,42 @@ class DocumentTests(unittest.TestCase):
                 },
             )
         json.dumps(result)
+
+
+class ScoreNumeralTests(unittest.TestCase):
+    """A score is a confident numeral; art beside it is not a score.
+
+    On the cropped 1v1 board the purple box was located without its numeral, and
+    its avatar tile came back as "2" at 59 %, which was taken as the score and
+    named the wrong winner.
+    """
+
+    def test_a_coin_flip_read_of_art_is_refused(self):
+        value, confidence = read_score_number([TextLine("2", 0.589, (0, 0, 22, 25))])
+        self.assertIsNone(value)
+        self.assertEqual(confidence, 0.0)
+
+    def test_a_confident_numeral_is_the_score(self):
+        value, confidence = read_score_number([TextLine("5", 0.97, (0, 0, 30, 42))])
+        self.assertEqual(value, 5)
+        self.assertAlmostEqual(confidence, 0.97, places=3)
+
+
+class ScoreAgreementTests(unittest.TestCase):
+    """The score is read twice, from where it is drawn and from the whole box.
+
+    A single digit decides the winner: the 1-5 board was reported as a gold win
+    because the badge's "1" came back as "7" from one crop.
+    """
+
+    def test_a_contradicted_score_is_not_the_score(self):
+        self.assertEqual(_confirm_score((7, 0.99), (1, 0.99)), (None, 0.0))
+
+    def test_a_score_both_looks_agree_on_is_kept(self):
+        self.assertEqual(_confirm_score((5, 0.99), (5, 0.98)), (5, 0.99))
+
+    def test_a_score_stands_when_the_other_crop_sees_no_numeral(self):
+        self.assertEqual(_confirm_score((1, 0.999), (None, 0.0)), (1, 0.999))
 
 
 class DisplayNameTests(unittest.TestCase):

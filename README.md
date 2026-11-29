@@ -65,7 +65,11 @@ incomplete sign-in configuration.
 - **Build** — pick 2–8 teams and an elo tolerance from 0 to 2000, then generate.
   Each result is colour-coded team columns with per-team elo sums, a proportional
   balance bar, that team's elo-only win odds and a spread chip, paged through up
-  to 12 arrangements. **Pair rules** keep chosen players together or apart as
+  to 12 arrangements. When the available players do not divide evenly, size
+  counts: a team's total is scaled by 5% per player above an even share (and
+  5% less per player below it), so the bigger team is weighted higher and the
+  spread, tolerance and win odds all measure that effective strength.
+  **Pair rules** keep chosen players together or apart as
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
   for fuller tag coverage.
 - **Sit out** — a per-player toggle. It is stored in this browser only, separately

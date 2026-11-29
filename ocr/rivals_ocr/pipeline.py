@@ -103,13 +103,31 @@ def _read_score_crop(color: str, box, reader, image: np.ndarray, minimum: float 
     )
 
 
+def _confirm_score(facing, whole):
+    """Two looks at the same score must agree.
+
+    A single digit is all that stands between a team and the winner, so a score
+    is read twice from different crops: where it is drawn, and from the whole
+    box. One crop seeing a numeral the other cannot is allowed — an avatar can
+    spoil either view — but a numeral the other crop contradicts is refused, and
+    the import asks for the scores instead of naming a winner from one glyph. A
+    `1` read as `7` named gold the winner of a 1-5 board for exactly this reason.
+    """
+    if facing[0] is None:
+        return whole
+    if whole[0] is None:
+        return facing
+    return facing if whole[0] == facing[0] else (None, 0.0)
+
+
 def _read_score(color: str, box, reader, image: np.ndarray):
     """A team's score, read where it is drawn and never from a badge."""
-    value, confidence = _read_score_crop(
+    facing = _read_score_crop(
         color, _score_facing(box, int(image.shape[1])), reader, image
     )
-    if value is not None:
-        return value, confidence
+    if facing[0] is not None:
+        # The whole box, as an independent second look at the same numeral.
+        return _confirm_score(facing, _read_score_crop(color, box, reader, image))
     # Second look at the whole box, still refusing anything smaller than a score.
     minimum = (box[3] - box[1]) * SCORE_MIN_HEIGHT
     return _read_score_crop(color, box, reader, image, minimum)

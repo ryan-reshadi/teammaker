@@ -1,5 +1,11 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import type { PairRule, SolveResult, SolverTeam } from '../../shared/balance'
+import {
+  TEAM_SIZE_BONUS,
+  teamSizeFactor,
+  type PairRule,
+  type SolveResult,
+  type SolverTeam,
+} from '../../shared/balance'
 import { expectationsFromStrengths } from '../../shared/elo'
 import {
   roleCoverage,
@@ -42,14 +48,19 @@ function TeamColumn({
   max,
   odds,
   tags,
+  reference,
 }: {
   team: SolverTeam
   index: number
   max: number
   odds: number
   tags: GroupTag[]
+  /** The even share of players, which an uneven team's size is measured against. */
+  reference: number
 }) {
   const roles = countRoles(team.players, tags.map((tag) => tag.id))
+  const sizePercent =
+    Math.round((teamSizeFactor(team.players.length, reference) - 1) * 1000) / 10
   return (
     <div
       className="team"
@@ -62,14 +73,28 @@ function TeamColumn({
     >
       <div className="team-head">
         <span className="team-name">Team {index + 1}</span>
-        <span className="team-sum">{team.sum}</span>
+        <span
+          className="team-sum"
+          title={
+            sizePercent === 0
+              ? undefined
+              : `Counts ${sizePercent > 0 ? '+' : ''}${sizePercent}% for its team size.`
+          }
+        >
+          {team.sum}
+        </span>
       </div>
       <div className="team-bar" aria-hidden="true">
-        <span style={{ width: `${Math.max(6, (team.sum / max) * 100)}%` }} />
+        <span style={{ width: `${Math.max(6, (team.strength / max) * 100)}%` }} />
       </div>
       <div className="team-odds-row">
         <span className="team-odds">{Math.round(odds * 100)}%</span>
-        <span className="team-odds-label">win odds</span>
+        <span className="team-odds-label">
+          win odds
+          {sizePercent === 0
+            ? ''
+            : ` · size ${sizePercent > 0 ? '+' : ''}${sizePercent}%`}
+        </span>
       </div>
       {Object.keys(roles).length > 0 && (
         <div className="team-roles">
@@ -156,10 +181,21 @@ export function Build({
   const stale = Boolean(result) && signature !== currentSignature
   const arrangements = result?.arrangements ?? []
   const shown = arrangements[index] ?? null
-  const max = shown ? Math.max(...shown.teams.map((team) => team.sum), 1) : 1
+  const max = shown ? Math.max(...shown.teams.map((team) => team.strength), 1) : 1
   const description = result ? describeSolveResult(result, index) : null
+  const reference = shown
+    ? shown.teams.reduce((count, team) => count + team.players.length, 0) /
+      shown.teams.length
+    : 0
+  // A team above an even share counts for more, so an extra body is never
+  // mistaken for a fair match on elo alone.
+  const uneven = shown
+    ? shown.teams.some(
+        (team) => team.players.length !== shown.teams[0]!.players.length,
+      )
+    : false
   const odds = shown
-    ? expectationsFromStrengths(shown.teams.map((team) => team.sum))
+    ? expectationsFromStrengths(shown.teams.map((team) => team.strength))
     : []
 
   async function generate() {
@@ -512,7 +548,7 @@ export function Build({
               spread={shown.spread}
               withinTolerance={shown.withinTolerance}
               totalElo={shown.teams.reduce((sum, team) => sum + team.sum, 0)}
-              onWiden={() => onTolerance(shown.spread)}
+              onWiden={() => onTolerance(Math.ceil(shown.spread))}
             />
 
             <div className="teams" key={`${signature}-${index}`}>
@@ -524,12 +560,18 @@ export function Build({
                   max={max}
                   odds={odds[position] ?? 0}
                   tags={tags}
+                  reference={reference}
                 />
               ))}
             </div>
             <p className="caption odds-caption">
               Win odds are elo-only pre-match estimates; roles and damage can
-              change the outcome.
+              change the outcome.{' '}
+              {uneven
+                ? `A team with more players than an even share counts ${Math.round(
+                    TEAM_SIZE_BONUS * 100,
+                  )}% higher per extra player, so an extra body outweighs an equal elo total.`
+                : ''}
             </p>
             {result.roleAllowance > 0 && (
               <p className="caption role-first-caption">

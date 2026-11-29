@@ -25,6 +25,16 @@ const SCORE_INK_SATURATION = 70
 
 const FULL_NUMBER = /^\d{1,6}$/
 const SCORE_NUMBER = /^\d{1,3}$/
+/**
+ * How sure the recogniser must be before a numeral is taken as a team score.
+ *
+ * A score box also holds avatars, coin badges and a level bar, and art can come
+ * back as a digit: on a cropped 1v1 board the purple box's avatar tile read `2`
+ * at 59 %, which was taken as the score and flipped the winner to gold. A numeral
+ * read at about a coin flip is refused, so the import asks for both scores rather
+ * than accepting a guess that moves elo.
+ */
+const SCORE_MIN_CONFIDENCE = 0.9
 const RANK_NUMBER = /^\d{1,2}$/
 /** A character a name can be made of: a letter or a digit, never punctuation. */
 const NAME_CHARACTER = /[\p{L}\p{N}]/u
@@ -874,7 +884,7 @@ export function readScoreNumber(lines: TextLine[], minHeight = 0): { value: numb
   for (const line of lines) {
     const value = digits(line.text)
     if (value === null || !SCORE_NUMBER.test(value)) continue
-    if (line.confidence < 0.4) continue
+    if (line.confidence < SCORE_MIN_CONFIDENCE) continue
     const height = line.box[3] - line.box[1]
     if (height < minHeight) continue
     if (!best || height > best.height || (height === best.height && line.confidence > best.confidence))

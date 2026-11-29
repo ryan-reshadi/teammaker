@@ -26,6 +26,14 @@ SCORE_INK_SATURATION = 70
 
 FULL_NUMBER = re.compile(r"^\d{1,6}$")
 SCORE_NUMBER = re.compile(r"^\d{1,3}$")
+#: How sure the recogniser must be before a numeral is taken as a team score.
+#:
+#: A score box also holds avatars, coin badges and a level bar, and art can come
+#: back as a digit: on a cropped 1v1 board the purple box's avatar tile read `2`
+#: at 59 %, which was taken as the score and flipped the winner to gold. A numeral
+#: read at about a coin flip is refused, so the import asks for both scores rather
+#: than accepting a guess that moves elo.
+SCORE_MIN_CONFIDENCE = 0.9
 RANK_NUMBER = re.compile(r"^\d{1,2}$")
 # Icons and colour blocks beside a number are often merged into its detection
 # ("\u25a15"); non-word noise around the digits is ignored, letters are not.
@@ -669,7 +677,7 @@ def read_score_number(lines, min_height: float = 0.0) -> tuple[int | None, float
         digits = _digits(line.text)
         if digits is None or not SCORE_NUMBER.match(digits):
             continue
-        if line.confidence < 0.4:
+        if line.confidence < SCORE_MIN_CONFIDENCE:
             continue
         height = line.box[3] - line.box[1]
         if height < min_height:
