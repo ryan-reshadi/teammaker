@@ -244,6 +244,11 @@ export function ShareDialog({
                   {member.name}
                   {member.isYou ? ' (you)' : ''}
                 </span>
+                {member.email && (
+                  <span className="member-email" title={member.email}>
+                    {member.email}
+                  </span>
+                )}
                 {member.role === 'owner' ? (
                   <span className="chip">Owner</span>
                 ) : (

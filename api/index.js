@@ -285,6 +285,462 @@ function replay(events, roster, kFactor, legacyK = kFactor) {
   return { elos, outcomes };
 }
 
+// src/shared/profile.ts
+var RECENT_LIMIT = 25;
+var FORM_LIMIT = 10;
+var DUO_MIN_MATCHES = 3;
+var MOST_TEAMMATES = 3;
+var MOST_RIVALS = 3;
+var PROFILE_BASELINE_VERSION = 1;
+function emptyProfileBaseline() {
+  return {
+    version: PROFILE_BASELINE_VERSION,
+    matches: 0,
+    wins: 0,
+    damage: 0,
+    share: 0,
+    peak: null,
+    low: null,
+    lastElo: null,
+    lastAt: null,
+    streak: 0,
+    openingStreak: 0,
+    longestWin: 0,
+    longestLoss: 0,
+    bestWin: null,
+    worstLoss: null,
+    form: [],
+    teammates: {},
+    rivals: {},
+    foldedEvents: 0
+  };
+}
+var finite = (value, fallback = 0) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+var readMark = (value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return null;
+  const record = value;
+  if (typeof record.eventId !== "string" || typeof record.label !== "string" || typeof record.delta !== "number" || typeof record.at !== "number")
+    return null;
+  return {
+    eventId: record.eventId,
+    at: finite(record.at),
+    label: record.label,
+    delta: finite(record.delta),
+    eloBefore: finite(record.eloBefore),
+    eloAfter: finite(record.eloAfter)
+  };
+};
+var readTallies = (value, read) => {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return {};
+  const out = {};
+  for (const [id, entry] of Object.entries(value)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      continue;
+    const tally = read(entry);
+    if (tally)
+      out[id] = tally;
+  }
+  return out;
+};
+var readTeammate = (record) => {
+  if (typeof record.name !== "string")
+    return null;
+  return {
+    name: record.name,
+    matches: Math.max(0, finite(record.matches)),
+    wins: Math.max(0, finite(record.wins)),
+    lastAt: Math.max(0, finite(record.lastAt))
+  };
+};
+var readRival = (record) => {
+  if (typeof record.name !== "string")
+    return null;
+  return {
+    name: record.name,
+    matches: Math.max(0, finite(record.matches)),
+    winsFor: Math.max(0, finite(record.winsFor)),
+    winsAgainst: Math.max(0, finite(record.winsAgainst)),
+    duels: Math.max(0, finite(record.duels)),
+    duelWins: Math.max(0, finite(record.duelWins)),
+    damageFor: Math.max(0, finite(record.damageFor)),
+    damageAgainst: Math.max(0, finite(record.damageAgainst)),
+    lastAt: Math.max(0, finite(record.lastAt))
+  };
+};
+function normalizeBaseline(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return null;
+  const record = value;
+  if (record.version !== PROFILE_BASELINE_VERSION)
+    return null;
+  const form = Array.isArray(record.form) ? record.form.filter((entry) => entry === "W" || entry === "L") : [];
+  return {
+    version: PROFILE_BASELINE_VERSION,
+    matches: Math.max(0, finite(record.matches)),
+    wins: Math.max(0, finite(record.wins)),
+    damage: Math.max(0, finite(record.damage)),
+    share: Math.max(0, finite(record.share)),
+    peak: typeof record.peak === "number" ? record.peak : null,
+    low: typeof record.low === "number" ? record.low : null,
+    lastElo: typeof record.lastElo === "number" ? record.lastElo : null,
+    lastAt: typeof record.lastAt === "number" ? record.lastAt : null,
+    streak: finite(record.streak),
+    openingStreak: finite(record.openingStreak),
+    longestWin: Math.max(0, finite(record.longestWin)),
+    longestLoss: Math.max(0, finite(record.longestLoss)),
+    bestWin: readMark(record.bestWin),
+    worstLoss: readMark(record.worstLoss),
+    form: form.slice(-FORM_LIMIT),
+    teammates: readTallies(record.teammates, readTeammate),
+    rivals: readTallies(record.rivals, readRival),
+    foldedEvents: Math.max(0, finite(record.foldedEvents))
+  };
+}
+var copyBaseline = (baseline) => ({
+  ...baseline,
+  form: [...baseline.form],
+  teammates: Object.fromEntries(Object.entries(baseline.teammates).map(([id, tally]) => [id, { ...tally }])),
+  rivals: Object.fromEntries(Object.entries(baseline.rivals).map(([id, tally]) => [id, { ...tally }]))
+});
+var maxOrNull = (a, b) => a === null ? b : b === null ? a : Math.max(a, b);
+var minOrNull = (a, b) => a === null ? b : b === null ? a : Math.min(a, b);
+var findPlayer = (event, playerId) => {
+  for (let teamIndex = 0;teamIndex < event.teams.length; teamIndex += 1) {
+    const team = event.teams[teamIndex];
+    if (!team)
+      continue;
+    for (const player of team.players)
+      if (player.tracked && player.id === playerId)
+        return { teamIndex, player };
+  }
+  return null;
+};
+function accumulate(playerId, events, seed) {
+  const baseline = seed ? copyBaseline(seed) : emptyProfileBaseline();
+  const series = [];
+  const recent = [];
+  if (baseline.lastElo !== null)
+    series.push({ at: baseline.lastAt ?? 0, elo: baseline.lastElo });
+  let started = baseline.lastElo !== null;
+  const recordElo = (at, before, after) => {
+    if (!started) {
+      series.push({ at, elo: before });
+      baseline.peak = baseline.peak === null ? before : Math.max(baseline.peak, before);
+      baseline.low = baseline.low === null ? before : Math.min(baseline.low, before);
+      started = true;
+    }
+    baseline.peak = baseline.peak === null ? before : Math.max(baseline.peak, before, after);
+    baseline.low = baseline.low === null ? before : Math.min(baseline.low, before, after);
+    baseline.lastElo = after;
+    baseline.lastAt = at;
+    series.push({ at, elo: after });
+  };
+  const ordered = [...events].sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  for (const event of ordered) {
+    if (event.kind === "adjust") {
+      if (event.playerId !== playerId)
+        continue;
+      recordElo(event.createdAt, event.eloBefore, event.eloAfter);
+      recent.push({
+        id: event.id,
+        at: event.createdAt,
+        kind: "adjust",
+        label: event.reason || "Manual rating",
+        delta: event.delta,
+        eloBefore: event.eloBefore,
+        eloAfter: event.eloAfter
+      });
+      continue;
+    }
+    const found = findPlayer(event, playerId);
+    if (!found)
+      continue;
+    const { teamIndex, player } = found;
+    const won = teamIndex === event.winner;
+    const lobbyDamage = event.teams.reduce((sum, team) => sum + team.players.reduce((teamSum, entry) => teamSum + entry.damage, 0), 0);
+    baseline.matches += 1;
+    if (won)
+      baseline.wins += 1;
+    baseline.damage += player.damage;
+    if (lobbyDamage > 0)
+      baseline.share += player.damage / lobbyDamage;
+    baseline.streak = won ? baseline.streak > 0 ? baseline.streak + 1 : 1 : baseline.streak < 0 ? baseline.streak - 1 : -1;
+    if (baseline.matches === 1)
+      baseline.openingStreak = baseline.streak;
+    if (baseline.streak > 0)
+      baseline.longestWin = Math.max(baseline.longestWin, baseline.streak);
+    else
+      baseline.longestLoss = Math.max(baseline.longestLoss, -baseline.streak);
+    baseline.form.push(won ? "W" : "L");
+    if (baseline.form.length > FORM_LIMIT)
+      baseline.form.splice(0, baseline.form.length - FORM_LIMIT);
+    const mark = {
+      eventId: event.id,
+      at: event.createdAt,
+      label: event.label || "Match",
+      delta: player.delta,
+      eloBefore: player.eloBefore,
+      eloAfter: player.eloAfter
+    };
+    if (won && (!baseline.bestWin || mark.delta > baseline.bestWin.delta))
+      baseline.bestWin = mark;
+    if (!won && (!baseline.worstLoss || mark.delta < baseline.worstLoss.delta))
+      baseline.worstLoss = mark;
+    event.teams.forEach((team, index) => {
+      for (const other of team.players) {
+        if (!other.tracked || !other.id || other.id === playerId)
+          continue;
+        if (index === teamIndex) {
+          const tally = baseline.teammates[other.id] ?? {
+            name: other.name,
+            matches: 0,
+            wins: 0,
+            lastAt: 0
+          };
+          tally.name = other.name;
+          tally.matches += 1;
+          if (won)
+            tally.wins += 1;
+          tally.lastAt = Math.max(tally.lastAt, event.createdAt);
+          baseline.teammates[other.id] = tally;
+          continue;
+        }
+        const tally = baseline.rivals[other.id] ?? {
+          name: other.name,
+          matches: 0,
+          winsFor: 0,
+          winsAgainst: 0,
+          duels: 0,
+          duelWins: 0,
+          damageFor: 0,
+          damageAgainst: 0,
+          lastAt: 0
+        };
+        tally.name = other.name;
+        tally.matches += 1;
+        if (won)
+          tally.winsFor += 1;
+        else
+          tally.winsAgainst += 1;
+        if (event.teams.length === 2) {
+          tally.duels += 1;
+          if (won)
+            tally.duelWins += 1;
+        }
+        tally.damageFor += player.damage;
+        tally.damageAgainst += other.damage;
+        tally.lastAt = Math.max(tally.lastAt, event.createdAt);
+        baseline.rivals[other.id] = tally;
+      }
+    });
+    recordElo(event.createdAt, player.eloBefore, player.eloAfter);
+    recent.push({
+      id: event.id,
+      at: event.createdAt,
+      kind: "match",
+      label: event.label || "Match",
+      won,
+      damage: player.damage,
+      delta: player.delta,
+      eloBefore: player.eloBefore,
+      eloAfter: player.eloAfter,
+      teams: event.teams.length,
+      teamSize: event.teams[teamIndex]?.players.length ?? 0
+    });
+  }
+  return { baseline, series, recent };
+}
+function sliceProfile(events, playerId) {
+  return accumulate(playerId, events, null).baseline;
+}
+var mergeTallies = (before, after, merge) => {
+  const merged = {};
+  for (const [id, tally] of Object.entries(before))
+    merged[id] = { ...tally };
+  for (const [id, tally] of Object.entries(after)) {
+    const previous = merged[id];
+    merged[id] = previous ? merge(previous, tally) : { ...tally };
+  }
+  return merged;
+};
+var laterName = (previous, next) => next.trim() ? next : previous;
+function mergeBaseline(existing, slice) {
+  const before = existing ? copyBaseline(existing) : emptyProfileBaseline();
+  const next = copyBaseline(slice);
+  const continuingWin = before.streak > 0 && next.openingStreak > 0 ? before.streak + next.openingStreak : 0;
+  const continuingLoss = before.streak < 0 && next.openingStreak < 0 ? -before.streak - next.openingStreak : 0;
+  const streak = next.matches === 0 ? before.streak : before.matches === 0 ? next.streak : continuingWin > 0 || continuingLoss > 0 ? continuingWin > 0 ? continuingWin : -continuingLoss : next.streak;
+  return {
+    version: PROFILE_BASELINE_VERSION,
+    matches: before.matches + next.matches,
+    wins: before.wins + next.wins,
+    damage: before.damage + next.damage,
+    share: before.share + next.share,
+    peak: maxOrNull(before.peak, next.peak),
+    low: minOrNull(before.low, next.low),
+    lastElo: next.lastElo ?? before.lastElo,
+    lastAt: next.lastAt ?? before.lastAt,
+    streak,
+    openingStreak: before.matches === 0 ? next.openingStreak : before.openingStreak,
+    longestWin: Math.max(before.longestWin, next.longestWin, continuingWin),
+    longestLoss: Math.max(before.longestLoss, next.longestLoss, continuingLoss),
+    bestWin: !before.bestWin ? next.bestWin : !next.bestWin || before.bestWin.delta >= next.bestWin.delta ? before.bestWin : next.bestWin,
+    worstLoss: !before.worstLoss ? next.worstLoss : !next.worstLoss || before.worstLoss.delta <= next.worstLoss.delta ? before.worstLoss : next.worstLoss,
+    form: [...before.form, ...next.form].slice(-FORM_LIMIT),
+    teammates: mergeTallies(before.teammates, next.teammates, (previous, entry) => ({
+      name: laterName(previous.name, entry.name),
+      matches: previous.matches + entry.matches,
+      wins: previous.wins + entry.wins,
+      lastAt: Math.max(previous.lastAt, entry.lastAt)
+    })),
+    rivals: mergeTallies(before.rivals, next.rivals, (previous, entry) => ({
+      name: laterName(previous.name, entry.name),
+      matches: previous.matches + entry.matches,
+      winsFor: previous.winsFor + entry.winsFor,
+      winsAgainst: previous.winsAgainst + entry.winsAgainst,
+      duels: previous.duels + entry.duels,
+      duelWins: previous.duelWins + entry.duelWins,
+      damageFor: previous.damageFor + entry.damageFor,
+      damageAgainst: previous.damageAgainst + entry.damageAgainst,
+      lastAt: Math.max(previous.lastAt, entry.lastAt)
+    })),
+    foldedEvents: before.foldedEvents + next.foldedEvents
+  };
+}
+var percent = (wins, matches) => matches > 0 ? wins / matches : 0;
+function deriveProfile(input) {
+  const accumulated = accumulate(input.playerId, input.events, normalizeBaseline(input.baseline ?? null));
+  const baseline = accumulated.baseline;
+  const matches = baseline.matches;
+  const wins = baseline.wins;
+  const currentElo = input.currentElo;
+  const peakElo = baseline.peak === null ? currentElo : Math.max(baseline.peak, currentElo);
+  const lowElo = baseline.low === null ? currentElo : Math.min(baseline.low, currentElo);
+  const series = accumulated.series;
+  const last = series[series.length - 1];
+  if (!last)
+    series.push({ at: baseline.lastAt ?? 0, elo: currentElo });
+  else if (last.elo !== currentElo)
+    series.push({ at: Math.max(last.at, baseline.lastAt ?? 0), elo: currentElo });
+  const roster = input.rosterIds ? new Set(input.rosterIds) : null;
+  const active = (id) => roster ? roster.has(id) : true;
+  const teammates = Object.entries(baseline.teammates).map(([playerId, tally]) => ({
+    playerId,
+    name: tally.name,
+    matches: tally.matches,
+    wins: tally.wins,
+    winRate: percent(tally.wins, tally.matches),
+    lastAt: tally.lastAt,
+    active: active(playerId)
+  })).sort((a, b) => b.matches - a.matches || b.wins - a.wins || a.name.localeCompare(b.name));
+  const teammatePool = roster ? teammates.filter((entry) => entry.active) : teammates;
+  const leastCommon = teammatePool.length > 1 ? [...teammatePool].sort((a, b) => a.matches - b.matches || a.wins - b.wins || a.name.localeCompare(b.name))[0] ?? null : null;
+  const bestDuo = teammatePool.filter((entry) => entry.matches >= DUO_MIN_MATCHES).sort((a, b) => b.winRate - a.winRate || b.matches - a.matches || a.name.localeCompare(b.name))[0] ?? null;
+  const rivals = Object.entries(baseline.rivals).map(([playerId, tally]) => ({
+    playerId,
+    name: tally.name,
+    matches: tally.matches,
+    winsFor: tally.winsFor,
+    winsAgainst: tally.winsAgainst,
+    duels: tally.duels,
+    duelWins: tally.duelWins,
+    damageFor: tally.damageFor,
+    damageAgainst: tally.damageAgainst,
+    lastAt: tally.lastAt,
+    active: active(playerId)
+  })).sort((a, b) => b.matches - a.matches || b.winsAgainst - a.winsAgainst || a.name.localeCompare(b.name));
+  const rivalPool = roster ? rivals.filter((entry) => entry.active) : rivals;
+  const toughest = [...rivalPool].sort((a, b) => b.winsAgainst - a.winsAgainst || b.matches - a.matches || a.name.localeCompare(b.name))[0] ?? null;
+  const favourite = [...rivalPool].sort((a, b) => b.winsFor - a.winsFor || b.matches - a.matches || a.name.localeCompare(b.name))[0] ?? null;
+  const recent = [...accumulated.recent].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).slice(0, input.recentLimit ?? RECENT_LIMIT);
+  return {
+    stats: {
+      matches,
+      wins,
+      losses: Math.max(0, matches - wins),
+      winRate: percent(wins, matches),
+      streak: baseline.streak,
+      longestWin: baseline.longestWin,
+      longestLoss: baseline.longestLoss,
+      form: baseline.form.slice(-FORM_LIMIT),
+      currentElo,
+      peakElo,
+      lowElo,
+      avgDamage: matches > 0 ? baseline.damage / matches : 0,
+      avgShare: matches > 0 ? baseline.share / matches : 0,
+      bestWin: baseline.bestWin,
+      worstLoss: baseline.worstLoss
+    },
+    eloSeries: series,
+    recent,
+    teammates: {
+      mostCommon: teammates.slice(0, MOST_TEAMMATES),
+      leastCommon,
+      bestDuo
+    },
+    rivals: {
+      biggest: rivals[0] ?? null,
+      toughest,
+      favourite,
+      top: rivals.slice(0, MOST_RIVALS)
+    },
+    coverage: {
+      logMatches: input.events.reduce((total, event) => event.kind === "match" ? total + 1 : total, 0),
+      foldedEvents: baseline.foldedEvents,
+      squashedRemoved: input.squashed?.removed ?? 0,
+      squashedAt: input.squashed?.at ?? null
+    }
+  };
+}
+function viewsFromOutcomes(events, outcomes) {
+  return events.map((event) => {
+    const outcome = outcomes.get(event.id);
+    if (event.kind === "adjust") {
+      const result = outcome?.kind === "adjust" ? outcome.result : null;
+      return {
+        id: event.id,
+        kind: "adjust",
+        position: event.position,
+        createdAt: event.createdAt,
+        updatedAt: event.updatedAt,
+        playerId: event.payload.playerId,
+        name: "",
+        reason: event.payload.reason,
+        eloBefore: result?.eloBefore ?? event.payload.elo,
+        eloAfter: result?.eloAfter ?? event.payload.elo,
+        delta: result === null ? 0 : result.eloAfter - result.eloBefore
+      };
+    }
+    const match = outcome?.kind === "match" ? outcome.result : null;
+    return {
+      id: event.id,
+      kind: "match",
+      position: event.position,
+      createdAt: event.createdAt,
+      updatedAt: event.updatedAt,
+      label: event.payload.label,
+      winner: event.payload.winner,
+      teams: event.payload.teams.map((team, teamIndex) => ({
+        players: team.players.map((player, slot) => {
+          const result = match?.teams[teamIndex]?.players[slot];
+          return {
+            id: player.tracked ? player.id : null,
+            name: result?.name ?? player.name,
+            damage: player.damage,
+            tracked: player.tracked,
+            elo: result?.elo ?? 0,
+            eloBefore: result?.eloBefore ?? 0,
+            eloAfter: result?.eloAfter ?? 0,
+            delta: result?.delta ?? 0
+          };
+        })
+      }))
+    };
+  });
+}
+
 // src/shared/roles.ts
 var ROLES = [
   {
@@ -394,6 +850,7 @@ var schema = [
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
     owner_name TEXT NOT NULL DEFAULT '',
+    owner_email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     k_factor INTEGER NOT NULL DEFAULT 32,
     rev INTEGER NOT NULL DEFAULT 0,
@@ -407,6 +864,7 @@ var schema = [
     user_sub TEXT NOT NULL,
     role TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_sub)
@@ -535,6 +993,13 @@ var schema = [
     group_id TEXT PRIMARY KEY,
     removed INTEGER NOT NULL,
     squashed_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS group_player_profiles (
+    group_id TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    stats TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, player_id)
   )`
 ];
 var REQUIRED_TABLES = [
@@ -552,13 +1017,16 @@ var REQUIRED_TABLES = [
   "group_player_emails",
   "group_player_requests",
   "group_rating_meta",
-  "group_squashes"
+  "group_squashes",
+  "group_player_profiles"
 ];
 var TAG_COLUMN = `ALTER TABLE players ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`;
 var USERNAME_COLUMN = `ALTER TABLE players ADD COLUMN username TEXT NOT NULL DEFAULT ''`;
 var ELO_COLUMN = `ALTER TABLE players ADD COLUMN elo INTEGER NOT NULL DEFAULT 0`;
 var BASE_ELO_COLUMN = `ALTER TABLE players ADD COLUMN base_elo INTEGER NOT NULL DEFAULT 0`;
 var DELETED_AT_COLUMN = `ALTER TABLE players ADD COLUMN deleted_at INTEGER`;
+var OWNER_EMAIL_COLUMN = `ALTER TABLE groups ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''`;
+var MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT NULL DEFAULT ''`;
 var GROUP_COLUMNS = [
   ["players", "group_id TEXT"],
   ["rating_events", "group_id TEXT"],
@@ -568,6 +1036,10 @@ var GROUP_COLUMNS = [
 ];
 var TABLES = `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${REQUIRED_TABLES.map((table) => `'${table}'`).join(", ")})`;
 var COLUMNS = "SELECT name FROM pragma_table_info('players')";
+var hasColumn = async (db, table, column) => {
+  const info = await db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all();
+  return info.results.some((entry) => entry.name === column);
+};
 var ensureColumns = async (db) => {
   const columns = await db.prepare(COLUMNS).all();
   const names = new Set(columns.results.map((column) => column.name));
@@ -587,6 +1059,13 @@ var ensureColumns = async (db) => {
   if (!names.has("elo") || !names.has("base_elo")) {
     await db.prepare("UPDATE players SET elo = skill * 100, base_elo = skill * 100 WHERE elo = 0").run();
   }
+  const emails = [];
+  if (!await hasColumn(db, "groups", "owner_email"))
+    emails.push(db.prepare(OWNER_EMAIL_COLUMN));
+  if (!await hasColumn(db, "group_members", "email"))
+    emails.push(db.prepare(MEMBER_EMAIL_COLUMN));
+  if (emails.length > 0)
+    await db.batch(emails);
   await ensureGroupColumns(db);
 };
 var ensureGroupColumns = async (db) => {
@@ -759,7 +1238,7 @@ async function roleFor(db, groupId, sub) {
   return row.role === "editor" || row.role === "viewer" ? row.role : null;
 }
 async function loadGroupDetail(db, groupId, sub) {
-  const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.name, g.k_factor, g.rev,
+  const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
@@ -772,12 +1251,14 @@ async function loadGroupDetail(db, groupId, sub) {
   const role = row.owner_sub === sub ? "owner" : row.role;
   if (!isGroupRole(role))
     return null;
-  const members = await db.prepare(`SELECT user_sub, role, display_name, created_at FROM group_members
+  const shareEmails = role === "owner";
+  const members = await db.prepare(`SELECT user_sub, role, display_name, email, created_at FROM group_members
        WHERE group_id = ? ORDER BY created_at ASC, user_sub ASC`).bind(groupId).all();
   const list = [
     {
       id: row.owner_sub,
       name: row.owner_name || "Owner",
+      ...shareEmails ? { email: row.owner_email || undefined } : {},
       role: "owner",
       isYou: row.owner_sub === sub,
       joinedAt: row.created_at
@@ -785,6 +1266,7 @@ async function loadGroupDetail(db, groupId, sub) {
     ...members.results.map((member) => ({
       id: member.user_sub,
       name: member.display_name || "Member",
+      ...shareEmails ? { email: member.email || undefined } : {},
       role: member.role === "editor" ? "editor" : "viewer",
       isYou: member.user_sub === sub,
       joinedAt: member.created_at
@@ -805,7 +1287,7 @@ async function loadGroupDetail(db, groupId, sub) {
   };
 }
 async function listGroups(db, sub) {
-  const rows = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.name, g.k_factor, g.rev,
+  const rows = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
@@ -836,8 +1318,8 @@ var bumpRev = (db, groupId, at = Date.now()) => db.prepare("UPDATE groups SET re
 async function createGroup(db, user, name) {
   const now = Date.now();
   const id = crypto.randomUUID();
-  await db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, name, k_factor, rev, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, user.name ?? "", name, DEFAULT_K_FACTOR, now, now).run();
+  await db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, user.name ?? "", readEmail(user.email) ?? "", name, DEFAULT_K_FACTOR, now, now).run();
   return {
     id,
     name,
@@ -895,9 +1377,9 @@ async function ensureGroupForUser(db, user) {
     } catch {}
   }
   const statements = [
-    db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, name, k_factor, rev, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-         ON CONFLICT(id) DO NOTHING`).bind(groupId, user.sub, user.name ?? "", "My roster", kFactor, now, now)
+    db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(id) DO NOTHING`).bind(groupId, user.sub, user.name ?? "", readEmail(user.email) ?? "", "My roster", kFactor, now, now)
   ];
   let sort = 0;
   for (const roleId of ROLE_IDS) {
@@ -980,6 +1462,95 @@ function groupGuard(authenticate) {
   };
 }
 
+// src/worker/profiles.ts
+var readTags = (value, allowed) => {
+  if (!value)
+    return [];
+  try {
+    return normalizeTags(JSON.parse(value), allowed);
+  } catch {
+    return [];
+  }
+};
+async function loadProfileBaseline(db, groupId, playerId) {
+  const row = await db.prepare("SELECT stats FROM group_player_profiles WHERE group_id = ? AND player_id = ?").bind(groupId, playerId).first();
+  if (!row)
+    return null;
+  try {
+    return normalizeBaseline(JSON.parse(row.stats));
+  } catch {
+    return null;
+  }
+}
+async function loadPlayerProfile(db, groupId, playerId, events, squashed) {
+  const player = await db.prepare("SELECT id, name, username, elo, tags, created_at, deleted_at FROM players WHERE id = ? AND group_id = ?").bind(playerId, groupId).first();
+  if (!player)
+    return null;
+  const [tags, emails, roster, baseline] = await Promise.all([
+    loadTags(db, groupId),
+    db.prepare("SELECT email FROM group_player_emails WHERE group_id = ? AND player_id = ? ORDER BY email ASC").bind(groupId, playerId).all(),
+    db.prepare("SELECT id FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).all(),
+    loadProfileBaseline(db, groupId, playerId)
+  ]);
+  const allowed = tags.map((tag) => tag.id);
+  return {
+    player: {
+      id: player.id,
+      name: player.name,
+      username: player.username ?? "",
+      elo: player.elo,
+      skill: skillFromElo(player.elo),
+      tags: readTags(player.tags, allowed),
+      emails: emails.results.map((row) => row.email),
+      archived: Boolean(player.deleted_at),
+      joinedAt: player.created_at
+    },
+    tags,
+    ...deriveProfile({
+      playerId,
+      events,
+      baseline,
+      currentElo: player.elo,
+      rosterIds: roster.results.map((row) => row.id),
+      squashed
+    })
+  };
+}
+async function foldProfileBaselines(db, groupId, events, at) {
+  if (events.length === 0)
+    return [];
+  const existing = await db.prepare("SELECT player_id, stats FROM group_player_profiles WHERE group_id = ?").bind(groupId).all();
+  const known = new Map;
+  for (const row of existing.results) {
+    try {
+      known.set(row.player_id, normalizeBaseline(JSON.parse(row.stats)));
+    } catch {
+      known.set(row.player_id, null);
+    }
+  }
+  const ids = new Set;
+  for (const event of events) {
+    if (event.kind === "adjust") {
+      ids.add(event.playerId);
+      continue;
+    }
+    for (const team of event.teams)
+      for (const player of team.players)
+        if (player.tracked && player.id)
+          ids.add(player.id);
+  }
+  const statements = [];
+  for (const id of ids) {
+    const slice = sliceProfile(events, id);
+    slice.foldedEvents = events.length;
+    statements.push(db.prepare(`INSERT INTO group_player_profiles (group_id, player_id, stats, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(group_id, player_id)
+           DO UPDATE SET stats = excluded.stats, updated_at = excluded.updated_at`).bind(groupId, id, JSON.stringify(mergeBaseline(known.get(id) ?? null, slice)), at));
+  }
+  return statements;
+}
+
 // src/worker/app.ts
 var ROSTER_LIMIT = 200;
 var MAX_BATCH = 50;
@@ -1002,7 +1573,7 @@ var readUsername = (value) => {
 };
 var readSkill = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
 var readElo = (value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 1000 ? value : null;
-var readTags = (value, allowed) => {
+var readTags2 = (value, allowed) => {
   if (value === undefined)
     return [];
   if (!Array.isArray(value) || value.length > MAX_TAGS)
@@ -1077,7 +1648,7 @@ function readDrafts(body, allowedTags) {
     const name = readName(entry.name);
     const username = entry.username === undefined ? "" : readUsername(entry.username);
     const skill = readSkill(entry.skill);
-    const tags = readTags(entry.tags, allowedTags);
+    const tags = readTags2(entry.tags, allowedTags);
     if (!name || username === null || skill === null || !tags)
       return null;
     drafts.push({ name, username, skill, tags });
@@ -1373,7 +1944,8 @@ async function compactLog(db, groupId, keep = SQUASH_KEEP) {
     name: player.name,
     baseElo: player.base_elo
   }));
-  const { elos } = replay(events.slice(0, cut), roster, kFactor, legacyK);
+  const prefix = events.slice(0, cut);
+  const { elos, outcomes } = replay(prefix, roster, kFactor, legacyK);
   const oldest = `(SELECT id FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC LIMIT ${cut})`;
   const statements = [];
   for (const player of players.results) {
@@ -1382,7 +1954,7 @@ async function compactLog(db, groupId, keep = SQUASH_KEEP) {
       continue;
     statements.push(db.prepare("UPDATE players SET base_elo = ? WHERE id = ? AND group_id = ?").bind(anchor, player.id, groupId));
   }
-  statements.push(db.prepare(`DELETE FROM rating_results WHERE group_id = ? AND event_id IN ${oldest}`).bind(groupId, groupId), db.prepare(`DELETE FROM rating_events WHERE id IN ${oldest}`).bind(groupId), db.prepare("INSERT INTO group_squashes (group_id, removed, squashed_at) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET removed = group_squashes.removed + excluded.removed, squashed_at = excluded.squashed_at").bind(groupId, cut, Date.now()), bumpRev(db, groupId));
+  statements.push(...await foldProfileBaselines(db, groupId, viewsFromOutcomes(prefix, outcomes), Date.now()), db.prepare(`DELETE FROM rating_results WHERE group_id = ? AND event_id IN ${oldest}`).bind(groupId, groupId), db.prepare(`DELETE FROM rating_events WHERE id IN ${oldest}`).bind(groupId), db.prepare("INSERT INTO group_squashes (group_id, removed, squashed_at) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET removed = group_squashes.removed + excluded.removed, squashed_at = excluded.squashed_at").bind(groupId, cut, Date.now()), bumpRev(db, groupId));
   await db.batch(statements);
   return { removed: cut, kept: events.length - cut };
 }
@@ -1507,9 +2079,19 @@ function createApp(authenticate = currentUser) {
   app.get("/api/groups", async (c) => {
     const db = c.get("db");
     const user = c.get("user");
-    await ensureGroupForUser(db, { sub: user.sub, name: user.name });
+    await ensureGroupForUser(db, {
+      sub: user.sub,
+      name: user.name,
+      email: user.email
+    });
     if (user.name)
       await db.prepare("UPDATE group_members SET display_name = ?, updated_at = ? WHERE user_sub = ? AND display_name <> ?").bind(user.name, Date.now(), user.sub, user.name).run();
+    const email = readEmail(user.email);
+    if (email)
+      await db.batch([
+        db.prepare("UPDATE group_members SET email = ?, updated_at = ? WHERE user_sub = ? AND email <> ?").bind(email, Date.now(), user.sub, email),
+        db.prepare("UPDATE groups SET owner_email = ? WHERE owner_sub = ? AND owner_email <> ?").bind(email, user.sub, email)
+      ]);
     return c.json({ groups: await listGroups(db, user.sub) });
   });
   app.post("/api/groups", async (c) => {
@@ -1521,7 +2103,9 @@ function createApp(authenticate = currentUser) {
     const user = c.get("user");
     if (await countOwnedGroups(db, user.sub) >= MAX_GROUPS)
       return c.json({ error: `You can own up to ${MAX_GROUPS} groups.` }, 400);
-    return c.json({ group: await createGroup(db, { sub: user.sub, name: user.name }, name) }, 201);
+    return c.json({
+      group: await createGroup(db, { sub: user.sub, name: user.name, email: user.email }, name)
+    }, 201);
   });
   app.get("/api/groups/:groupId", async (c) => {
     const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub);
@@ -1750,9 +2334,9 @@ function createApp(authenticate = currentUser) {
       const members = await db.prepare("SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?").bind(invite.groupId).first();
       if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
         return c.json({ error: "That group is full." }, 400);
-      statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, user.name ?? "", now, now));
+      statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, user.name ?? "", readEmail(user.email) ?? "", now, now));
     }
     let requestId = null;
     if (draft) {
@@ -1998,7 +2582,7 @@ function createApp(authenticate = currentUser) {
       }
     }
     if ("tags" in patch) {
-      const tags = readTags(patch.tags, allowed);
+      const tags = readTags2(patch.tags, allowed);
       if (!tags)
         return c.json({ error: "Those tags are not in this group." }, 400);
       sets.push("tags = ?");
@@ -2041,6 +2625,13 @@ function createApp(authenticate = currentUser) {
       bumpRev(db, groupId, now)
     ]);
     return c.json({ ok: true });
+  });
+  app.get("/api/groups/:groupId/players/:playerId/profile", async (c) => {
+    const db = c.get("db");
+    const groupId = c.get("groupId");
+    const squash = await db.prepare("SELECT removed, squashed_at FROM group_squashes WHERE group_id = ?").bind(groupId).first();
+    const profile = await loadPlayerProfile(db, groupId, c.req.param("playerId"), await matchViews(db, groupId), squash ? { removed: squash.removed, at: squash.squashed_at } : null);
+    return profile ? c.json({ profile }) : c.json({ error: "Player not found." }, 404);
   });
   app.post("/api/groups/:groupId/players/:playerId/elo", async (c) => {
     const body = await c.req.json().catch(() => null);

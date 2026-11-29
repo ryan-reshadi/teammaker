@@ -25,6 +25,7 @@ const schema = [
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
     owner_name TEXT NOT NULL DEFAULT '',
+    owner_email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     k_factor INTEGER NOT NULL DEFAULT 32,
     rev INTEGER NOT NULL DEFAULT 0,
@@ -38,6 +39,7 @@ const schema = [
     user_sub TEXT NOT NULL,
     role TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_sub)
@@ -222,6 +224,10 @@ const BASE_ELO_COLUMN = `ALTER TABLE players ADD COLUMN base_elo INTEGER NOT NUL
 // replay, so nobody else's history shifts. NULL means the player is on the
 // roster.
 const DELETED_AT_COLUMN = `ALTER TABLE players ADD COLUMN deleted_at INTEGER`
+// Account emails on the share list, added after the first groups existed; an
+// empty string means the account has none to show.
+const OWNER_EMAIL_COLUMN = `ALTER TABLE groups ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''`
+const MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT NULL DEFAULT ''`
 
 const GROUP_COLUMNS = [
   ['players', 'group_id TEXT'],
@@ -237,6 +243,17 @@ const TABLES = `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN 
 // A table-valued function rather than `PRAGMA table_info`: it is an ordinary
 // SELECT, so it stays valid on hosts that only proxy plain queries.
 const COLUMNS = "SELECT name FROM pragma_table_info('players')"
+
+const hasColumn = async (
+  db: Database,
+  table: string,
+  column: string,
+): Promise<boolean> => {
+  const info = await db
+    .prepare(`SELECT name FROM pragma_table_info('${table}')`)
+    .all<{ name: string }>()
+  return info.results.some((entry) => entry.name === column)
+}
 
 /**
  * Workspaces created before role tags or elo existed need the columns added
@@ -260,6 +277,12 @@ const ensureColumns = async (db: Database): Promise<void> => {
       )
       .run()
   }
+  const emails: Statement[] = []
+  if (!(await hasColumn(db, 'groups', 'owner_email')))
+    emails.push(db.prepare(OWNER_EMAIL_COLUMN))
+  if (!(await hasColumn(db, 'group_members', 'email')))
+    emails.push(db.prepare(MEMBER_EMAIL_COLUMN))
+  if (emails.length > 0) await db.batch(emails)
   await ensureGroupColumns(db)
 }
 

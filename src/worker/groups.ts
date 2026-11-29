@@ -26,6 +26,7 @@ export type GroupRow = {
   id: string
   owner_sub: string
   owner_name: string
+  owner_email?: string
   name: string
   k_factor: number
   rev: number
@@ -47,6 +48,7 @@ export type MemberRow = {
   user_sub: string
   role: string
   display_name: string
+  email?: string | null
   created_at: number
 }
 
@@ -141,7 +143,7 @@ export async function loadGroupDetail(
 ): Promise<GroupDetail | null> {
   const row = await db
     .prepare(
-      `SELECT g.id, g.owner_sub, g.owner_name, g.name, g.k_factor, g.rev,
+      `SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
@@ -155,10 +157,12 @@ export async function loadGroupDetail(
   if (!row) return null
   const role = row.owner_sub === sub ? 'owner' : row.role
   if (!isGroupRole(role)) return null
+  // Account emails are personal, so only the owner's share view receives them.
+  const shareEmails = role === 'owner'
 
   const members = await db
     .prepare(
-      `SELECT user_sub, role, display_name, created_at FROM group_members
+      `SELECT user_sub, role, display_name, email, created_at FROM group_members
        WHERE group_id = ? ORDER BY created_at ASC, user_sub ASC`,
     )
     .bind(groupId)
@@ -167,6 +171,7 @@ export async function loadGroupDetail(
     {
       id: row.owner_sub,
       name: row.owner_name || 'Owner',
+      ...(shareEmails ? { email: row.owner_email || undefined } : {}),
       role: 'owner',
       isYou: row.owner_sub === sub,
       joinedAt: row.created_at,
@@ -175,6 +180,7 @@ export async function loadGroupDetail(
       (member): GroupMember => ({
         id: member.user_sub,
         name: member.display_name || 'Member',
+        ...(shareEmails ? { email: member.email || undefined } : {}),
         role: member.role === 'editor' ? 'editor' : 'viewer',
         isYou: member.user_sub === sub,
         joinedAt: member.created_at,
@@ -203,7 +209,7 @@ export async function listGroups(
 ): Promise<GroupSummary[]> {
   const rows = await db
     .prepare(
-      `SELECT g.id, g.owner_sub, g.owner_name, g.name, g.k_factor, g.rev,
+      `SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
@@ -245,17 +251,26 @@ export const bumpRev = (
 
 export async function createGroup(
   db: Database,
-  user: { sub: string; name?: string },
+  user: { sub: string; name?: string; email?: string },
   name: string,
 ): Promise<GroupSummary> {
   const now = Date.now()
   const id = crypto.randomUUID()
   await db
     .prepare(
-      `INSERT INTO groups (id, owner_sub, owner_name, name, k_factor, rev, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     )
-    .bind(id, user.sub, user.name ?? '', name, DEFAULT_K_FACTOR, now, now)
+    .bind(
+      id,
+      user.sub,
+      user.name ?? '',
+      readEmail(user.email) ?? '',
+      name,
+      DEFAULT_K_FACTOR,
+      now,
+      now,
+    )
     .run()
   return {
     id,
@@ -316,7 +331,7 @@ export async function hashInviteToken(token: string): Promise<string> {
  */
 export async function ensureGroupForUser(
   db: Database,
-  user: { sub: string; name?: string },
+  user: { sub: string; name?: string; email?: string },
 ): Promise<void> {
   const legacy = await db
     .prepare(
@@ -370,11 +385,20 @@ export async function ensureGroupForUser(
   const statements: Statement[] = [
     db
       .prepare(
-        `INSERT INTO groups (id, owner_sub, owner_name, name, k_factor, rev, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        `INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
          ON CONFLICT(id) DO NOTHING`,
       )
-      .bind(groupId, user.sub, user.name ?? '', 'My roster', kFactor, now, now),
+      .bind(
+        groupId,
+        user.sub,
+        user.name ?? '',
+        readEmail(user.email) ?? '',
+        'My roster',
+        kFactor,
+        now,
+        now,
+      ),
   ]
   let sort = 0
   for (const roleId of ROLE_IDS) {

@@ -915,6 +915,48 @@ test('archiving a player drops its emails and refuses later claims', async () =>
   ).toBe(404)
 })
 
+test('the owner share list carries account emails, and only for the owner', async () => {
+  const created = await call(
+    '/api/groups',
+    'share-emails',
+    'POST',
+    { name: 'Emails' },
+    env.APP_ORIGIN,
+    'Owner@Example.test',
+  )
+  expect(created.status).toBe(201)
+  const { group } = (await created.json()) as { group: Group }
+  const link = await invite(group, 'share-emails', 'viewer')
+  expect(
+    (
+      await call(
+        `/api/invites/${link.token}/accept`,
+        'share-guest',
+        'POST',
+        undefined,
+        env.APP_ORIGIN,
+        'guest@example.test',
+      )
+    ).status,
+  ).toBe(200)
+
+  const members = async (user: string) =>
+    (
+      (await (await call(base(group), user)).json()) as {
+        group: { members: { email?: string }[] }
+      }
+    ).group.members
+  // The share dialog belongs to the owner, so theirs is the only view with
+  // account emails in it.
+  expect((await members('share-emails')).map((member) => member.email).sort()).toEqual([
+    'guest@example.test',
+    'owner@example.test',
+  ])
+  expect(
+    (await members('share-guest')).every((member) => member.email === undefined),
+  ).toBe(true)
+})
+
 test('every refusal is private and carries no-store', async () => {
   const response = await call('/api/groups/missing/players', 'nobody')
   expect(response.status).toBe(404)

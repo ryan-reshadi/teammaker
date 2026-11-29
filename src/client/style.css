@@ -2717,6 +2717,16 @@ button.generate {
   white-space: nowrap;
 }
 
+.member-email {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 .member-role {
   width: auto;
   padding: 4px 8px;

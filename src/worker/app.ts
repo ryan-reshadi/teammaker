@@ -1090,7 +1090,11 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/groups', async (c) => {
     const db = c.get('db')
     const user = c.get('user')
-    await ensureGroupForUser(db, { sub: user.sub, name: user.name })
+    await ensureGroupForUser(db, {
+      sub: user.sub,
+      name: user.name,
+      email: user.email,
+    })
     if (user.name)
       await db
         .prepare(
@@ -1098,6 +1102,22 @@ export function createApp(authenticate: Authenticate = currentUser) {
         )
         .bind(user.name, Date.now(), user.sub, user.name)
         .run()
+    // The share list shows account emails, so a member's own email is kept
+    // current the same way their display name is: only they can refresh it.
+    const email = readEmail(user.email)
+    if (email)
+      await db.batch([
+        db
+          .prepare(
+            'UPDATE group_members SET email = ?, updated_at = ? WHERE user_sub = ? AND email <> ?',
+          )
+          .bind(email, Date.now(), user.sub, email),
+        db
+          .prepare(
+            'UPDATE groups SET owner_email = ? WHERE owner_sub = ? AND owner_email <> ?',
+          )
+          .bind(email, user.sub, email),
+      ])
     return c.json({ groups: await listGroups(db, user.sub) })
   })
 
@@ -1113,7 +1133,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if ((await countOwnedGroups(db, user.sub)) >= MAX_GROUPS)
       return c.json({ error: `You can own up to ${MAX_GROUPS} groups.` }, 400)
     return c.json(
-      { group: await createGroup(db, { sub: user.sub, name: user.name }, name) },
+      {
+        group: await createGroup(
+          db,
+          { sub: user.sub, name: user.name, email: user.email },
+          name,
+        ),
+      },
       201,
     )
   })
@@ -1467,11 +1493,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
       statements.push(
         db
           .prepare(
-            `INSERT INTO group_members (group_id, user_sub, role, display_name, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+            `INSERT INTO group_members (group_id, user_sub, role, display_name, email, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(group_id, user_sub) DO NOTHING`,
           )
-          .bind(invite.groupId, user.sub, invite.role, user.name ?? '', now, now),
+          .bind(
+            invite.groupId,
+            user.sub,
+            invite.role,
+            user.name ?? '',
+            readEmail(user.email) ?? '',
+            now,
+            now,
+          ),
       )
     }
     let requestId: string | null = null

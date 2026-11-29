@@ -53,6 +53,11 @@ export type GroupMember = {
   role: GroupRole
   isYou: boolean
   joinedAt: number
+  /**
+   * The account's email, sent only in the owner's view of the group so the
+   * share list can tell people apart. Never used for access.
+   */
+  email?: string
 }
 
 export type GroupDetail = GroupSummary & {
