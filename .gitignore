@@ -1,4 +1,6 @@
 node_modules/
+# Local run output, never part of the app.
+*.log
 dist
 dist-client
 .data
