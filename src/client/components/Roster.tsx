@@ -328,44 +328,59 @@ export function Roster({
               >
                 {isFolded ? (
                   <div className="player-compact">
-                    {assignable && onStartDrag && (
-                      <span
-                        className="drag-handle"
-                        aria-hidden="true"
-                        title="Drag to assign"
-                        onPointerDown={(event) => onStartDrag(event, player)}
+                    <div className="compact-top">
+                      {assignable && onStartDrag && (
+                        <span
+                          className="drag-handle"
+                          aria-hidden="true"
+                          title="Drag to assign"
+                          onPointerDown={(event) => onStartDrag(event, player)}
+                        >
+                          ⠿
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="collapse-toggle"
+                        aria-expanded={false}
+                        aria-label={`Expand ${player.name}`}
+                        title="Expand details"
+                        onClick={() => onToggleCollapse(player.id)}
                       >
-                        ⠿
+                        ▸
+                      </button>
+                      <button
+                        type="button"
+                        className="player-name compact-name"
+                        title={
+                          onOpenProfile
+                            ? `Open ${player.name}'s profile`
+                            : canEdit
+                              ? 'Edit name and username'
+                              : player.name
+                        }
+                        disabled={!onOpenProfile && !canEdit}
+                        onClick={() =>
+                          onOpenProfile
+                            ? onOpenProfile(player.id)
+                            : openDetails(player)
+                        }
+                      >
+                        <span className="player-name-text">{player.name}</span>
+                        {connectedIds.includes(player.id) && (
+                          <span className="chip good player-you">You</span>
+                        )}
+                        {team !== null && (
+                          <span className="chip good player-team">
+                            Team {team + 1}
+                          </span>
+                        )}
+                      </button>
+                      <span className="compact-elo" title={`${player.elo} elo`}>
+                        {player.elo}
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      className="collapse-toggle"
-                      aria-expanded={false}
-                      aria-label={`Expand ${player.name}`}
-                      title="Expand details"
-                      onClick={() => onToggleCollapse(player.id)}
-                    >
-                      ▸
-                    </button>
-                    <button
-                      type="button"
-                      className="player-name compact-name"
-                      title={
-                        onOpenProfile
-                          ? `Open ${player.name}'s profile`
-                          : canEdit
-                            ? 'Edit name and username'
-                            : player.name
-                      }
-                      disabled={!onOpenProfile && !canEdit}
-                      onClick={() =>
-                        onOpenProfile
-                          ? onOpenProfile(player.id)
-                          : openDetails(player)
-                      }
-                    >
-                      <span className="player-name-text">{player.name}</span>
+                    </div>
+                    <div className="compact-meta">
                       {player.username && (
                         <span className="player-username compact-handle">
                           @{player.username}
@@ -379,54 +394,43 @@ export function Roster({
                           {(player.emails ?? []).join(' · ')}
                         </span>
                       )}
-                      {connectedIds.includes(player.id) && (
-                        <span className="chip good player-you">You</span>
+                      {assignable && onAssignPlayer && (
+                        <select
+                          className="input assign-select"
+                          aria-label={`Assign ${player.name} to a team`}
+                          value={team === null ? '' : String(team)}
+                          onChange={(event) =>
+                            onAssignPlayer(
+                              player.id,
+                              event.target.value === ''
+                                ? null
+                                : Number(event.target.value),
+                            )
+                          }
+                        >
+                          <option value="">No team</option>
+                          {Array.from({ length: teamCount }, (_, index) => (
+                            <option key={index} value={index}>
+                              Team {index + 1}
+                            </option>
+                          ))}
+                        </select>
                       )}
-                      {team !== null && (
-                        <span className="chip good player-team">
-                          Team {team + 1}
-                        </span>
-                      )}
-                    </button>
-                    <span className="compact-elo" title={`${player.elo} elo`}>
-                      {player.elo}
-                    </span>
-                    {assignable && onAssignPlayer && (
-                      <select
-                        className="input assign-select"
-                        aria-label={`Assign ${player.name} to a team`}
-                        value={team === null ? '' : String(team)}
-                        onChange={(event) =>
-                          onAssignPlayer(
-                            player.id,
-                            event.target.value === ''
-                              ? null
-                              : Number(event.target.value),
-                          )
+                      <button
+                        type="button"
+                        className="sit-toggle compact-sit"
+                        aria-pressed={isSitting}
+                        title={
+                          isSitting
+                            ? `${player.name} is sitting out on this device — bring them back in`
+                            : `Sit ${player.name} out of this round on this device`
                         }
+                        onClick={() => onToggleSit(player.id)}
                       >
-                        <option value="">No team</option>
-                        {Array.from({ length: teamCount }, (_, index) => (
-                          <option key={index} value={index}>
-                            Team {index + 1}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      className="sit-toggle compact-sit"
-                      aria-pressed={isSitting}
-                      title={
-                        isSitting
-                          ? `${player.name} is sitting out on this device — bring them back in`
-                          : `Sit ${player.name} out of this round on this device`
-                      }
-                      onClick={() => onToggleSit(player.id)}
-                    >
-                      <span className="sit-dot" aria-hidden="true" />
-                      {isSitting ? 'Out' : 'Sit out'}
-                    </button>
+                        <span className="sit-dot" aria-hidden="true" />
+                        {isSitting ? 'Out' : 'Sit out'}
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <>

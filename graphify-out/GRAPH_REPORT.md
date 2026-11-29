@@ -1,7 +1,7 @@
 # Graph Report - teammaker  (2026-11-29)
 
 ## Corpus Check
-- 119 files · ~149,613 words
+- 119 files · ~149,675 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 8 file(s) not represented in the graph (top: (none) 5, .log 1, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `47fac875`
+- Built from commit: `af6e1a14`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -398,16 +398,16 @@ Nodes (9): eventFormula(), isKFactor(), replay(), compactLog(), getKFactor(), ge
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `hono` connect `guard.ts` to `index.js`, `package.json`, `app.ts`?**
-  _High betweenness centrality (0.040) - this node is a cross-community bridge._
+  _High betweenness centrality (0.056) - this node is a cross-community bridge._
 - **Are the 16 inferred relationships involving `App()` (e.g. with `initialJoinToken()` and `readProfileRoute()`) actually correct?**
   _`App()` has 16 INFERRED edges - model-reasoned connections that need verification._
 - **Should `index.js` be split into smaller, more focused modules?**
   _Cohesion score 0.056049213943950786 - nodes in this community are weakly interconnected._
 - **Why does `react` connect `Build.tsx` to `rivalsImport.ts`, `Profile.tsx`, `Roster.tsx`, `FullRoster.tsx`, `package.json`, `App.tsx`, `presentation.test.ts`, `Matches.tsx`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.043) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `createApp()` (e.g. with `.batch()` and `.prepare()`) actually correct?**
   _`createApp()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `rivalsImport.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.14492753623188406 - nodes in this community are weakly interconnected._
-- **Why does `Statement` connect `Statement` to `app.ts`, `libsql.test.ts`, `profiles.ts`, `groups.ts`, `db.ts`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `scripts` connect `scripts` to `package.json`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._

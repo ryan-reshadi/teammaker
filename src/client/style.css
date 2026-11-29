@@ -551,16 +551,33 @@ button.quiet {
   flex-wrap: wrap;
 }
 
-/* A placard folds to one skimmable line: handle, identity, elo, sit-out. */
+/* A placard folds to two skimmable lines: the name owns the first one, so it
+   never shares its width with the elo, team and sit-out controls. */
 .player-row.folded {
-  padding: 7px 0;
+  padding: 10px 0;
 }
 
 .player-compact {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.compact-top {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* Secondary details sit under the name, indented past the expand toggle. */
+.compact-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 30px;
 }
 
 .player-name.compact-name {
@@ -605,7 +622,7 @@ button.quiet {
 
 .player-compact .assign-select {
   flex: none;
-  max-width: 88px;
+  max-width: 110px;
 }
 
 .player-team {
@@ -642,7 +659,8 @@ body.dragging-player {
 }
 
 .compact-name .player-name-text {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 14px;
   font-weight: 550;
 }
@@ -663,6 +681,7 @@ body.dragging-player {
 }
 
 .compact-elo {
+  flex: none;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-soft);

@@ -57,8 +57,9 @@ incomplete sign-in configuration.
   their username and manages their connected emails. "Add several at once"
   pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
   header tracks player count, total elo, average and how many are sitting out on
-  this device. Each placard folds to a compact line (name, username, connected
-  emails, elo and sit-out), with **Collapse all / Uncollapse all** in the panel
+  this device. Each placard folds to two compact lines: the name and elo on the
+  first, so the name always reads in full, with username, connected emails, team
+  and sit-out beneath it — plus **Collapse all / Uncollapse all** in the panel
   head and the choice remembered per group on this device. The list has its own
   scroll rail on desktop and a capped scroll area on narrow screens, so the
   builder stays in view.
