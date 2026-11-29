@@ -1031,6 +1031,13 @@ test('an editor approves a link claim and the roster shows the connected email',
   expect(bodyText()).toContain('requester@example.test')
   expect(bodyText()).toContain('“It is me”')
   expect(bodyText()).toContain('Connect this email to “Ada”.')
+  // The request names the invite link it arrived through.
+  expect(bodyText()).toContain('Joined with a viewer link created')
+  expect(
+    [...document.querySelectorAll('button')].some(
+      (entry) => norm(entry.textContent ?? '') === 'Copy link',
+    ),
+  ).toBe(true)
 
   await click(findButton('Approve'))
   await waitForText('No requests are waiting.', 'the empty queue')
@@ -1057,6 +1064,13 @@ test('an editor approves a link claim and the roster shows the connected email',
   await click(findButton('Done'))
   await waitFor(() => !bodyText().includes('Player requests'), 'the closed dialog')
   expect(bodyText()).toContain('requester@example.test')
+
+  // The share list says which link brought the requester in.
+  await click(findButton('Share'))
+  await waitForText('People with access', 'the share dialog')
+  expect(bodyText()).toContain('joined via a viewer link')
+  await click(findButton('Done'))
+  await waitFor(() => !bodyText().includes('People with access'), 'the closed share dialog')
 })
 
 test('an approved new player starts at literal 0 elo with no tags and the proposer as owner', async () => {

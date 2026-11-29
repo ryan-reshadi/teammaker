@@ -249,6 +249,14 @@ export function ShareDialog({
                     {member.email}
                   </span>
                 )}
+                {member.joinedVia && (
+                  <span className="member-invite">
+                    joined via a{' '}
+                    {member.joinedVia.role === 'editor' ? 'editor' : 'viewer'} link
+                    {' · '}
+                    {new Date(member.joinedVia.createdAt).toLocaleDateString()}
+                  </span>
+                )}
                 {member.role === 'owner' ? (
                   <span className="chip">Owner</span>
                 ) : (

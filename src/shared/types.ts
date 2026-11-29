@@ -46,6 +46,17 @@ export type GroupSummary = {
   updatedAt: number
 }
 
+/**
+ * The invite someone came through. `url` is present only when the token was
+ * kept, so a link created before that can be revoked but not copied again.
+ */
+export type InviteRef = {
+  id: string
+  role: 'editor' | 'viewer'
+  createdAt: number
+  url?: string
+}
+
 export type GroupMember = {
   /** The member's user sub; the owner is included with role "owner". */
   id: string
@@ -58,6 +69,11 @@ export type GroupMember = {
    * share list can tell people apart. Never used for access.
    */
   email?: string
+  /**
+   * The link this person joined through, sent to owners and editors only. The
+   * owner who joined also has no invite, so the field stays absent.
+   */
+  joinedVia?: InviteRef
 }
 
 export type GroupDetail = GroupSummary & {
@@ -109,6 +125,8 @@ export type GroupPlayerRequest = {
   requesterName: string
   isYou: boolean
   createdAt: number
+  /** The link the request arrived with; absent when filed from inside the group. */
+  joinedVia?: InviteRef
 }
 
 export type RoundPlayer = {

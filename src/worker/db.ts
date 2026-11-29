@@ -40,18 +40,22 @@ const schema = [
     role TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
+    invite_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_sub)
   )`,
   `CREATE INDEX IF NOT EXISTS group_members_user ON group_members(user_sub)`,
-  // Only a hash of the invite token is stored, so a database leak cannot be
-  // replayed as a working invite.
+  // `token_hash` is how a link is looked up, so a database leak cannot be
+  // replayed as a working invite from it. `token` is kept beside it, because
+  // the owner reopening the share menu must be able to copy an active link
+  // again; only the owner ever receives it back.
   `CREATE TABLE IF NOT EXISTS group_invites (
     id TEXT PRIMARY KEY,
     group_id TEXT NOT NULL,
     role TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
+    token TEXT NOT NULL DEFAULT '',
     created_by_sub TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     revoked_at INTEGER,
@@ -98,6 +102,7 @@ const schema = [
     name TEXT,
     username TEXT,
     note TEXT NOT NULL DEFAULT '',
+    invite_id TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     decided_by_sub TEXT,
     decided_at INTEGER,
@@ -228,6 +233,12 @@ const DELETED_AT_COLUMN = `ALTER TABLE players ADD COLUMN deleted_at INTEGER`
 // empty string means the account has none to show.
 const OWNER_EMAIL_COLUMN = `ALTER TABLE groups ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''`
 const MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT NULL DEFAULT ''`
+// Invite bookkeeping added after the first groups: the raw token, so the owner
+// can copy an active link again, and the link a member or request came through.
+// A legacy invite keeps '' and can still be revoked but not copied.
+const INVITE_TOKEN_COLUMN = `ALTER TABLE group_invites ADD COLUMN token TEXT NOT NULL DEFAULT ''`
+const MEMBER_INVITE_COLUMN = `ALTER TABLE group_members ADD COLUMN invite_id TEXT`
+const REQUEST_INVITE_COLUMN = `ALTER TABLE group_player_requests ADD COLUMN invite_id TEXT`
 
 const GROUP_COLUMNS = [
   ['players', 'group_id TEXT'],
@@ -283,6 +294,14 @@ const ensureColumns = async (db: Database): Promise<void> => {
   if (!(await hasColumn(db, 'group_members', 'email')))
     emails.push(db.prepare(MEMBER_EMAIL_COLUMN))
   if (emails.length > 0) await db.batch(emails)
+  const invites: Statement[] = []
+  if (!(await hasColumn(db, 'group_invites', 'token')))
+    invites.push(db.prepare(INVITE_TOKEN_COLUMN))
+  if (!(await hasColumn(db, 'group_members', 'invite_id')))
+    invites.push(db.prepare(MEMBER_INVITE_COLUMN))
+  if (!(await hasColumn(db, 'group_player_requests', 'invite_id')))
+    invites.push(db.prepare(REQUEST_INVITE_COLUMN))
+  if (invites.length > 0) await db.batch(invites)
   await ensureGroupColumns(db)
 }
 

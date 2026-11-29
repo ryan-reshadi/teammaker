@@ -964,3 +964,101 @@ test('every refusal is private and carries no-store', async () => {
   const crossOrigin = await call('/api/groups', 'nobody', 'POST', { name: 'x' }, 'https://evil.example')
   expect(crossOrigin.status).toBe(403)
 })
+
+test('a join request and the member list name the invite link used to join', async () => {
+  const group = await createGroup('source-owner')
+  const seeded = await call(base(group, '/players'), 'source-owner', 'POST', {
+    name: 'Ada',
+    skill: 5,
+  })
+  const ada = ((await seeded.json()) as { players: { id: string }[] }).players[0]!
+  const editorLink = await invite(group, 'source-owner', 'editor')
+  const viewerLink = await invite(group, 'source-owner', 'viewer')
+
+  expect(
+    (
+      await call(
+        `/api/invites/${editorLink.token}/accept`,
+        'source-bo',
+        'POST',
+        { claim: { kind: 'create', name: 'Bo', username: 'bo' } },
+        env.APP_ORIGIN,
+        'bo@example.test',
+      )
+    ).status,
+  ).toBe(200)
+  expect(
+    (
+      await call(
+        `/api/invites/${viewerLink.token}/accept`,
+        'source-mina',
+        'POST',
+        undefined,
+        env.APP_ORIGIN,
+        'mina@example.test',
+      )
+    ).status,
+  ).toBe(200)
+
+  // The review queue names the link the claim arrived with.
+  const queue = (await (
+    await call(base(group, '/player-requests'), 'source-owner')
+  ).json()) as {
+    requests: { id: string; joinedVia?: { id: string; role: string; url?: string } }[]
+  }
+  expect(queue.requests).toHaveLength(1)
+  expect(queue.requests[0]!.joinedVia).toMatchObject({
+    id: editorLink.id,
+    role: 'editor',
+    url: editorLink.url,
+  })
+
+  const membersOf = async (user: string) =>
+    (
+      (await (await call(base(group), user)).json()) as {
+        group: {
+          members: { id: string; joinedVia?: { role: string; url?: string } }[]
+        }
+      }
+    ).group.members
+
+  // Owners and editors see which link brought each person in.
+  const ownerView = await membersOf('source-owner')
+  expect(
+    ownerView.find((member) => member.id === 'source-bo')!.joinedVia,
+  ).toMatchObject({ role: 'editor', url: editorLink.url })
+  expect(
+    ownerView.find((member) => member.id === 'source-mina')!.joinedVia,
+  ).toMatchObject({ role: 'viewer', url: viewerLink.url })
+  expect(
+    (await membersOf('source-bo')).find((member) => member.id === 'source-bo')!
+      .joinedVia,
+  ).toMatchObject({ role: 'editor' })
+
+  // A viewer keeps the limited view: who is in the group, not how they got in.
+  expect(
+    (await membersOf('source-mina')).every((member) => !member.joinedVia),
+  ).toBe(true)
+
+  // A claim filed from inside the group has no invite behind it.
+  expect(
+    (
+      await call(
+        base(group, '/player-requests'),
+        'source-mina',
+        'POST',
+        { claim: { kind: 'link', playerId: ada.id } },
+        env.APP_ORIGIN,
+        'mina@example.test',
+      )
+    ).status,
+  ).toBe(201)
+  const filed = (await (
+    await call(base(group, '/player-requests'), 'source-owner')
+  ).json()) as { requests: { requesterName: string; joinedVia?: unknown }[] }
+  const fromInside = filed.requests.find(
+    (request) => request.requesterName === 'Name source-mina',
+  )
+  expect(fromInside).toBeDefined()
+  expect(fromInside!.joinedVia).toBeUndefined()
+})

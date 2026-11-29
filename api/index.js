@@ -831,6 +831,7 @@ var schema = [
     role TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
+    invite_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_sub)
@@ -841,6 +842,7 @@ var schema = [
     group_id TEXT NOT NULL,
     role TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
+    token TEXT NOT NULL DEFAULT '',
     created_by_sub TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     revoked_at INTEGER,
@@ -879,6 +881,7 @@ var schema = [
     name TEXT,
     username TEXT,
     note TEXT NOT NULL DEFAULT '',
+    invite_id TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     decided_by_sub TEXT,
     decided_at INTEGER,
@@ -993,6 +996,9 @@ var BASE_ELO_COLUMN = `ALTER TABLE players ADD COLUMN base_elo INTEGER NOT NULL 
 var DELETED_AT_COLUMN = `ALTER TABLE players ADD COLUMN deleted_at INTEGER`;
 var OWNER_EMAIL_COLUMN = `ALTER TABLE groups ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''`;
 var MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT NULL DEFAULT ''`;
+var INVITE_TOKEN_COLUMN = `ALTER TABLE group_invites ADD COLUMN token TEXT NOT NULL DEFAULT ''`;
+var MEMBER_INVITE_COLUMN = `ALTER TABLE group_members ADD COLUMN invite_id TEXT`;
+var REQUEST_INVITE_COLUMN = `ALTER TABLE group_player_requests ADD COLUMN invite_id TEXT`;
 var GROUP_COLUMNS = [
   ["players", "group_id TEXT"],
   ["rating_events", "group_id TEXT"],
@@ -1032,6 +1038,15 @@ var ensureColumns = async (db) => {
     emails.push(db.prepare(MEMBER_EMAIL_COLUMN));
   if (emails.length > 0)
     await db.batch(emails);
+  const invites = [];
+  if (!await hasColumn(db, "group_invites", "token"))
+    invites.push(db.prepare(INVITE_TOKEN_COLUMN));
+  if (!await hasColumn(db, "group_members", "invite_id"))
+    invites.push(db.prepare(MEMBER_INVITE_COLUMN));
+  if (!await hasColumn(db, "group_player_requests", "invite_id"))
+    invites.push(db.prepare(REQUEST_INVITE_COLUMN));
+  if (invites.length > 0)
+    await db.batch(invites);
   await ensureGroupColumns(db);
 };
 var ensureGroupColumns = async (db) => {
@@ -1189,6 +1204,16 @@ var mapTag = (row) => ({
   short: row.short,
   sort: row.sort
 });
+var inviteRef = (row, origin) => {
+  if (!row.invite_id)
+    return null;
+  return {
+    id: row.invite_id,
+    role: row.invite_role === "editor" ? "editor" : "viewer",
+    createdAt: row.invite_created_at ?? 0,
+    ...origin && row.invite_token ? { url: `${origin}/join/${row.invite_token}` } : {}
+  };
+};
 async function loadTags(db, groupId) {
   const rows = await db.prepare("SELECT id, label, short, sort FROM group_tags WHERE group_id = ? ORDER BY sort ASC, id ASC").bind(groupId).all();
   return rows.results.map(mapTag);
@@ -1203,7 +1228,7 @@ async function roleFor(db, groupId, sub) {
     return "owner";
   return row.role === "editor" || row.role === "viewer" ? row.role : null;
 }
-async function loadGroupDetail(db, groupId, sub) {
+async function loadGroupDetail(db, groupId, sub, origin) {
   const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
               g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
@@ -1218,8 +1243,12 @@ async function loadGroupDetail(db, groupId, sub) {
   if (!isGroupRole(role))
     return null;
   const shareEmails = role === "owner";
-  const members = await db.prepare(`SELECT user_sub, role, display_name, email, created_at FROM group_members
-       WHERE group_id = ? ORDER BY created_at ASC, user_sub ASC`).bind(groupId).all();
+  const members = await db.prepare(`SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
+              i.id AS invite_id, i.role AS invite_role,
+              i.created_at AS invite_created_at, i.token AS invite_token
+       FROM group_members m
+       LEFT JOIN group_invites i ON i.id = m.invite_id
+       WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`).bind(groupId).all();
   const list = [
     {
       id: row.owner_sub,
@@ -1229,14 +1258,18 @@ async function loadGroupDetail(db, groupId, sub) {
       isYou: row.owner_sub === sub,
       joinedAt: row.created_at
     },
-    ...members.results.map((member) => ({
-      id: member.user_sub,
-      name: member.display_name || "Member",
-      ...shareEmails ? { email: member.email || undefined } : {},
-      role: member.role === "editor" ? "editor" : "viewer",
-      isYou: member.user_sub === sub,
-      joinedAt: member.created_at
-    }))
+    ...members.results.map((member) => {
+      const invite = inviteRef(member, origin);
+      return {
+        id: member.user_sub,
+        name: member.display_name || "Member",
+        ...shareEmails ? { email: member.email || undefined } : {},
+        role: member.role === "editor" ? "editor" : "viewer",
+        isYou: member.user_sub === sub,
+        joinedAt: member.created_at,
+        ...role !== "viewer" && invite ? { joinedVia: invite } : {}
+      };
+    })
   ];
   return {
     id: row.id,
@@ -1724,20 +1757,24 @@ async function loadEmailMap(db, groupId) {
   return map;
 }
 var linkEmailStatement = (db, groupId, playerId, email, sub, at) => db.prepare("INSERT INTO group_player_emails (group_id, player_id, email, added_by_sub, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(group_id, player_id, email) DO NOTHING").bind(groupId, playerId, email, sub, at);
-var mapRequest = (row, sub) => ({
-  id: row.id,
-  kind: row.kind === "create" ? "create" : "link",
-  playerId: row.player_id,
-  playerName: row.player_name ?? null,
-  name: row.name,
-  username: row.username,
-  email: row.email,
-  note: row.note,
-  requesterName: row.requester_name || "Member",
-  isYou: row.requester_sub === sub,
-  createdAt: row.created_at
-});
-async function filePlayerRequest(db, groupId, user, draft, at) {
+var mapRequest = (row, sub, origin) => {
+  const joinedVia = inviteRef(row, origin);
+  return {
+    id: row.id,
+    kind: row.kind === "create" ? "create" : "link",
+    playerId: row.player_id,
+    playerName: row.player_name ?? null,
+    name: row.name,
+    username: row.username,
+    email: row.email,
+    note: row.note,
+    requesterName: row.requester_name || "Member",
+    isYou: row.requester_sub === sub,
+    createdAt: row.created_at,
+    ...joinedVia ? { joinedVia } : {}
+  };
+};
+async function filePlayerRequest(db, groupId, user, draft, at, inviteId = null) {
   if (draft.claim.kind === "link") {
     const player = await db.prepare("SELECT id FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(draft.claim.playerId, groupId).first();
     if (!player)
@@ -1762,8 +1799,8 @@ async function filePlayerRequest(db, groupId, user, draft, at) {
     ok: true,
     request: {
       id,
-      statement: db.prepare(`INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).bind(id, groupId, user.sub, user.name ?? "", draft.email, draft.claim.kind, draft.claim.kind === "link" ? draft.claim.playerId : null, draft.claim.kind === "create" ? draft.claim.name : null, draft.claim.kind === "create" ? draft.claim.username : null, draft.note, at, at)
+      statement: db.prepare(`INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).bind(id, groupId, user.sub, user.name ?? "", draft.email, draft.claim.kind, draft.claim.kind === "link" ? draft.claim.playerId : null, draft.claim.kind === "create" ? draft.claim.name : null, draft.claim.kind === "create" ? draft.claim.username : null, draft.note, inviteId, at, at)
     }
   };
 }
@@ -2088,7 +2125,7 @@ function createApp(authenticate = currentUser) {
     }, 201);
   });
   app.get("/api/groups/:groupId", async (c) => {
-    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub);
+    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin);
     return detail ? c.json({ group: detail }) : c.json({ error: "Group not found." }, 404);
   });
   app.patch("/api/groups/:groupId", async (c) => {
@@ -2234,7 +2271,7 @@ function createApp(authenticate = currentUser) {
     const token = newInviteToken();
     const id = crypto.randomUUID();
     const now = Date.now();
-    await db.prepare("INSERT INTO group_invites (id, group_id, role, token_hash, created_by_sub, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, groupId, role, await hashInviteToken(token), c.get("user").sub, now).run();
+    await db.prepare("INSERT INTO group_invites (id, group_id, role, token_hash, token, created_by_sub, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, groupId, role, await hashInviteToken(token), token, c.get("user").sub, now).run();
     const origin = appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin;
     return c.json({ invite: { id, role, createdAt: now, url: `${origin}/join/${token}` } }, 201);
   });
@@ -2253,7 +2290,7 @@ function createApp(authenticate = currentUser) {
     return row ? c.json({ ok: true }) : c.json({ error: "Invite not found." }, 404);
   });
   app.get("/api/groups/:groupId/members", async (c) => {
-    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub);
+    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin);
     return detail ? c.json({ members: detail.members }) : c.json({ error: "Group not found." }, 404);
   });
   app.patch("/api/groups/:groupId/members/:userId", async (c) => {
@@ -2314,13 +2351,13 @@ function createApp(authenticate = currentUser) {
       const members = await db.prepare("SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?").bind(invite.groupId).first();
       if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
         return c.json({ error: "That group is full." }, 400);
-      statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, user.name ?? "", readEmail(user.email) ?? "", now, now));
+      statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(invite.groupId, user.sub, invite.role, user.name ?? "", readEmail(user.email) ?? "", invite.id, now, now));
     }
     let requestId = null;
     if (draft) {
-      const filed = await filePlayerRequest(db, invite.groupId, user, draft, now);
+      const filed = await filePlayerRequest(db, invite.groupId, user, draft, now, invite.id);
       if (!filed.ok)
         return c.json({ error: filed.error }, filed.status);
       if (filed.request) {
@@ -2343,9 +2380,12 @@ function createApp(authenticate = currentUser) {
     const [rows, mine] = await Promise.all([
       db.prepare(`SELECT r.id, r.requester_sub, r.requester_name, r.email, r.kind,
                   r.player_id, r.name, r.username, r.note, r.created_at,
-                  p.name AS player_name
+                  p.name AS player_name,
+                  i.id AS invite_id, i.role AS invite_role,
+                  i.created_at AS invite_created_at, i.token AS invite_token
            FROM group_player_requests r
            LEFT JOIN players p ON p.id = r.player_id AND p.group_id = r.group_id
+           LEFT JOIN group_invites i ON i.id = r.invite_id
            WHERE r.group_id = ? AND r.status = 'pending'${editor ? "" : " AND r.requester_sub = ?"}
            ORDER BY r.created_at ASC, r.id ASC`).bind(...editor ? [groupId] : [groupId, user.sub]).all(),
       db.prepare(`SELECT DISTINCT p.id AS player_id
@@ -2358,8 +2398,9 @@ function createApp(authenticate = currentUser) {
              ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
            WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'`).bind(groupId, user.sub).all()
     ]);
+    const origin = appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin;
     return c.json({
-      requests: rows.results.map((row) => mapRequest(row, user.sub)),
+      requests: rows.results.map((row) => mapRequest(row, user.sub, origin)),
       connected: mine.results.length > 0,
       playerIds: mine.results.map((row) => row.player_id)
     });
@@ -2374,7 +2415,7 @@ function createApp(authenticate = currentUser) {
     const db = c.get("db");
     const groupId = c.get("groupId");
     const now = Date.now();
-    const filed = await filePlayerRequest(db, groupId, c.get("user"), parsed.draft, now);
+    const filed = await filePlayerRequest(db, groupId, c.get("user"), parsed.draft, now, null);
     if (!filed.ok)
       return c.json({ error: filed.error }, filed.status);
     if (!filed.request)
@@ -2781,13 +2822,14 @@ function createApp(authenticate = currentUser) {
 async function loadInvite(db, token) {
   if (!token || token.length > 128)
     return null;
-  const row = await db.prepare(`SELECT i.group_id, i.role, g.name FROM group_invites i
+  const row = await db.prepare(`SELECT i.id, i.group_id, i.role, g.name FROM group_invites i
        JOIN groups g ON g.id = i.group_id
        WHERE i.token_hash = ? AND i.revoked_at IS NULL AND g.deleted_at IS NULL
          AND (i.expires_at IS NULL OR i.expires_at > ?)`).bind(await hashInviteToken(token), Date.now()).first();
   if (!row)
     return null;
   return {
+    id: row.id,
     groupId: row.group_id,
     name: row.name,
     role: row.role === "editor" ? "editor" : "viewer"

@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import type { GroupPlayerRequest, InvitePlayer } from '../../shared/types'
+import type {
+  GroupPlayerRequest,
+  InvitePlayer,
+  InviteRef,
+} from '../../shared/types'
 
 /** A claim on a roster player, or a proposal for a new one. */
 export type Claim =
@@ -186,6 +190,41 @@ export function PlayerClaimForm({
   )
 }
 
+/**
+ * The invite a request came through, so an editor can see how the person was
+ * invited and hand the same link on when it is still stored.
+ */
+function JoinSource({ invite }: { invite: InviteRef }) {
+  const [copied, setCopied] = useState(false)
+
+  const copy = async () => {
+    if (!invite.url) return
+    try {
+      await navigator.clipboard.writeText(invite.url)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+    window.setTimeout(() => setCopied(false), 2500)
+  }
+
+  return (
+    <p className="join-source">
+      <span>
+        Joined with a {invite.role === 'editor' ? 'editor' : 'viewer'} link
+        created {new Date(invite.createdAt).toLocaleDateString()}
+      </span>
+      {invite.url ? (
+        <button type="button" className="quiet" onClick={() => void copy()}>
+          {copied ? 'Copied' : 'Copy link'}
+        </button>
+      ) : (
+        <span className="hint">link no longer available</span>
+      )}
+    </p>
+  )
+}
+
 /** Editors apply or dismiss the pending claims on roster players. */
 export function RequestsDialog({
   requests,
@@ -239,6 +278,7 @@ export function RequestsDialog({
                     {new Date(request.createdAt).toLocaleDateString()}
                   </span>
                 </div>
+                {request.joinedVia && <JoinSource invite={request.joinedVia} />}
                 <p>
                   {request.kind === 'create'
                     ? `Add “${request.name}”${request.username ? ` (@${request.username})` : ''} as a new player at 0 elo.`

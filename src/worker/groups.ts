@@ -6,6 +6,7 @@ import type {
   GroupRole,
   GroupSummary,
   GroupTag,
+  InviteRef,
 } from '../shared/types'
 import type { Database, Statement } from './db'
 
@@ -50,6 +51,11 @@ export type MemberRow = {
   display_name: string
   email?: string | null
   created_at: number
+  /** The invite this member joined through, when one is on record. */
+  invite_id?: string | null
+  invite_role?: string | null
+  invite_created_at?: number | null
+  invite_token?: string | null
 }
 
 export const isGroupRole = (value: unknown): value is GroupRole =>
@@ -104,6 +110,31 @@ export const mapTag = (row: TagRow): GroupTag => ({
   sort: row.sort,
 })
 
+/**
+ * The invite a member or request came through, carrying the copyable link when
+ * the token was kept. A link created before tokens were stored still names
+ * itself, which is enough to say which invite was used.
+ */
+export const inviteRef = (
+  row: {
+    invite_id?: string | null
+    invite_role?: string | null
+    invite_created_at?: number | null
+    invite_token?: string | null
+  },
+  origin?: string,
+): InviteRef | null => {
+  if (!row.invite_id) return null
+  return {
+    id: row.invite_id,
+    role: row.invite_role === 'editor' ? 'editor' : 'viewer',
+    createdAt: row.invite_created_at ?? 0,
+    ...(origin && row.invite_token
+      ? { url: `${origin}/join/${row.invite_token}` }
+      : {}),
+  }
+}
+
 export async function loadTags(db: Database, groupId: string): Promise<GroupTag[]> {
   const rows = await db
     .prepare(
@@ -140,6 +171,8 @@ export async function loadGroupDetail(
   db: Database,
   groupId: string,
   sub: string,
+  /** Canonical origin, so a kept token can be handed back as a link. */
+  origin?: string,
 ): Promise<GroupDetail | null> {
   const row = await db
     .prepare(
@@ -162,8 +195,12 @@ export async function loadGroupDetail(
 
   const members = await db
     .prepare(
-      `SELECT user_sub, role, display_name, email, created_at FROM group_members
-       WHERE group_id = ? ORDER BY created_at ASC, user_sub ASC`,
+      `SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
+              i.id AS invite_id, i.role AS invite_role,
+              i.created_at AS invite_created_at, i.token AS invite_token
+       FROM group_members m
+       LEFT JOIN group_invites i ON i.id = m.invite_id
+       WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`,
     )
     .bind(groupId)
     .all<MemberRow>()
@@ -176,16 +213,20 @@ export async function loadGroupDetail(
       isYou: row.owner_sub === sub,
       joinedAt: row.created_at,
     },
-    ...members.results.map(
-      (member): GroupMember => ({
+    ...members.results.map((member): GroupMember => {
+      const invite = inviteRef(member, origin)
+      return {
         id: member.user_sub,
         name: member.display_name || 'Member',
         ...(shareEmails ? { email: member.email || undefined } : {}),
         role: member.role === 'editor' ? 'editor' : 'viewer',
         isYou: member.user_sub === sub,
         joinedAt: member.created_at,
-      }),
-    ),
+        // Which link brought someone in is share-menu information: owners and
+        // editors see it, viewers keep the same limited view as emails.
+        ...(role !== 'viewer' && invite ? { joinedVia: invite } : {}),
+      }
+    }),
   ]
 
   return {

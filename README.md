@@ -35,15 +35,16 @@ incomplete sign-in configuration.
   says whether you are the owner, can edit, or are view-only.
 - **Sharing** — the owner opens **Share** and creates a viewer or editor invite
   link. Anyone signed in who opens the link joins with that role. The same panel
-  lists everyone with access: change a role or remove somebody at any time.
-  Links can be revoked and are stored only as hashes. There is no email lookup
-  or delivery, by design.
+  lists everyone with access, including which link brought them in: change a
+  role or remove somebody at any time. Links can be revoked and stop working
+  immediately. There is no email lookup or delivery, by design.
 - **Player connections** — after signing in on an invite, the visitor picks the
   roster player they are (“I'm already on the roster”) or proposes a new one with
   a display name and username — never an elo. Either choice is sent as a request
   with their account email (an account without one is asked for an address on
   the form) and an optional note; joining happens immediately, and any editor
-  approves or dismisses the claim from **Requests**. A member who joined without
+  approves or dismisses the claim from **Requests**, which names the invite link
+  each request arrived through. A member who joined without
   connecting is prompted in the group and can file the same request from there;
   once approved, the connection follows the account to any device. An approved
   new player starts at 0 elo with no tags and the proposer's email. Players can
@@ -154,7 +155,8 @@ incomplete sign-in configuration.
 | Invite links, member roles, remove members, delete group | yes | — | — |
 | Sit-outs, generated and custom teams, saved rounds (this device) | yes | yes | yes |
 
-The server is the authority. Every `/api/groups/:id/*` route resolves membership
+Which invite link a member or a request came through is share-menu information:
+owners and editors see it, viewers never do. The server is the authority. Every `/api/groups/:id/*` route resolves membership
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
 on any mutation. Client role state is display only. All mutations are
 same-origin checked, and responses are `Cache-Control: private, no-store`.
@@ -274,12 +276,12 @@ groups(id TEXT PRIMARY KEY, owner_sub TEXT, owner_name TEXT, name TEXT,
        deleted_at INTEGER)
 
 group_members(group_id TEXT, user_sub TEXT, role TEXT, display_name TEXT,
-              created_at INTEGER, updated_at INTEGER,
+              email TEXT, invite_id TEXT, created_at INTEGER, updated_at INTEGER,
               PRIMARY KEY (group_id, user_sub))
 
 group_invites(id TEXT PRIMARY KEY, group_id TEXT, role TEXT,
-              token_hash TEXT UNIQUE, created_by_sub TEXT, created_at INTEGER,
-              revoked_at INTEGER, expires_at INTEGER)
+              token_hash TEXT UNIQUE, token TEXT, created_by_sub TEXT,
+              created_at INTEGER, revoked_at INTEGER, expires_at INTEGER)
 
 group_player_emails(group_id TEXT, player_id TEXT, email TEXT,
                     added_by_sub TEXT, created_at INTEGER,
@@ -288,8 +290,9 @@ group_player_emails(group_id TEXT, player_id TEXT, email TEXT,
 group_player_requests(id TEXT PRIMARY KEY, group_id TEXT, requester_sub TEXT,
                       requester_name TEXT, email TEXT, kind TEXT,
                       player_id TEXT, name TEXT, username TEXT, note TEXT,
-                      status TEXT, decided_by_sub TEXT, decided_at INTEGER,
-                      created_at INTEGER, updated_at INTEGER)
+                      invite_id TEXT, status TEXT, decided_by_sub TEXT,
+                      decided_at INTEGER, created_at INTEGER,
+                      updated_at INTEGER)
 
 group_tags(group_id TEXT, id TEXT, label TEXT, short TEXT, sort INTEGER,
            created_at INTEGER, updated_at INTEGER,
@@ -339,6 +342,12 @@ account's own record of the connection; only an editor's approval touches the
 roster, and an approved new player is inserted at 0 elo with no tags and the
 requester's email attached.
 
+`group_invites.token` is the raw token kept beside its hash, so an active link
+can be handed back later without minting a new one; a link created before the
+column existed keeps `''`. `group_members.invite_id` and
+`group_player_requests.invite_id` record which link someone came through —
+attribution for the share menu, never an authorization key.
+
 `group_player_profiles` holds one JSON summary per player of the matches a
 squash removed: rated totals, the best and worst rating swing, the run it ended
 on, and each teammate and rival tally. A profile adds that summary to the kept
@@ -375,7 +384,7 @@ group is remembered per device too.
 | GET | `/api/health` | liveness and schema state |
 | GET | `/api/groups` | groups you own or belong to, with your role |
 | POST | `/api/groups` | `{ name }`; 25 owned groups per account |
-| GET | `/api/groups/:id` | group, tags, members and your role |
+| GET | `/api/groups/:id` | group, tags, members and your role; members carry the link they joined through for owners and editors |
 | PATCH | `/api/groups/:id` | `{ name?, kFactor? }`; editor |
 | DELETE | `/api/groups/:id` | archives the group; owner |
 | GET | `/api/groups/:id/rev` | revision for the live poll |
@@ -396,7 +405,7 @@ group is remembered per device too.
 | DELETE | `/api/groups/:id/invites/:inviteId` | revoke; owner |
 | GET | `/api/groups/:id/members` | people with access |
 | PATCH/DELETE | `/api/groups/:id/members/:userId` | role or removal; owner |
-| GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own, plus the players their approved claim holds |
+| GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own, plus the players their approved claim holds; each claim names the invite link it arrived with |
 | POST | `/api/groups/:id/player-requests` | `{ claim, note? }`; any member, viewers included |
 | POST | `/api/groups/:id/player-requests/:rid/approve` | applies the claim; editor |
 | DELETE | `/api/groups/:id/player-requests/:rid` | dismiss (editor) or cancel your own |
@@ -412,10 +421,11 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (233 tests):
+`bun test` runs these suites (235 tests):
 
-- `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
-  on every mutating route, player-claim requests (create and link, approval,
+- `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, the invite
+  link a request and a member came through, viewer refusal on every mutating
+  route, player-claim requests (create and link, approval,
   cancellation and the 0-elo start), editor-managed emails, non-member 404s,
   cross-group isolation, owner-only sharing, tag scoping and stripping,
   device-local sit-outs, read-only legacy rounds, and idempotent migration of a
