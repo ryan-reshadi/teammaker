@@ -166,12 +166,18 @@ from `group_members`; non-members get 404 (no existence leak) and viewers get 40
 on any mutation. Client role state is display only. All mutations are
 same-origin checked, and responses are `Cache-Control: private, no-store`. Every
 response also carries a CSP with `frame-ancestors 'none'`, nosniff, a
-same-origin referrer policy and a permissions policy. The policy keeps every
-source same-origin except two OCR needs: `script-src` also allows
-`'unsafe-eval'`, because PaddleOCR's SDK builds named error constructors with
-`new Function` at import, and `connect-src` also allows `data:`, because ONNX
-Runtime fetches its bundled wasm through a data URL. The app itself never
-evaluates a string, and no third-party origin is allowed. Connected player emails
+same-origin referrer policy and a permissions policy. Sources are
+same-origin by default, with these exceptions: `script-src` adds
+`'unsafe-eval'` and `'wasm-unsafe-eval'`; `style-src` adds `'unsafe-inline'`;
+`worker-src` and `img-src` add `blob:`; and `img-src` and `connect-src` add
+`data:`. The OCR stack drives most of them: PaddleOCR's SDK builds named error
+constructors with `new Function` at import, ONNX Runtime needs wasm compilation,
+and it fetches its bundled wasm through a data URL. `'unsafe-eval'` is a
+document-wide permission for every script, not a scoped allowance for the OCR
+code; CSP cannot limit eval to one library. `style-src 'unsafe-inline'` covers
+React's inline style attributes, and the remaining image and worker allowances
+cover the screenshot preview and client-side workers. No third-party origin is
+allowed. Connected player emails
 are editorial data: owners and editors see them on the roster, a viewer gets
 the players without the addresses. The unauthenticated health and invite
 reads, and the log-replaying profile and match reads, are rate-limited per
