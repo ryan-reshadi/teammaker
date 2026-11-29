@@ -66,6 +66,7 @@ import {
 } from './groups'
 import { groupGuard, sessionGuard, type AppContext, type Authenticate } from './guard'
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
+import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -1049,6 +1050,14 @@ async function trackedIdsExist(
 /** Tests inject identities; production uses the SDK. */
 export function createApp(authenticate: Authenticate = currentUser) {
   const app = new Hono<AppContext>()
+
+  app.use('*', async (c, next) => {
+    const headers = isLocalPreview(c.req.raw, c.env)
+      ? DEV_SECURITY_HEADERS
+      : SECURITY_HEADERS
+    for (const [name, value] of Object.entries(headers)) c.header(name, value)
+    await next()
+  })
 
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
