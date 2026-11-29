@@ -229,6 +229,38 @@ export function eventFormula(payload: MatchInput): RatingFormula {
 export const usesProvisionalK = (formula: RatingFormula): boolean =>
   formula === RATING_FORMULA || formula === PLACEMENT_FORMULA
 
+/**
+ * Tracked matches each player had played before every match event, keyed by
+ * event id and then by that event's tracked players. Positions and ids order
+ * the log exactly as `replay` does, and adjustments never count. A squash asks
+ * this of the slice it would keep, because that is the count a replay starting
+ * at the cut would read.
+ */
+export function priorMatchCounts(
+  events: RatingEvent[],
+): Map<string, Map<string, number>> {
+  const played = new Map<string, number>()
+  const counts = new Map<string, Map<string, number>>()
+  const ordered = [...events].sort(
+    (a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+  for (const event of ordered) {
+    if (event.kind !== 'match') continue
+    const priors = new Map<string, number>()
+    const seen = new Set<string>()
+    for (const team of event.payload.teams) {
+      for (const player of team.players) {
+        if (!player.tracked || seen.has(player.id)) continue
+        seen.add(player.id)
+        priors.set(player.id, played.get(player.id) ?? 0)
+      }
+    }
+    counts.set(event.id, priors)
+    for (const id of seen) played.set(id, (played.get(id) ?? 0) + 1)
+  }
+  return counts
+}
+
 export type MatchPlayerInput = {
   /** A roster id for a tracked player, or a client key for a random. */
   id: string

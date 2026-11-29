@@ -7,9 +7,11 @@ import {
   MAX_EVENTS,
   MAX_MATCH_PLAYERS,
   MAX_MATCH_TEAMS,
+  PROVISIONAL_MATCHES,
   clampElo,
   eventFormula,
   isKFactor,
+  priorMatchCounts,
   rateMatch,
   replay,
   skillFromElo,
@@ -866,15 +868,36 @@ export async function compactLog(
   const events = await loadEvents(db, groupId)
   if (events.length <= keep) return { removed: 0, kept: events.length }
 
+  // A pre-flat-K event reads its K from a player's match count inside the
+  // window a replay starts from, and a cut resets that count. One whose players
+  // are all past their provisional window replays exactly as it did; any other
+  // must fall outside the window, so the cut moves just past the newest of them
+  // and no further. Each move deletes more, which can only shrink a later
+  // event's count, so the scan repeats until nothing in the window is unsafe.
   let cut = events.length - keep
-  for (let index = events.length - 1; index >= cut; index -= 1) {
-    const event = events[index]!
-    if (event.kind === 'match' && usesProvisionalK(eventFormula(event.payload))) {
-      cut = index + 1
+  for (;;) {
+    const priors = priorMatchCounts(events.slice(cut))
+    let unsafe = -1
+    for (let index = events.length - 1; index >= cut; index -= 1) {
+      const event = events[index]!
+      if (event.kind !== 'match') continue
+      if (!usesProvisionalK(eventFormula(event.payload))) continue
+      const before = priors.get(event.id)
+      if (!before) continue
+      let provisional = false
+      for (const count of before.values())
+        if (count < PROVISIONAL_MATCHES) provisional = true
+      if (!provisional) continue
+      unsafe = index
       break
     }
+    if (unsafe < 0) break
+    cut = unsafe + 1
   }
-  if (cut >= events.length) return { removed: 0, kept: events.length }
+  // A window too short to replay anything is worse than an unsquashed log: the
+  // caller reports the cap and the write is refused instead of applied.
+  if (events.length - cut < Math.min(keep, PROVISIONAL_MATCHES))
+    return { removed: 0, kept: events.length }
 
   const players = await db
     .prepare(

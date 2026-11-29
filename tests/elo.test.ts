@@ -17,6 +17,7 @@ import {
   isKFactor,
   isPlacement,
   placementScores,
+  priorMatchCounts,
   provisionalK,
   rateMatch,
   replay,
@@ -759,6 +760,28 @@ describe('provisional K and formula versions', () => {
     expect(provisionalK(32, 5)).toBe(32)
     expect(provisionalK(8, 0)).toBe(16)
     expect(provisionalK(64, 0)).toBe(64)
+  })
+
+  test('prior counts follow replay order and ignore adjustments', () => {
+    const events: RatingEvent[] = [
+      oneVone('third', 4, 0),
+      oneVone('first', 0, 0),
+      {
+        id: 'adjust',
+        position: 1,
+        kind: 'adjust',
+        createdAt: 1,
+        updatedAt: 1,
+        payload: { playerId: 'a', elo: 700, reason: 'test' },
+      },
+      oneVone('second', 2, 0),
+    ]
+    const counts = priorMatchCounts(events)
+    // Input order does not matter; an adjustment neither appears nor counts.
+    expect(counts.get('first')).toEqual(new Map([['a', 0], ['b', 0]]))
+    expect(counts.get('second')).toEqual(new Map([['a', 1], ['b', 1]]))
+    expect(counts.get('third')).toEqual(new Map([['a', 2], ['b', 2]]))
+    expect(counts.has('adjust')).toBe(false)
   })
 
   test('v4 keeps the account K for every match, however new the player', () => {

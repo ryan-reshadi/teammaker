@@ -172,6 +172,29 @@ function eventFormula(payload) {
   return payload.formula === RATING_FORMULA ? RATING_FORMULA : 1;
 }
 var usesProvisionalK = (formula) => formula === RATING_FORMULA || formula === PLACEMENT_FORMULA;
+function priorMatchCounts(events) {
+  const played = new Map;
+  const counts = new Map;
+  const ordered = [...events].sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const event of ordered) {
+    if (event.kind !== "match")
+      continue;
+    const priors = new Map;
+    const seen = new Set;
+    for (const team of event.payload.teams) {
+      for (const player of team.players) {
+        if (!player.tracked || seen.has(player.id))
+          continue;
+        seen.add(player.id);
+        priors.set(player.id, played.get(player.id) ?? 0);
+      }
+    }
+    counts.set(event.id, priors);
+    for (const id of seen)
+      played.set(id, (played.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
 function knownAverage(teams, ratings) {
   let total = 0;
   let count = 0;
@@ -1973,14 +1996,32 @@ async function compactLog(db, groupId, keep = SQUASH_KEEP) {
   if (events.length <= keep)
     return { removed: 0, kept: events.length };
   let cut = events.length - keep;
-  for (let index = events.length - 1;index >= cut; index -= 1) {
-    const event = events[index];
-    if (event.kind === "match" && usesProvisionalK(eventFormula(event.payload))) {
-      cut = index + 1;
+  for (;; ) {
+    const priors = priorMatchCounts(events.slice(cut));
+    let unsafe = -1;
+    for (let index = events.length - 1;index >= cut; index -= 1) {
+      const event = events[index];
+      if (event.kind !== "match")
+        continue;
+      if (!usesProvisionalK(eventFormula(event.payload)))
+        continue;
+      const before = priors.get(event.id);
+      if (!before)
+        continue;
+      let provisional = false;
+      for (const count of before.values())
+        if (count < PROVISIONAL_MATCHES)
+          provisional = true;
+      if (!provisional)
+        continue;
+      unsafe = index;
       break;
     }
+    if (unsafe < 0)
+      break;
+    cut = unsafe + 1;
   }
-  if (cut >= events.length)
+  if (events.length - cut < Math.min(keep, PROVISIONAL_MATCHES))
     return { removed: 0, kept: events.length };
   const players = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at, base_elo, deleted_at FROM players WHERE group_id = ? ORDER BY created_at ASC, id ASC").bind(groupId).all();
   const kFactor = await getKFactor(db, groupId);

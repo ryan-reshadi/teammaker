@@ -271,7 +271,9 @@ original roles.
   recomputed from the ordered event log. Editing, reordering or deleting an event
   restores exactly the ratings history would have produced. At 1000 events the
   oldest 500 are folded into each anchor and deleted; ratings never move, but that
-  history is gone.
+  history is gone. The cut moves past an older-formula match only when replaying
+  it from the new window start would change its K, and a full log with no safe
+  cut refuses the write instead.
 - **Deleting players.** Removing a player archives them (`players.deleted_at`)
   rather than erasing the row, so every replay seeds them as before and nobody
   else's elo moves.
@@ -556,7 +558,10 @@ changing anything about sign-in.
   round snapshot is kept.
 - The server keeps the newest 1000 rating events per group; older ones are
   squashed into the anchors as described above, and a group's match list only
-  covers the kept window. Profiles fold a summary of the removed events first,
+  covers the kept window. A squash keeps its newest 500 whenever they replay to
+  the same ratings, and only cuts further to drop a match still inside someone's
+  provisional window; if it cannot cut safely it leaves the log alone and the
+  write is refused. Profiles fold a summary of the removed events first,
   so their totals, teammates and rivals survive; a cut made before profiles
   existed cannot be recovered and is reported as missing.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.

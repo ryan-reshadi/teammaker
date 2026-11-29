@@ -1248,6 +1248,78 @@ test(
 )
 
 test(
+  'a squash keeps its promised half when old-formula history sits inside it',
+  async () => {
+    const user = 'squash-legacy-deep'
+    // The one pre-flat-K match sits at position 749 of 1000: deep inside the
+    // newest half, but long past this roster's provisional window.
+    const { db } = await seedLog(user, 1000, 749)
+    const elosBefore = new Map(
+      (await rosterNow(user)).map((player) => [player.id, player.elo]),
+    )
+
+    expect(await compactLog(db, await groupFor(user))).toEqual({
+      removed: 500,
+      kept: 500,
+    })
+    expect(await rowCounts(db, user)).toEqual({ events: 500, results: 1500 })
+    for (const player of await rosterNow(user))
+      expect(player.elo).toBe(elosBefore.get(player.id)!)
+
+    const log = (await (await call('/api/matches', user)).json()) as {
+      events: { position: number }[]
+    }
+    expect(log.events).toHaveLength(500)
+    expect(log.events[0]!.position).toBe(500)
+  },
+  60_000,
+)
+
+test(
+  'a cut moves past a match that is still inside a provisional window',
+  async () => {
+    const user = 'squash-window-move'
+    // The tenth event is the old-formula one, so the cut has to keep the
+    // matches after it: replaying it from the window start would double its K
+    // and move every rating that follows.
+    const { db } = await seedLog(user, 20, 10)
+    const elosBefore = new Map(
+      (await rosterNow(user)).map((player) => [player.id, player.elo]),
+    )
+
+    expect(await compactLog(db, await groupFor(user), 10)).toEqual({
+      removed: 11,
+      kept: 9,
+    })
+    for (const player of await rosterNow(user))
+      expect(player.elo).toBe(elosBefore.get(player.id)!)
+  },
+  60_000,
+)
+
+test(
+  'a cut that would leave no rateable log is refused instead of applied',
+  async () => {
+    const user = 'squash-window-floor'
+    // Position 17 is provisional and only two matches follow it, so dropping it
+    // would leave a window nothing can replay: no history is removed.
+    const { db } = await seedLog(user, 20, 17)
+    const elosBefore = new Map(
+      (await rosterNow(user)).map((player) => [player.id, player.elo]),
+    )
+
+    expect(await compactLog(db, await groupFor(user), 5)).toEqual({
+      removed: 0,
+      kept: 20,
+    })
+    expect((await rowCounts(db, user)).events).toBe(20)
+    for (const player of await rosterNow(user))
+      expect(player.elo).toBe(elosBefore.get(player.id)!)
+  },
+  60_000,
+)
+
+test(
   'a second squash adds to what the match list says is missing',
   async () => {
     const user = 'squash-note'
