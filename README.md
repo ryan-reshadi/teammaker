@@ -161,10 +161,16 @@ incomplete sign-in configuration.
 | Sit-outs, generated and custom teams, saved rounds (this device) | yes | yes | yes |
 
 Which invite link a member or a request came through is share-menu information:
-owners and editors see it, viewers never do. The server is the authority. Every `/api/groups/:id/*` route resolves membership
+the owner is handed the link again, an editor sees which role and when, and a viewer never does. The server is the authority. Every `/api/groups/:id/*` route resolves membership
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
 on any mutation. Client role state is display only. All mutations are
-same-origin checked, and responses are `Cache-Control: private, no-store`.
+same-origin checked, and responses are `Cache-Control: private, no-store`. Every
+response also carries a strict CSP with `frame-ancestors 'none'`, nosniff, a
+same-origin referrer policy and a permissions policy. Connected player emails
+are editorial data: owners and editors see them on the roster, a viewer gets
+the players without the addresses. The unauthenticated health and invite
+reads, and the log-replaying profile and match reads, are rate-limited per
+instance.
 
 ## How the balancing works
 
@@ -427,7 +433,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (235 tests):
+`bun test` runs these suites (240 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
@@ -460,6 +466,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   (including a group's own tag ids) and custom-tag ranking.
 - `tests/app.test.ts` — the real API against Miniflare D1: group-scoped CRUD,
   tags, match replay, squash, archived players, isolation and refusals.
+- `tests/limit.test.ts` / `tests/joinRoute.test.ts` — the fixed-window limiter
+  and the join-token shape that keeps `/join/…` from rewriting an API path.
 - `tests/libsql.test.ts` — the production libSQL adapter against Bun SQLite:
   schema up/down migration, groups, tags, legacy events and squash.
 - `tests/rivals-browser.test.tsx` — the real import panel in a DOM, submitting
@@ -545,7 +553,14 @@ changing anything about sign-in.
   no presence indicator, and simultaneous edits are last-write-wins.
 - Invite links are multi-use until revoked and can be copied again from the
   share menu; there is no expiry UI yet. A link created before the token was
-  kept can be revoked but not re-copied.
+  kept can be revoked but not re-copied. The token stays in the invite row so
+  the owner can copy an active link again; only the owner is ever sent it, but
+  a database reader could replay it.
+- Rate limits live in each server instance, so they bound one caller rather
+  than a distributed flood.
+- The OCR weights are pinned files under `public/models` (21.5 MB). That fits
+  the Vercel build; a Sites deployment's 10 MiB per-asset limit would need them
+  split or moved to R2.
 - Player requests are reviewed in the app. Nothing is emailed, and a claim stays
   pending until an editor applies or dismisses it.
 - Screenshot import runs entirely in the browser and needs no extra deployment.
