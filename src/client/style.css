@@ -479,7 +479,9 @@ button.quiet {
   gap: 6px;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
-  transition: opacity var(--dur-2) var(--ease-soft);
+  transition:
+    opacity var(--dur-2) var(--ease-soft),
+    padding var(--dur-3) var(--ease-out);
 }
 
 .player-main {

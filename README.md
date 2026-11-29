@@ -61,9 +61,11 @@ incomplete sign-in configuration.
   first, so the name always reads in full, with username, connected emails, team
   and sit-out beneath it. Its own chevron on the first line folds that one
   placard, while **Collapse all / Uncollapse all** in the panel head folds the
-  whole roster; the choice is remembered per group on this device. The list has
-  its own scroll rail on desktop and a capped scroll area on narrow screens, so
-  the builder stays in view.
+  whole roster; the choice is remembered per group on this device. Folding eases
+  the placard's height and settles its contents in, so the list slides rather
+  than jumping (and holds still under reduced motion). The list has its own
+  scroll rail on desktop and a capped scroll area on narrow screens, so the
+  builder stays in view.
 - **Full roster** — **View full roster** opens a full-screen grid of everyone in
   the group. Choose which details each card shows (username, emails, elo, rank,
   tags, team, sit-out), switch between compact and comfortable density, and sort

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   clampElo,
   skillFromElo,
@@ -114,6 +114,84 @@ export function Roster({
   const benched = players.filter((player) => sitting.has(player.id)).length
   const average = players.length ? Math.round(total / players.length) : 0
 
+  const rows = useRef(new Map<string, HTMLLIElement>())
+  const heightsBefore = useRef(new Map<string, number>())
+  const lastCollapsed = useRef<string[]>(collapsedIds)
+
+  /** Records a row's height so its fold can ease from there instead of jumping. */
+  const rememberHeight = (id: string) => {
+    const row = rows.current.get(id)
+    if (row) heightsBefore.current.set(id, row.getBoundingClientRect().height)
+  }
+
+  /** The panel head folds or unfolds every placard; remember them all first. */
+  const toggleAll = () => {
+    for (const [id, row] of rows.current) {
+      heightsBefore.current.set(id, row.getBoundingClientRect().height)
+    }
+    if (allFolded) onExpandAll()
+    else onCollapseAll()
+  }
+
+  // Folding swaps one placard layout for another, so there is no height to
+  // transition in CSS. Ease the row from the height it had a moment ago to the
+  // height it has now and let the new contents fade and settle in; rows out of
+  // view are left alone because nobody can see them move.
+  useLayoutEffect(() => {
+    const changed = lastCollapsed.current !== collapsedIds
+    lastCollapsed.current = collapsedIds
+    const before = heightsBefore.current
+    heightsBefore.current = new Map()
+    if (!changed) return
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduceMotion) return
+    const ease = 'cubic-bezier(0.22, 0.61, 0.36, 1)'
+    for (const [id, row] of rows.current) {
+      const from = before.get(id)
+      if (from === undefined) continue
+      const rect = row.getBoundingClientRect()
+      if (Math.abs(rect.height - from) < 2) continue
+      if (rect.bottom < 0 || rect.top > window.innerHeight) continue
+      row.animate(
+        [
+          { height: `${from}px`, overflow: 'hidden' },
+          { height: `${rect.height}px`, overflow: 'hidden' },
+        ],
+        { duration: 260, easing: ease },
+      )
+      row
+        .querySelector('.collapse-toggle')
+        ?.animate(
+          [
+            { opacity: 0, transform: 'rotate(-45deg) scale(0.85)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          { duration: 240, easing: ease, fill: 'backwards' },
+        )
+      // The name line leads, then the rating and the footer follow it in.
+      row
+        .querySelectorAll(
+          '.player-compact, .player-main, .player-rating, .player-foot',
+        )
+        .forEach((block, index) => {
+          block.animate(
+            [
+              { opacity: 0, transform: 'translateY(-4px)' },
+              { opacity: 1, transform: 'none' },
+            ],
+            {
+              duration: 220,
+              delay: index * 18,
+              easing: ease,
+              fill: 'backwards',
+            },
+          )
+        })
+    }
+  }, [collapsedIds])
+
   const add = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!canEdit) return
@@ -211,7 +289,7 @@ export function Roster({
             <button
               type="button"
               className="quiet collapse-all"
-              onClick={allFolded ? onExpandAll : onCollapseAll}
+              onClick={toggleAll}
             >
               {allFolded ? 'Uncollapse all' : 'Collapse all'}
             </button>
@@ -322,6 +400,10 @@ export function Roster({
             return (
               <li
                 key={player.id}
+                ref={(node) => {
+                  if (node) rows.current.set(player.id, node)
+                  else rows.current.delete(player.id)
+                }}
                 className={`player-row${isSitting ? ' benched' : ''}${
                   isFolded ? ' folded' : ''
                 }`}
@@ -345,7 +427,10 @@ export function Roster({
                         aria-expanded={false}
                         aria-label={`Expand ${player.name}`}
                         title="Expand details"
-                        onClick={() => onToggleCollapse(player.id)}
+                        onClick={() => {
+                          rememberHeight(player.id)
+                          onToggleCollapse(player.id)
+                        }}
                       >
                         ▸
                       </button>
@@ -451,7 +536,10 @@ export function Roster({
                     aria-expanded={true}
                     aria-label={`Collapse ${player.name}`}
                     title="Collapse details"
-                    onClick={() => onToggleCollapse(player.id)}
+                    onClick={() => {
+                      rememberHeight(player.id)
+                      onToggleCollapse(player.id)
+                    }}
                   >
                     ▾
                   </button>
