@@ -34,6 +34,7 @@ export function History({ rounds, onRemove }: Props) {
           className="quiet history-toggle"
           aria-expanded={open}
           aria-controls="history-body"
+          aria-label={open ? 'Collapse saved rounds' : 'Expand saved rounds'}
           onClick={() => setOpen((value) => !value)}
         >
           {open ? 'Collapse' : 'Expand'}

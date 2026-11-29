@@ -4,8 +4,8 @@ Balanced teams from an elo-rated roster — now a shared team tracker. Each
 **group** is one roster with its own elo history and its own skill tags: make
 one per game or friend circle, invite people with a link, and choose who can
 edit. Editors record matches and change ratings; viewers read everything and
-build teams on their own device. Who is sitting out and the teams you generate
-never leave your browser.
+build teams on their own device. Who is sitting out, the teams you generate and
+the custom teams you build never leave your browser.
 
 A single-page React app served by a Hono Worker on Freebuff Sites, with a D1
 database for shared groups and a device-local fallback that works without an
@@ -57,7 +57,17 @@ incomplete sign-in configuration.
   their username and manages their connected emails. "Add several at once"
   pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
   header tracks player count, total elo, average and how many are sitting out on
-  this device.
+  this device. Each placard folds to a compact line (name, username, connected
+  emails, elo and sit-out), with **Collapse all / Uncollapse all** in the panel
+  head and the choice remembered per group on this device. The list has its own
+  scroll rail on desktop and a capped scroll area on narrow screens, so the
+  builder stays in view.
+- **Full roster** — **View full roster** opens a full-screen grid of everyone in
+  the group. Choose which details each card shows (username, emails, elo, rank,
+  tags, team, sit-out), switch between compact and comfortable density, and sort
+  by rank, elo, name or a custom order. In custom order, cards can be dragged
+  into place or moved with arrow buttons; the field, density and ordering
+  choices are remembered per group on this device.
 - **Skill tags** — each group defines its own tags (up to 16) in the **Tags**
   dialog. Any player can carry any number of them. Tags are used to give each
   team a working composition, not just equal totals, and editors can rename,
@@ -72,6 +82,14 @@ incomplete sign-in configuration.
   **Pair rules** keep chosen players together or apart as
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
   for fuller tag coverage.
+- **Custom teams** — switch the builder from **Balanced** to **Custom** to build
+  a split by hand. Drag a player from the roster by its grip onto a team, or use
+  the team menu on the placard for tap and keyboard assignment; teams also have
+  a remove button and dropping back on the roster unassigns. Custom columns show
+  the same live elo sum, size weighting, win odds, spread and role coverage as a
+  generated split, and can be saved as a round. The draft lives for this session
+  only: reloading, switching groups or pressing **Generate balanced teams**
+  replaces it.
 - **Sit out** — a per-player toggle. It is stored in this browser only, separately
   for each group, and never written to the shared roster. When the available
   players do not divide evenly, the helper names who should sit (fewest logged
@@ -103,8 +121,9 @@ incomplete sign-in configuration.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced, and each
   card shows the spread under the current size weighting, so an older snapshot
-  saved with raw sums still reads like the builder would rate it. Existing
-  account rounds are offered once for import into the browser.
+  saved with raw sums still reads like the builder would rate it. The whole
+  panel can be collapsed from its header. Existing account rounds are offered
+  once for import into the browser.
 - **Live updates** — while a group is open, a small revision poll notices when
   someone else edits the roster, tags, log or K, and reloads the authoritative
   data. Open forms keep their draft; the new data lands behind them. If the
@@ -122,7 +141,7 @@ incomplete sign-in configuration.
 | File or cancel your own player-link request | yes | yes | yes |
 | Rename group, change K | yes | yes | — |
 | Invite links, member roles, remove members, delete group | yes | — | — |
-| Sit-outs, generated teams, saved rounds (this device) | yes | yes | yes |
+| Sit-outs, generated and custom teams, saved rounds (this device) | yes | yes | yes |
 
 The server is the authority. Every `/api/groups/:id/*` route resolves membership
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
@@ -375,7 +394,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (217 tests):
+`bun test` runs these suites (226 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, viewer refusal
   on every mutating route, player-claim requests (create and link, approval,
@@ -393,6 +412,11 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   changes, squash behaviour and formula compatibility.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, pair rules, tag coverage ranking and sit-out suggestions.
+- `tests/customTeams.test.ts` — manual assignment and moving between teams,
+  team-count resizing, roster/sit-out reconciliation, and the live custom stats
+  against the same size weighting and odds the solver uses.
+- `tests/rosterView.test.ts` — full-roster field/density/sort preferences,
+  custom-order reconciliation and the rank, elo, name and custom orderings.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage
   (including a group's own tag ids) and custom-tag ranking.
 - `tests/app.test.ts` — the real API against Miniflare D1: group-scoped CRUD,
@@ -470,6 +494,8 @@ changing anything about sign-in.
 ## Current limits
 
 - Saved rounds are capped at the newest 60 per group, per device.
+- A custom team draft and the Balanced/Custom choice are session-only; only the
+  round snapshot is kept.
 - The server keeps the newest 1000 rating events per group; older ones are
   squashed into the anchors as described above, and a group's match list only
   covers the kept window. Profiles fold a summary of the removed events first,

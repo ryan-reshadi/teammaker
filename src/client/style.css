@@ -299,11 +299,13 @@ a {
   display: grid;
   grid-template-columns: minmax(330px, 400px) minmax(0, 1fr);
   gap: 20px;
-  align-items: start;
+  /* The left column stretches beside the builder so its roster can stick. */
+  align-items: stretch;
 }
 
 .column {
   display: grid;
+  align-content: start;
   gap: 20px;
   min-width: 0;
 }
