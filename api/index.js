@@ -1152,6 +1152,10 @@ var mapRound = (row) => {
   }
 };
 
+// src/shared/text.ts
+var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+var cleanText = (value) => value.replace(UNSAFE_TEXT, "");
+
 // src/worker/groups.ts
 var MAX_GROUPS = 25;
 var MAX_MEMBERS = 100;
@@ -1175,19 +1179,19 @@ var readNote = (value) => {
     return "";
   if (typeof value !== "string")
     return null;
-  const note = value.trim().replace(/\s+/g, " ");
+  const note = cleanText(value.trim()).replace(/\s+/g, " ");
   return note.length <= MAX_REQUEST_NOTE ? note : null;
 };
 var readGroupName = (value) => {
   if (typeof value !== "string")
     return null;
-  const name = value.trim();
+  const name = cleanText(value.trim());
   return name.length >= 1 && name.length <= MAX_GROUP_NAME ? name : null;
 };
 var readTagLabel = (value) => {
   if (typeof value !== "string")
     return null;
-  const label = value.trim().replace(/\s+/g, " ");
+  const label = cleanText(value.trim()).replace(/\s+/g, " ");
   return label.length >= 1 && label.length <= MAX_TAG_LABEL ? label : null;
 };
 var readTagShort = (value) => {
@@ -1195,7 +1199,7 @@ var readTagShort = (value) => {
     return "";
   if (typeof value !== "string")
     return null;
-  const short = value.trim();
+  const short = cleanText(value.trim());
   return short.length <= MAX_TAG_SHORT && !/[\u0000-\u001f\u007f]/.test(short) ? short : null;
 };
 var mapTag = (row) => ({
@@ -1262,7 +1266,7 @@ async function loadGroupDetail(db, groupId, sub, origin) {
       joinedAt: row.created_at
     },
     ...members.results.map((member) => {
-      const invite = inviteRef(member, origin);
+      const invite = inviteRef(member, role === "owner" ? origin : undefined);
       return {
         id: member.user_sub,
         name: member.display_name || "Member",
@@ -1534,6 +1538,59 @@ async function foldProfileBaselines(db, groupId, events, at) {
          DO UPDATE SET stats = excluded.stats, updated_at = excluded.updated_at`).bind(groupId, id, JSON.stringify(foldProfile(events, id, known.get(id) ?? null)), at));
 }
 
+// src/shared/security.ts
+var SECURITY_HEADERS = {
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self' data:",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "object-src 'none'"
+  ].join("; "),
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()"
+};
+var DEV_SECURITY_HEADERS = {
+  ...SECURITY_HEADERS,
+  "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'wasm-unsafe-eval'", "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'").replace("connect-src 'self' data:", "connect-src 'self' data: ws://127.0.0.1:* ws://localhost:*")
+};
+
+// src/worker/limit.ts
+var buckets = new Map;
+var MAX_BUCKETS = 4096;
+function clientKey(request) {
+  const forwarded = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-vercel-forwarded-for") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for") ?? "";
+  return forwarded.split(",").pop().trim() || "local";
+}
+function allowRequest(key, limit, windowMs = 60000, now = Date.now()) {
+  let bucket = buckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (buckets.size > MAX_BUCKETS) {
+    for (const [entry, value] of buckets)
+      if (value.resetAt <= now)
+        buckets.delete(entry);
+    while (buckets.size > MAX_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined)
+        break;
+      buckets.delete(oldest);
+    }
+  }
+  return bucket.count <= limit;
+}
+
 // src/worker/app.ts
 var ROSTER_LIMIT = 200;
 var MAX_BATCH = 50;
@@ -1544,14 +1601,14 @@ var MATCH_ERROR = "A match needs two to eight teams, damage for every player, a 
 var readName = (value) => {
   if (typeof value !== "string")
     return null;
-  const name = value.trim();
+  const name = cleanText(value.trim());
   return name.length >= 1 && name.length <= 40 ? name : null;
 };
 var MAX_USERNAME = 32;
 var readUsername = (value) => {
   if (typeof value !== "string")
     return null;
-  const username = value.trim();
+  const username = cleanText(value.trim());
   return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username) ? username : null;
 };
 var readSkill = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
@@ -1644,7 +1701,7 @@ function readMatchInput(value) {
   const record = value;
   if (Object.keys(record).some((key) => key !== "label" && key !== "teams" && key !== "winner"))
     return null;
-  const label = record.label === undefined ? "" : typeof record.label === "string" && record.label.trim().length <= MAX_LABEL ? record.label.trim() : null;
+  const label = record.label === undefined ? "" : typeof record.label === "string" && record.label.trim().length <= MAX_LABEL ? cleanText(record.label.trim()) : null;
   if (label === null)
     return null;
   if (!Array.isArray(record.teams) || record.teams.length < 2 || record.teams.length > MAX_MATCH_TEAMS)
@@ -1738,9 +1795,9 @@ async function getLegacyK(db, groupId, currentK) {
 async function pinLegacyK(db, groupId, legacyK) {
   await db.prepare("INSERT INTO group_rating_meta (group_id, legacy_k, created_at) VALUES (?, ?, ?) ON CONFLICT(group_id) DO NOTHING").bind(groupId, legacyK, Date.now()).run();
 }
-async function loadPlayers(db, groupId, allowedTags) {
+async function loadPlayers(db, groupId, allowedTags, includeEmails = true) {
   const result = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE group_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, id ASC").bind(groupId).all();
-  const emails = await loadEmailMap(db, groupId);
+  const emails = includeEmails ? await loadEmailMap(db, groupId) : new Map;
   return result.results.map((row) => mapPlayer(row, allowedTags, emails.get(row.id) ?? []));
 }
 async function loadPlayerEmailList(db, groupId, playerId) {
@@ -2040,6 +2097,12 @@ async function trackedIdsExist(db, groupId, ids, includeArchived = false) {
 }
 function createApp(authenticate = currentUser) {
   const app = new Hono;
+  app.use("*", async (c, next) => {
+    const headers = isLocalPreview(c.req.raw, c.env) ? DEV_SECURITY_HEADERS : SECURITY_HEADERS;
+    for (const [name, value] of Object.entries(headers))
+      c.header(name, value);
+    await next();
+  });
   app.use("/api/*", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -2048,6 +2111,13 @@ function createApp(authenticate = currentUser) {
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: "Request is too large." }, 413)
   }));
+  app.use("/api/health", async (c, next) => {
+    if (!allowRequest(`health:${clientKey(c.req.raw)}`, 120, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    await next();
+  });
   app.get("/api/health", async (c) => {
     c.header("Cache-Control", "private, no-store");
     const db = c.env.DB;
@@ -2072,6 +2142,13 @@ function createApp(authenticate = currentUser) {
     database: Boolean(c.env.DB)
   }));
   const guard = groupGuard(authenticate);
+  app.use("/api/invites/:token", async (c, next) => {
+    if (!allowRequest(`invite:${clientKey(c.req.raw)}`, 120, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    await next();
+  });
   app.get("/api/invites/:token", async (c) => {
     if (!c.env.DB)
       return c.json({ error: "This app is still being set up. Please try again later." }, 503);
@@ -2096,6 +2173,15 @@ function createApp(authenticate = currentUser) {
   app.use("/api/invites/:token/accept", sessionGuard(authenticate));
   app.use("/api/groups/:groupId", guard);
   app.use("/api/groups/:groupId/*", guard);
+  app.use("/api/groups/:groupId/*", async (c, next) => {
+    const path = c.req.path;
+    const replay = c.req.method === "GET" && (path.endsWith("/matches") || path.endsWith("/profile"));
+    if (replay && !allowRequest(`read:${c.get("user").sub}`, 120, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    await next();
+  });
   app.get("/api/groups", async (c) => {
     const db = c.get("db");
     const user = c.get("user");
@@ -2406,7 +2492,7 @@ function createApp(authenticate = currentUser) {
     ]);
     const origin = appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin;
     return c.json({
-      requests: rows.results.map((row) => mapRequest(row, user.sub, origin)),
+      requests: rows.results.map((row) => mapRequest(row, user.sub, c.get("role") === "owner" ? origin : undefined)),
       connected: mine.results.length > 0,
       playerIds: mine.results.map((row) => row.player_id)
     });
@@ -2439,6 +2525,8 @@ function createApp(authenticate = currentUser) {
     if (!row)
       return c.json({ error: "Request not found." }, 404);
     const now = Date.now();
+    if (row.requester_sub === c.get("user").sub && c.get("role") !== "owner")
+      return c.json({ error: "Ask the group owner to approve your own claim." }, 403);
     const claimed = await db.prepare(`UPDATE group_player_requests SET status = 'approved', decided_by_sub = ?, decided_at = ?, updated_at = ?
          WHERE id = ? AND group_id = ? AND status = 'pending' RETURNING id`).bind(c.get("user").sub, now, now, id, groupId).first();
     if (!claimed)
@@ -2517,7 +2605,9 @@ function createApp(authenticate = currentUser) {
     const db = c.get("db");
     const groupId = c.get("groupId");
     const tags = (await loadTags(db, groupId)).map((tag) => tag.id);
-    return c.json({ players: await loadPlayers(db, groupId, tags) });
+    return c.json({
+      players: await loadPlayers(db, groupId, tags, c.get("role") !== "viewer")
+    });
   });
   app.post("/api/groups/:groupId/players", async (c) => {
     const db = c.get("db");
