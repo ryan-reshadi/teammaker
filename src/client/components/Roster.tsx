@@ -499,10 +499,10 @@ export function Roster({
                     )}
                   </div>
                   <div className="player-actions">
-                    {canEdit && onOpenProfile && (
+                    {canEdit && (
                       <button
                         type="button"
-                        className="quiet player-edit"
+                        className="player-edit"
                         aria-label={`Edit ${player.name}`}
                         title="Edit name, username and connected emails"
                         onClick={() => openDetails(player)}

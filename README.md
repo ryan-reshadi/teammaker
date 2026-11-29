@@ -52,10 +52,12 @@ incomplete sign-in configuration.
   editors connect or disconnect emails from a player's details.
 - **Roster** — add a player with a name and a rating. The ten-tick control shows
   the elo band and seeds a new player at rating × 100; the badge beside it shows
-  the exact elo and opens an advanced field that edits it directly. Names rename
-  inline, and "Add several at once" pastes a newline- or comma-separated list
-  (everyone joins at 5 / 500). The header tracks player count, total elo, average
-  and how many are sitting out on this device.
+  the exact elo and opens an advanced field that edits it directly. A player's
+  name opens their profile, and the row's **Edit** action renames them, sets
+  their username and manages their connected emails. "Add several at once"
+  pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
+  header tracks player count, total elo, average and how many are sitting out on
+  this device.
 - **Skill tags** — each group defines its own tags (up to 16) in the **Tags**
   dialog. Any player can carry any number of them. Tags are used to give each
   team a working composition, not just equal totals, and editors can rename,

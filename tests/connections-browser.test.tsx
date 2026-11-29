@@ -1318,6 +1318,10 @@ test('the roster editor connects and disconnects player emails', async () => {
   await openGroup(groupId, OWNER)
   await waitForText('Ada', 'the roster')
 
+  // The name opens the profile, so the row carries its own Edit action.
+  expect(
+    document.querySelector('button.player-edit')?.getAttribute('aria-label'),
+  ).toBe('Edit Ada')
   await click(findButton('Edit'))
   await waitForText('Connected emails', 'the player details editor')
   expect(bodyText()).toContain('No emails connected.')
