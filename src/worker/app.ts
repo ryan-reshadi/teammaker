@@ -1433,19 +1433,28 @@ export function createApp(authenticate: Authenticate = currentUser) {
     )
   })
 
+  // An active link can be copied again from the kept token, so the owner does
+  // not have to mint a new one per person. Every other member gets the metadata
+  // only, which keeps creating (and handing out) invite links owner-only.
   app.get('/api/groups/:groupId/invites', async (c) => {
     const rows = await c
       .get('db')
       .prepare(
-        'SELECT id, role, created_at FROM group_invites WHERE group_id = ? AND revoked_at IS NULL ORDER BY created_at DESC',
+        'SELECT id, role, created_at, token FROM group_invites WHERE group_id = ? AND revoked_at IS NULL ORDER BY created_at DESC',
       )
       .bind(c.get('groupId'))
-      .all<{ id: string; role: string; created_at: number }>()
+      .all<{ id: string; role: string; created_at: number; token: string | null }>()
+    const origin =
+      c.get('role') === 'owner'
+        ? appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin
+        : null
     return c.json({
       invites: rows.results.map((row) => ({
         id: row.id,
         role: row.role === 'editor' ? 'editor' : 'viewer',
         createdAt: row.created_at,
+        // A link made before tokens were kept has none to show.
+        ...(origin && row.token ? { url: `${origin}/join/${row.token}` } : {}),
       })),
     })
   })

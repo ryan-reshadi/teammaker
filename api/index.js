@@ -2276,12 +2276,14 @@ function createApp(authenticate = currentUser) {
     return c.json({ invite: { id, role, createdAt: now, url: `${origin}/join/${token}` } }, 201);
   });
   app.get("/api/groups/:groupId/invites", async (c) => {
-    const rows = await c.get("db").prepare("SELECT id, role, created_at FROM group_invites WHERE group_id = ? AND revoked_at IS NULL ORDER BY created_at DESC").bind(c.get("groupId")).all();
+    const rows = await c.get("db").prepare("SELECT id, role, created_at, token FROM group_invites WHERE group_id = ? AND revoked_at IS NULL ORDER BY created_at DESC").bind(c.get("groupId")).all();
+    const origin = c.get("role") === "owner" ? appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin : null;
     return c.json({
       invites: rows.results.map((row) => ({
         id: row.id,
         role: row.role === "editor" ? "editor" : "viewer",
-        createdAt: row.created_at
+        createdAt: row.created_at,
+        ...origin && row.token ? { url: `${origin}/join/${row.token}` } : {}
       }))
     });
   });

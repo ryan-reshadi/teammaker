@@ -96,9 +96,10 @@ export function ShareDialog({
 }) {
   const [invites, setInvites] = useState<GroupInvite[]>([])
   const [role, setRole] = useState<'editor' | 'viewer'>('viewer')
-  const [created, setCreated] = useState<{ url: string; role: string } | null>(null)
+  /** The link just created: its row opens focused, ready to copy. */
+  const [createdId, setCreatedId] = useState('')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ id: string; text: string } | null>(null)
   const base = `/api/groups/${encodeURIComponent(group.id)}`
 
   const loadInvites = async () => {
@@ -117,28 +118,28 @@ export function ShareDialog({
 
   const create = async () => {
     setError('')
-    setCreated(null)
     try {
       const body = await api<{ invite: GroupInvite }>(
         `${base}/invites`,
         json('POST', { role }),
       )
-      setCreated({ url: body.invite.url ?? '', role })
+      setCreatedId(body.invite.id)
       await loadInvites()
     } catch (problemValue) {
       setError(problem(problemValue))
     }
   }
 
-  const copy = async () => {
-    if (!created?.url) return
+  /** Any active link can go out again; nothing is minted for each person. */
+  const copy = async (invite: GroupInvite) => {
+    if (!invite.url) return
     try {
-      await navigator.clipboard.writeText(created.url)
-      setNotice('Link copied')
+      await navigator.clipboard.writeText(invite.url)
+      setNotice({ id: invite.id, text: 'Copied' })
     } catch {
-      setNotice('Select the link and copy it')
+      setNotice({ id: invite.id, text: 'Select the link and copy it' })
     }
-    window.setTimeout(() => setNotice(''), 2500)
+    window.setTimeout(() => setNotice(null), 2500)
   }
 
   const revoke = async (id: string) => {
@@ -176,8 +177,9 @@ export function ShareDialog({
       <div className="dialog share-dialog">
         <h2>Share “{group.name}”</h2>
         <p className="hint">
-          Anyone signed in who opens the link joins this group. Owner-only
-          controls stay here; members can be changed or removed at any time.
+          Anyone signed in who opens the link joins this group. An active link
+          can be copied again for each new person, so you never need to make a
+          fresh one; revoked links stop working immediately.
         </p>
 
         <div className="share-create">
@@ -196,29 +198,51 @@ export function ShareDialog({
             Create invite link
           </button>
         </div>
-        {created && (
-          <div className="invite-link">
-            <input
-              className="input"
-              readOnly
-              aria-label="Invite link"
-              value={created.url}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-            <button type="button" className="quiet" onClick={() => void copy()}>
-              {notice || 'Copy'}
-            </button>
-            <span className="hint">{roleLabel(created.role)}</span>
-          </div>
-        )}
-
-        {invites.length > 0 && (
-          <div className="share-section">
-            <h3>Active links</h3>
-            <ul className="member-list">
+        <div className="share-section">
+          <h3>Active links</h3>
+          {invites.length === 0 ? (
+            <p className="hint">
+              No active links yet — create one and copy it for as many people
+              as you like.
+            </p>
+          ) : (
+            <ul className="member-list invite-list">
               {invites.map((invite) => (
-                <li key={invite.id}>
-                  <span>{roleLabel(invite.role)}</span>
+                <li
+                  key={invite.id}
+                  className={
+                    invite.id === createdId ? 'invite-row fresh' : 'invite-row'
+                  }
+                >
+                  <span className="invite-role">{roleLabel(invite.role)}</span>
+                  {invite.url ? (
+                    <>
+                      <input
+                        className="input invite-url"
+                        readOnly
+                        autoFocus={invite.id === createdId}
+                        aria-label={`Invite link (${roleLabel(invite.role)})`}
+                        value={invite.url}
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                      <button
+                        type="button"
+                        className="quiet"
+                        onClick={() => void copy(invite)}
+                      >
+                        Copy
+                      </button>
+                      {notice?.id === invite.id && (
+                        <span className="hint" role="status">
+                          {notice.text}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="hint invite-missing">
+                      Link unavailable — create a new one
+                    </span>
+                  )}
                   <span className="muted">
                     {new Date(invite.createdAt).toLocaleDateString()}
                   </span>
@@ -232,8 +256,8 @@ export function ShareDialog({
                 </li>
               ))}
             </ul>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="share-section">
           <h3>People with access</h3>

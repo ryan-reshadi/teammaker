@@ -34,10 +34,14 @@ incomplete sign-in configuration.
   and groups shared with you appear in one list; the chip beside the switcher
   says whether you are the owner, can edit, or are view-only.
 - **Sharing** — the owner opens **Share** and creates a viewer or editor invite
-  link. Anyone signed in who opens the link joins with that role. The same panel
-  lists everyone with access, including which link brought them in: change a
-  role or remove somebody at any time. Links can be revoked and stop working
-  immediately. There is no email lookup or delivery, by design.
+  link. Anyone signed in who opens the link joins with that role. Every active
+  link stays in the panel with its own **Copy**, so one link goes out to as many
+  people as needed instead of minting a new one each time; a link made before
+  copying was supported says so and can only be revoked. The same panel lists
+  everyone with access, including which link brought them in: change a role or
+  remove somebody at any time. Links can be revoked and stop working
+  immediately, and only the owner is sent their addresses. There is no email
+  lookup or delivery, by design.
 - **Player connections** — after signing in on an invite, the visitor picks the
   roster player they are (“I'm already on the roster”) or proposes a new one with
   a display name and username — never an elo. Either choice is sent as a request
@@ -342,11 +346,12 @@ account's own record of the connection; only an editor's approval touches the
 roster, and an approved new player is inserted at 0 elo with no tags and the
 requester's email attached.
 
-`group_invites.token` is the raw token kept beside its hash, so an active link
-can be handed back later without minting a new one; a link created before the
-column existed keeps `''`. `group_members.invite_id` and
-`group_player_requests.invite_id` record which link someone came through —
-attribution for the share menu, never an authorization key.
+`group_invites.token` is the raw token kept beside its hash so the owner can copy
+an active link again; only the owner's share-view response carries it, and a link
+created before the column existed keeps `''`, which is why it can be revoked but
+not re-copied. `group_members.invite_id` and `group_player_requests.invite_id`
+record which link someone came through — attribution for the share menu, never
+an authorization key.
 
 `group_player_profiles` holds one JSON summary per player of the matches a
 squash removed: rated totals, the best and worst rating swing, the run it ended
@@ -401,7 +406,7 @@ group is remembered per device too.
 | GET/PUT | `/api/groups/:id/settings` | `{ kFactor }` per group, 8–64 |
 | POST | `/api/groups/:id/tags` | `{ label, short? }`; up to 16 tags |
 | PATCH/DELETE | `/api/groups/:id/tags/:tagId` | rename/reorder, or delete and strip |
-| POST/GET | `/api/groups/:id/invites` | owner creates `{ role }` → link; lists active links |
+| POST/GET | `/api/groups/:id/invites` | owner creates `{ role }` → link; lists active links with their `url` for the owner |
 | DELETE | `/api/groups/:id/invites/:inviteId` | revoke; owner |
 | GET | `/api/groups/:id/members` | people with access |
 | PATCH/DELETE | `/api/groups/:id/members/:userId` | role or removal; owner |
@@ -423,9 +428,9 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 `bun test` runs these suites (235 tests):
 
-- `tests/groups.test.ts` — group CRUD, invite join/preview/revoke, the invite
-  link a request and a member came through, viewer refusal on every mutating
-  route, player-claim requests (create and link, approval,
+- `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
+  active link again (owner only), the invite link a request and a member came
+  through, viewer refusal on every mutating route, player-claim requests (create and link, approval,
   cancellation and the 0-elo start), editor-managed emails, non-member 404s,
   cross-group isolation, owner-only sharing, tag scoping and stripping,
   device-local sit-outs, read-only legacy rounds, and idempotent migration of a
@@ -537,7 +542,9 @@ changing anything about sign-in.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.
 - Live updates are revision-polled (~2.5 s while the tab is visible). There is
   no presence indicator, and simultaneous edits are last-write-wins.
-- Invite links are multi-use until revoked; there is no expiry UI yet.
+- Invite links are multi-use until revoked and can be copied again from the
+  share menu; there is no expiry UI yet. A link created before the token was
+  kept can be revoked but not re-copied.
 - Player requests are reviewed in the app. Nothing is emailed, and a claim stays
   pending until an editor applies or dismisses it.
 - Screenshot import runs entirely in the browser and needs no extra deployment.

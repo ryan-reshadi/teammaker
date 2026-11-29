@@ -86,7 +86,10 @@ export type GroupInvite = {
   id: string
   role: 'editor' | 'viewer'
   createdAt: number
-  /** Only present in the response that creates the link. */
+  /**
+   * The copyable link, sent only to the owner. Absent when only the token's
+   * hash was kept, which is every link created before copying was supported.
+   */
   url?: string
 }
 

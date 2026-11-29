@@ -3,6 +3,7 @@ import { Miniflare } from 'miniflare'
 import { createApp } from '../src/worker/app'
 import type { Env } from '../src/worker/auth'
 import type { Database } from '../src/worker/db'
+import { hashInviteToken } from '../src/worker/groups'
 
 const runtime = new Miniflare({
   workers: [
@@ -963,6 +964,64 @@ test('every refusal is private and carries no-store', async () => {
   expect(response.headers.get('Cache-Control')).toBe('private, no-store')
   const crossOrigin = await call('/api/groups', 'nobody', 'POST', { name: 'x' }, 'https://evil.example')
   expect(crossOrigin.status).toBe(403)
+})
+
+test('an active invite link is listed back to its owner so it can be copied again', async () => {
+  const group = await createGroup('copy-owner')
+  const created = await invite(group, 'copy-owner', 'viewer')
+
+  // Reopening the share menu returns the same link, not a fresh one, and what
+  // it returns is the working credential.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const listed = (await (
+      await call(base(group, '/invites'), 'copy-owner')
+    ).json()) as { invites: { id: string; role: string; url?: string }[] }
+    expect(listed.invites).toHaveLength(1)
+    expect(listed.invites[0]).toMatchObject({
+      id: created.id,
+      role: 'viewer',
+      url: created.url,
+    })
+    expect((await call(`/api/invites/${created.token}`, 'copy-bob')).status).toBe(200)
+  }
+  expect(
+    (await call(`/api/invites/${created.token}/accept`, 'copy-bob', 'POST')).status,
+  ).toBe(200)
+
+  // Sharing stays owner-managed: a member sees that a link exists, never its
+  // token.
+  const member = (await (
+    await call(base(group, '/invites'), 'copy-bob')
+  ).json()) as { invites: { id: string; url?: string }[] }
+  expect(member.invites).toHaveLength(1)
+  expect(member.invites[0]!.id).toBe(created.id)
+  expect(member.invites[0]!.url).toBeUndefined()
+
+  // A link made before tokens were kept still works and still revokes; it just
+  // cannot be copied again.
+  const legacyToken = 'legacy-token-value'
+  await env.DB!.prepare(
+    `INSERT INTO group_invites (id, group_id, role, token_hash, created_by_sub, created_at)
+     VALUES (?, ?, 'viewer', ?, ?, ?)`,
+  )
+    .bind(
+      'legacy-invite',
+      group.id,
+      await hashInviteToken(legacyToken),
+      'copy-owner',
+      Date.now(),
+    )
+    .run()
+  expect((await call(`/api/invites/${legacyToken}`, 'copy-carol')).status).toBe(200)
+  const listed = (await (
+    await call(base(group, '/invites'), 'copy-owner')
+  ).json()) as { invites: { id: string; url?: string }[] }
+  const legacy = listed.invites.find((entry) => entry.id === 'legacy-invite')
+  expect(legacy).toBeDefined()
+  expect(legacy!.url).toBeUndefined()
+  expect(
+    (await call(base(group, '/invites/legacy-invite'), 'copy-owner', 'DELETE')).status,
+  ).toBe(200)
 })
 
 test('a join request and the member list name the invite link used to join', async () => {
