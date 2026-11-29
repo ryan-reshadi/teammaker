@@ -81,7 +81,9 @@ incomplete sign-in configuration.
   tags, team, sit-out), switch between compact and comfortable density, and sort
   by rank, elo, name or a custom order. In custom order, cards can be dragged
   into place or moved with arrow buttons; the field, density and ordering
-  choices are remembered per group on this device.
+  choices are remembered per group on this device. A player's name opens their
+  profile in the same small dialog as the roster rows, over the full-roster
+  view.
 - **Skill tags** — each group defines its own tags (up to 16) in the **Tags**
   dialog. Any player can carry any number of them. Tags are used to give each
   team a working composition, not just equal totals, and editors can rename,

@@ -26,6 +26,10 @@ type Props = {
   assignedTeam?: (id: string) => number | null
   teamCount?: number
   onAssignPlayer?: (id: string, teamIndex: number | null) => void
+  /** Opens a player's profile from their name; absent in device-only groups. */
+  onOpenProfile?: (id: string) => void
+  /** A profile dialog is layered over this view, so Escape belongs to it. */
+  profileOpen?: boolean
   onClose: () => void
 }
 
@@ -51,6 +55,8 @@ export function FullRoster({
   assignedTeam,
   teamCount = 0,
   onAssignPlayer,
+  onOpenProfile,
+  profileOpen = false,
   onClose,
 }: Props) {
   const [view, setView] = useState<RosterView>(() => readRosterView(groupId))
@@ -59,6 +65,8 @@ export function FullRoster({
   const closeRef = useRef<HTMLButtonElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+  const overlaid = useRef(profileOpen)
+  overlaid.current = profileOpen
 
   const sitting = useMemo(() => new Set(sitOutIds), [sitOutIds])
   const rankById = useMemo(
@@ -84,7 +92,8 @@ export function FullRoster({
     const previous = document.activeElement as HTMLElement | null
     const previousOverflow = document.body.style.overflow
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      // Escape closes the profile dialog while it is open over this view.
+      if (event.key === 'Escape' && !overlaid.current) {
         event.preventDefault()
         close.current()
       }
@@ -304,7 +313,20 @@ export function FullRoster({
                   onDrop={(event) => dropOn(event, player.id)}
                 >
                   <header className="roster-card-head">
-                    <h3>{player.name}</h3>
+                    <h3>
+                      {onOpenProfile ? (
+                        <button
+                          type="button"
+                          className="roster-card-name"
+                          title={`Open ${player.name}'s profile`}
+                          onClick={() => onOpenProfile(player.id)}
+                        >
+                          {player.name}
+                        </button>
+                      ) : (
+                        player.name
+                      )}
+                    </h3>
                     {customOrder && (
                       <span
                         className="roster-card-grip"

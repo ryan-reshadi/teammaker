@@ -2792,6 +2792,25 @@ button.generate {
   font-size: 14.5px;
 }
 
+/* A card's name opens that player's profile, so it reads as the roster rows'
+   name link rather than as a button. */
+.roster-card-name {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.roster-card-name:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
 .roster-card-grip {
   color: #a9a294;
   font-size: 14px;
@@ -2875,7 +2894,7 @@ button.generate {
 .profile-fullscreen {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 50;
   background: var(--paper);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3274,6 +3293,11 @@ button.generate {
   padding: 20px;
   background: rgba(29, 28, 25, 0.42);
   overflow-y: auto;
+}
+
+/* A profile can open over the full roster, which sits above the other dialogs. */
+.profile-backdrop {
+  z-index: 50;
 }
 
 .dialog {

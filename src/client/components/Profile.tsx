@@ -641,7 +641,7 @@ export function PlayerProfile({
 
   return (
     <div
-      className="dialog-backdrop"
+      className="dialog-backdrop profile-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={player ? `${player.name} profile` : 'Player profile'}

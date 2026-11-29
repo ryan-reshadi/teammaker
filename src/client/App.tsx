@@ -1518,6 +1518,8 @@ export function App() {
             builderMode === 'custom' ? placeCustomPlayer : undefined
           }
           onToggleSit={toggleSit}
+          onOpenProfile={server ? setProfileFor : undefined}
+          profileOpen={profileFor !== null}
           onClose={() => setFullRoster(false)}
         />
       )}
