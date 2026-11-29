@@ -445,6 +445,16 @@ export function Roster({
                       ⠿
                     </span>
                   )}
+                  <button
+                    type="button"
+                    className="collapse-toggle"
+                    aria-expanded={true}
+                    aria-label={`Collapse ${player.name}`}
+                    title="Collapse details"
+                    onClick={() => onToggleCollapse(player.id)}
+                  >
+                    ▾
+                  </button>
                   {editing?.id === player.id && canEdit ? (
                     <div className="player-details-editor">
                       <input
@@ -716,16 +726,6 @@ export function Roster({
                         ))}
                       </select>
                     )}
-                    <button
-                      type="button"
-                      className="collapse-toggle"
-                      aria-expanded={true}
-                      aria-label={`Collapse ${player.name}`}
-                      title="Collapse details"
-                      onClick={() => onToggleCollapse(player.id)}
-                    >
-                      ▾
-                    </button>
                     {canEdit && (
                       <button
                         type="button"

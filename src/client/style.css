@@ -713,6 +713,13 @@ body.dragging-player {
   color: var(--ink-soft);
 }
 
+/* The expanded placard's chevron rides its first line, so folding one placard
+   never needs a scroll down to the footer. */
+.player-main > .collapse-toggle {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 .collapse-all {
   font-size: 11.5px;
   white-space: nowrap;

@@ -1,7 +1,7 @@
 # Graph Report - teammaker  (2026-11-29)
 
 ## Corpus Check
-- 119 files · ~150,839 words
+- 119 files · ~150,884 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 8 file(s) not represented in the graph (top: (none) 5, .log 1, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `6426290a`
+- Built from commit: `d4273785`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -101,12 +101,12 @@
 10. `TextLine` - 19 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `time()` --calls--> `solve()`  [EXTRACTED]
-  .e2e/solver_bench.ts → src/shared/balance.ts
 - `loadTags()` --indirect_call--> `mapTag()`  [INFERRED]
   api/index.js → src/worker/groups.ts
 - `mount()` --indirect_call--> `App()`  [INFERRED]
   tests/connections-browser.test.tsx → src/client/App.tsx
+- `time()` --calls--> `solve()`  [EXTRACTED]
+  .e2e/solver_bench.ts → src/shared/balance.ts
 - `seeded()` --calls--> `createStore()`  [EXTRACTED]
   tests/store.test.ts → src/client/store.ts
 - `profileOf()` --calls--> `deriveProfile()`  [EXTRACTED]
@@ -372,16 +372,16 @@ Nodes (6): react, DragState, DropTarget, sameTarget(), targetAt(), usePlayerDrag
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `hono` connect `auth.ts` to `index.js`, `devDependencies`, `package.json`, `app.ts`?**
-  _High betweenness centrality (0.059) - this node is a cross-community bridge._
+  _High betweenness centrality (0.056) - this node is a cross-community bridge._
 - **Are the 16 inferred relationships involving `App()` (e.g. with `initialJoinToken()` and `readProfileRoute()`) actually correct?**
   _`App()` has 16 INFERRED edges - model-reasoned connections that need verification._
 - **Should `index.js` be split into smaller, more focused modules?**
   _Cohesion score 0.056049213943950786 - nodes in this community are weakly interconnected._
 - **Why does `react` connect `react` to `rivals.ts`, `Profile.tsx`, `Roster.tsx`, `History.tsx`, `devDependencies`, `FullRoster.tsx`, `package.json`, `App.tsx`, `presentation.test.ts`, `problem`, `Build.tsx`, `Matches.tsx`?**
-  _High betweenness centrality (0.035) - this node is a cross-community bridge._
+  _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `createApp()` (e.g. with `.batch()` and `.prepare()`) actually correct?**
   _`createApp()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `rivals.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.05639097744360902 - nodes in this community are weakly interconnected._
-- **Why does `solve()` connect `solve` to `roles.ts`, `balance.ts`, `solver_bench.ts`, `solver_truth.ts`, `presentation.test.ts`, `app.test.ts`, `Build.tsx`, `db.ts`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `Statement` connect `Statement` to `profiles.ts`, `db.ts`, `app.ts`, `libsql.ts`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
