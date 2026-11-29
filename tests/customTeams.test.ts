@@ -87,6 +87,21 @@ test('a draft with fewer than two filled teams has no comparison yet', () => {
   expect(arrangement.teams[1]?.sum).toBe(0)
 })
 
+test('an empty team slot does not inflate the custom spread', () => {
+  const arrangement = customArrangement([['a', 'b'], ['c'], []], players, [], 2000)
+  // The even share counts the two teams in play, not the empty column.
+  expect(arrangement.reference).toBe(1.5)
+  expect(arrangement.teams[2]?.strength).toBe(0)
+  expect(arrangement.spread).toBeCloseTo(
+    teamStrength(1600, 2, 1.5) - teamStrength(500, 1, 1.5),
+    6,
+  )
+  // Counting the empty column would shrink the reference and widen the gap.
+  const withEmptyColumn =
+    teamStrength(1600, 2, 4 / 3) - teamStrength(500, 1, 4 / 3)
+  expect(arrangement.spread).toBeLessThan(withEmptyColumn)
+})
+
 test('sat-out players are neither counted nor shown on a custom team', () => {
   const arrangement = customArrangement([['a', 'b'], ['c']], players, ['b'], 300)
   expect(arrangement.teams[0]?.players.map((entry) => entry.id)).toEqual(['a'])

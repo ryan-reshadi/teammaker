@@ -12,7 +12,7 @@ export type BuilderMode = 'balanced' | 'custom'
 export type CustomArrangement = {
   /** One team per column, including empty ones, in display order. */
   teams: SolverTeam[]
-  /** The even share of players the size weighting uses. */
+  /** The even share of players the size weighting uses, over the filled teams. */
   reference: number
   assignedCount: number
   /** Available players not yet on a team. */
@@ -116,11 +116,14 @@ export function customArrangement(
     }
   })
 
-  const reference = built.length > 0 ? assignedCount / built.length : 0
+  const filled = built.filter((team) => team.players.length > 0)
+  // An empty column is not a team this round: measuring the filled teams
+  // against the empty slots would shrink the even share and inflate the size
+  // weighting on every player, and with it the spread.
+  const reference = filled.length > 0 ? assignedCount / filled.length : 0
   for (const team of built)
     team.strength = teamStrength(team.sum, team.players.length, reference)
 
-  const filled = built.filter((team) => team.players.length > 0)
   const comparable = filled.length >= 2
   const spread = comparable ? arrangementSpread(filled) : 0
   const filledOdds = comparable

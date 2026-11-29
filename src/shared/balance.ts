@@ -166,11 +166,15 @@ export function arrangementSpread(teams: { strength: number }[]): number {
 export function spreadFromSums(
   teams: readonly { sum: number; playerCount: number }[],
 ): number {
-  if (teams.length === 0) return 0
-  const playerCount = teams.reduce((count, team) => count + team.playerCount, 0)
-  const reference = playerCount / teams.length
+  // A custom round can save a team slot nobody filled. That slot is not part of
+  // the even share, so counting it would shrink the reference and inflate every
+  // filled team's size weighting along with the spread.
+  const filled = teams.filter((team) => team.playerCount > 0)
+  if (filled.length === 0) return 0
+  const playerCount = filled.reduce((count, team) => count + team.playerCount, 0)
+  const reference = playerCount / filled.length
   return arrangementSpread(
-    teams.map((team) => ({
+    filled.map((team) => ({
       strength: teamStrength(team.sum, team.playerCount, reference),
     })),
   )

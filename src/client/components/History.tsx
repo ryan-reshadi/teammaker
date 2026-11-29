@@ -53,12 +53,17 @@ export function History({ rounds, onRemove }: Props) {
       ) : (
         <ul className="round-list">
           {rounds.map((round) => {
+            // A custom round can save an empty slot; it is not part of the
+            // even share, so it must not scale every filled team's size.
+            const filled = round.config.teams.filter(
+              (team) => team.players.length > 0,
+            )
             const referenceCount =
-              round.config.teams.length > 0
-                ? round.config.teams.reduce(
+              filled.length > 0
+                ? filled.reduce(
                     (count, team) => count + team.players.length,
                     0,
-                  ) / round.config.teams.length
+                  ) / filled.length
                 : 0
             // A snapshot saved before the size weighting recorded a raw-sum
             // spread. Derive it from the teams so the card still agrees with

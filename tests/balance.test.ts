@@ -244,6 +244,19 @@ test('a saved round spread is derived from effective strengths', () => {
   expect(spreadFromSums([])).toBe(0)
 })
 
+test('a saved custom round ignores empty team slots', () => {
+  // The two filled teams are compared against their own even share, so the
+  // empty column neither widens the spread nor changes the size weighting.
+  expect(
+    spreadFromSums([
+      { sum: 1600, playerCount: 2 },
+      { sum: 500, playerCount: 1 },
+      { sum: 0, playerCount: 0 },
+    ]),
+  ).toBeCloseTo(1152.5, 6)
+  expect(spreadFromSums([{ sum: 0, playerCount: 0 }])).toBe(0)
+})
+
 test('an extra player is worth more than the raw elo total', () => {
   // Five players at the same rating into two teams: 3 and 2.
   const players = roster([5, 5, 5, 5, 5])
