@@ -2208,6 +2208,111 @@ button.generate {
   padding: 2px 8px;
 }
 
+/* ── full-screen profile ──────────────────────────────── */
+
+.profile-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--paper);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.profile-page {
+  width: min(1040px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0 20px 40px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+/* The way out of the view stays on screen however far it scrolls. */
+.profile-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin: 0 -20px;
+  padding: 12px 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-topbar .back-to-roster {
+  white-space: nowrap;
+}
+
+.profile-topbar-id {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.profile-topbar-id strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.profile-topbar-group {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.profile-body {
+  display: grid;
+  gap: 12px;
+}
+
+.profile-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.profile-signin {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  max-width: 54ch;
+  padding: 24px 0;
+}
+
+.profile-signin h2 {
+  font-size: 22px;
+}
+
+@media (min-width: 900px) {
+  .profile-body {
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 16px;
+  }
+
+  .profile-fullscreen .profile-matches {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 720px) {
+  .profile-page {
+    padding: 0 16px 32px;
+  }
+
+  .profile-topbar {
+    margin: 0 -16px;
+    padding: 10px 16px;
+  }
+}
+
 @media (max-width: 560px) {
   .pair-rule-form {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

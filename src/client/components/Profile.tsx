@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { sparklinePoints } from '../../shared/history'
 import type {
   PlayerProfileResponse,
@@ -29,12 +29,7 @@ const streakLabel = (streak: number) =>
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`
 
-type Link = {
-  playerId: string
-  name: string
-  username: string
-  active: boolean
-}
+type Link = { playerId: string; name: string; active: boolean }
 
 /** A tallied player opens their own profile, but only while they still exist. */
 function PlayerLink({
@@ -44,17 +39,14 @@ function PlayerLink({
   entry: Link
   onOpen: (id: string) => void
 }) {
-  const label = entry.username
-    ? `${entry.name} (${entry.username})`
-    : entry.name
-  if (!entry.active) return <strong>{label}</strong>
+  if (!entry.active) return <strong>{entry.name}</strong>
   return (
     <button
       type="button"
       className="profile-link"
       onClick={() => onOpen(entry.playerId)}
     >
-      {label}
+      {entry.name}
     </button>
   )
 }
@@ -74,12 +66,25 @@ type Props = {
   isYou: boolean
   onClose: () => void
   onOpenPlayer: (id: string) => void
+  /** Fill the viewport instead of opening as a dialog. */
+  fullscreen?: boolean
+  /** Expand this profile into the full-screen view with its own address. */
+  onFullscreen?: (id: string) => void
+  /** The group's name, shown beside the player in the full-screen bar. */
+  groupName?: string
+  /** A shared link opened signed out asks for sign-in instead of failing. */
+  signedIn?: boolean
+  signInHref?: string
 }
 
 /**
  * One player's profile: everything is derived from the group's match log (plus
  * whatever a squash folded away), so any member sees the same numbers on any
  * device. Teammates and rivals are links to their own profiles.
+ *
+ * The same content renders as a dialog or, at `/player/:group/:player`, as a
+ * full-screen page with its own address. Both layouts share one body so they
+ * cannot drift apart.
  */
 export function PlayerProfile({
   groupId,
@@ -87,12 +92,24 @@ export function PlayerProfile({
   isYou,
   onClose,
   onOpenPlayer,
+  fullscreen = false,
+  onFullscreen,
+  groupName,
+  signedIn = true,
+  signInHref,
 }: Props) {
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const backButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
+    if (signedIn === false) {
+      setProfile(null)
+      setError('')
+      setLoading(false)
+      return
+    }
     let live = true
     setProfile(null)
     setError('')
@@ -122,7 +139,22 @@ export function PlayerProfile({
     return () => {
       live = false
     }
-  }, [groupId, playerId])
+  }, [groupId, playerId, signedIn])
+
+  // Escape leaves the full-screen view, like the inline editors do.
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [fullscreen, onClose])
+
+  // The way out is the first thing a keyboard reaches when the view opens.
+  useEffect(() => {
+    if (fullscreen) backButton.current?.focus()
+  }, [fullscreen])
 
   const player = profile?.player ?? null
   const stats = profile?.stats ?? null
@@ -166,36 +198,54 @@ export function PlayerProfile({
   if (stats?.worstLoss)
     milestones.push({ label: 'Worst loss', mark: stats.worstLoss })
 
-  return (
-    <div
-      className="dialog-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={player ? `${player.name} profile` : 'Player profile'}
-    >
-      <div className="dialog profile-dialog">
-        {loading && <p className="empty-state">Loading profile…</p>}
+  const body = (
+    <>
+      {loading && <p className="empty-state">Loading profile…</p>}
 
-        {!loading && error && (
-          <p role="alert" className="error">
-            {error}
+      {!loading && error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+
+      {!loading && signedIn === false && (
+        <div className="profile-signin">
+          <h2>Sign in to view this profile</h2>
+          <p className="hint">
+            This profile belongs to a shared group. Sign in with the account you
+            use for Teammaker, and this link brings you back to it.
           </p>
-        )}
+          {signInHref && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                window.location.assign(signInHref)
+              }}
+            >
+              Sign in
+            </button>
+          )}
+        </div>
+      )}
 
-        {profile && player && stats && coverage && (
-          <>
+      {profile && player && stats && coverage && (
+        <>
+          {(player.tags.length > 0 || !fullscreen) && (
             <div className="profile-head">
-              <div className="profile-head-line">
-                <h2>{player.name}</h2>
-                {player.username && (
-                  <span className="profile-handle">@{player.username}</span>
-                )}
-                {isYou && <span className="chip good profile-you">You</span>}
-                {player.archived && <span className="chip warn">Archived</span>}
-                <span className="chip">
-                  {player.elo} elo · {player.skill}/10
-                </span>
-              </div>
+              {!fullscreen && (
+                <div className="profile-head-line">
+                  <h2>{player.name}</h2>
+                  {player.username && (
+                    <span className="profile-handle">@{player.username}</span>
+                  )}
+                  {isYou && <span className="chip good profile-you">You</span>}
+                  {player.archived && <span className="chip warn">Archived</span>}
+                  <span className="chip">
+                    {player.elo} elo · {player.skill}/10
+                  </span>
+                </div>
+              )}
               {player.tags.length > 0 && (
                 <div className="profile-tags">
                   {player.tags.map((tag) => (
@@ -206,32 +256,34 @@ export function PlayerProfile({
                 </div>
               )}
             </div>
+          )}
 
-            {stats.matches === 0 ? (
-              <p className="empty-state">
-                No rated matches yet. Log a match with {player.name} and their
-                record, teammates and rivals appear here.
-              </p>
-            ) : (
-              <>
-                <div className="profile-stats">
-                  {tiles.map((tile) => (
-                    <div key={tile.label} className="profile-stat">
-                      <span>{tile.label}</span>
-                      <strong>{tile.value}</strong>
-                      <span>{tile.note}</span>
-                    </div>
-                  ))}
-                </div>
+          {stats.matches === 0 ? (
+            <p className="empty-state">
+              No rated matches yet. Log a match with {player.name} and their
+              record, teammates and rivals appear here.
+            </p>
+          ) : (
+            <>
+              <div className="profile-stats">
+                {tiles.map((tile) => (
+                  <div key={tile.label} className="profile-stat">
+                    <span>{tile.label}</span>
+                    <strong>{tile.value}</strong>
+                    <span>{tile.note}</span>
+                  </div>
+                ))}
+              </div>
 
-                <div className="profile-milestones">
-                  {milestones.map(({ label, mark }) => (
-                    <span key={label}>
-                      {label} {signed(mark.delta)} · {mark.label} · {when(mark.at)}
-                    </span>
-                  ))}
-                </div>
+              <div className="profile-milestones">
+                {milestones.map(({ label, mark }) => (
+                  <span key={label}>
+                    {label} {signed(mark.delta)} · {mark.label} · {when(mark.at)}
+                  </span>
+                ))}
+              </div>
 
+              <div className="profile-body">
                 <section className="profile-section">
                   <h3>Elo history</h3>
                   {values.length > 1 ? (
@@ -402,30 +454,96 @@ export function PlayerProfile({
                     </>
                   )}
                 </section>
-              </>
-            )}
+              </div>
+            </>
+          )}
 
-            <p className="profile-footnote">
-              Calculated from this group&apos;s match log (
-              {plural(coverage.logMatches, 'match', 'matches')} kept).
-              {coverage.foldedEvents > 0
-                ? ` Includes ${plural(
-                    coverage.foldedEvents,
-                    'entry',
-                    'entries',
-                  )} from before the log was trimmed.`
-                : ''}
-              {hidden > 0
-                ? ` ${plural(hidden, 'entry', 'entries')} trimmed before profiles existed and cannot be counted.`
-                : ''}
-            </p>
-          </>
-        )}
+          <p className="profile-footnote">
+            Calculated from this group&apos;s match log (
+            {plural(coverage.logMatches, 'match', 'matches')} kept).
+            {coverage.foldedEvents > 0
+              ? ` Includes ${plural(
+                  coverage.foldedEvents,
+                  'entry',
+                  'entries',
+                )} from before the log was trimmed.`
+              : ''}
+            {hidden > 0
+              ? ` ${plural(hidden, 'entry', 'entries')} trimmed before profiles existed and cannot be counted.`
+              : ''}
+          </p>
+        </>
+      )}
+    </>
+  )
+
+  if (fullscreen) {
+    return (
+      <div
+        className="profile-fullscreen"
+        role="dialog"
+        aria-modal="true"
+        aria-label={player ? `${player.name} profile` : 'Player profile'}
+      >
+        <div className="profile-page">
+          <div className="profile-topbar">
+            <button
+              ref={backButton}
+              type="button"
+              className="primary back-to-roster"
+              onClick={onClose}
+            >
+              <span aria-hidden="true">←</span> Back to roster
+            </button>
+            <div className="profile-topbar-id">
+              <strong>{player?.name ?? 'Player profile'}</strong>
+              {player?.username && (
+                <span className="profile-handle">@{player.username}</span>
+              )}
+              {groupName && (
+                <span className="profile-topbar-group">{groupName}</span>
+              )}
+              {isYou && <span className="chip good profile-you">You</span>}
+              {player?.archived && <span className="chip warn">Archived</span>}
+              {player && <span className="chip">{player.elo} elo</span>}
+            </div>
+          </div>
+
+          {body}
+
+          <div className="profile-actions">
+            <button type="button" className="quiet" onClick={onClose}>
+              Back to roster
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="dialog-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={player ? `${player.name} profile` : 'Player profile'}
+    >
+      <div className="dialog profile-dialog">
+        {body}
 
         <div className="dialog-actions">
           <button type="button" className="quiet" onClick={onClose}>
             Close
           </button>
+          {onFullscreen && (
+            <button
+              type="button"
+              className="quiet push-right"
+              onClick={() => onFullscreen(playerId)}
+            >
+              Fullscreen
+            </button>
+          )}
         </div>
       </div>
     </div>

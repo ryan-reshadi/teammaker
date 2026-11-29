@@ -89,7 +89,10 @@ incomplete sign-in configuration.
   marked **You** and gets a **My profile** shortcut, even when the claim
   carried a typed address rather than your account's own. Everything is
   derived from the match log; a squash folds a running summary forward first,
-  so lifetime totals and rivalries survive the log being trimmed.
+  so lifetime totals and rivalries survive the log being trimmed. A profile
+  also opens full screen at a shareable `/player/<group>/<player>` address:
+  **Back to roster**, Escape and the browser's back button return to the
+  group, and a link opened signed out asks you to sign in and then reopens it.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced. Existing
   account rounds are offered once for import into the browser.

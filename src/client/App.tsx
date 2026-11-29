@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -97,6 +97,25 @@ const initialJoinToken = () => {
   return match ? decodeURIComponent(match[1]!) : null
 }
 
+type ProfileRoute = { groupId: string; playerId: string }
+
+/** A full-screen profile at `/player/:groupId/:playerId`, or null elsewhere. */
+function readProfileRoute(): ProfileRoute | null {
+  const match = window.location.pathname.match(/^\/player\/([^/]+)\/([^/]+)\/?$/)
+  if (!match) return null
+  try {
+    const groupId = decodeURIComponent(match[1]!)
+    const playerId = decodeURIComponent(match[2]!)
+    return groupId && playerId ? { groupId, playerId } : null
+  } catch {
+    return null
+  }
+}
+
+/** The address for one profile, so it can be copied and sent. */
+const profilePath = (route: ProfileRoute) =>
+  `/player/${encodeURIComponent(route.groupId)}/${encodeURIComponent(route.playerId)}`
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [groups, setGroups] = useState<GroupSummary[]>([])
@@ -125,8 +144,14 @@ export function App() {
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
   /** Players this account's approved claim connects it to in this group. */
   const [connectedPlayers, setConnectedPlayers] = useState<string[]>([])
-  /** The player whose profile is open, if any. */
+  /** The player whose profile is open as a dialog, if any. */
   const [profileFor, setProfileFor] = useState<string | null>(null)
+  /** A profile opened full screen, from its own shareable address. */
+  const [profileRoute, setProfileRoute] = useState<ProfileRoute | null>(
+    readProfileRoute,
+  )
+  /** The first address's group decides the roster behind a shared profile. */
+  const routeGroupRef = useRef(profileRoute?.groupId ?? null)
 
   const remote = Boolean(session?.user && session.database)
 
@@ -181,6 +206,43 @@ export function App() {
   useEffect(() => {
     setProfileFor(null)
   }, [activeId])
+
+  // The address is the source of truth for a full-screen profile, so the
+  // browser's Back and Forward buttons move in and out of it.
+  useEffect(() => {
+    const onPop = () => setProfileRoute(readProfileRoute())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  // The roster stays put behind the full-screen view.
+  useEffect(() => {
+    if (!profileRoute) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [profileRoute])
+
+  // A shared link to another group opens that group's roster behind it.
+  useEffect(() => {
+    if (!profileRoute || activeId === profileRoute.groupId) return
+    if (!groups.some((entry) => entry.id === profileRoute.groupId)) return
+    writeActiveGroupId(profileRoute.groupId)
+    setActiveId(profileRoute.groupId)
+  }, [profileRoute, activeId, groups])
+
+  // Leaving the view hands focus back to the page it returned to.
+  const hadProfileRoute = useRef(Boolean(profileRoute))
+  useEffect(() => {
+    const had = hadProfileRoute.current
+    hadProfileRoute.current = Boolean(profileRoute)
+    if (had && !profileRoute)
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('main')?.focus()
+      })
+  }, [profileRoute])
 
   /** The match log arrives whole: every response carries all three fields. */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
@@ -263,8 +325,13 @@ export function App() {
         if (!liveRequest) return
         setGroups(list.groups)
         const stored = readActiveGroupId()
+        const preferred = routeGroupRef.current ?? stored
         const next =
-          list.groups.find((entry) => entry.id === stored) ?? list.groups[0] ?? null
+          list.groups.find((entry) => entry.id === preferred) ??
+          list.groups[0] ??
+          null
+        if (next && routeGroupRef.current === next.id)
+          writeActiveGroupId(next.id)
         setActiveId(next?.id ?? null)
         if (!next) {
           setGroup(null)
@@ -770,6 +837,39 @@ export function App() {
     })
   }
 
+  /** Full screen is a real address, so a profile can be copied and sent. */
+  const openFullscreen = useCallback((groupId: string, playerId: string) => {
+    const route = { groupId, playerId }
+    routeGroupRef.current = groupId
+    window.history.pushState({ profileEntry: true }, '', profilePath(route))
+    setProfileFor(null)
+    setProfileRoute(route)
+  }, [])
+
+  const openFullscreenPlayer = useCallback(
+    (playerId: string) => {
+      if (!profileRoute) return
+      const next = { groupId: profileRoute.groupId, playerId }
+      // One history entry covers the view, so Back returns to the roster
+      // rather than walking through every profile visited inside it.
+      window.history.replaceState(window.history.state, '', profilePath(next))
+      setProfileRoute(next)
+    },
+    [profileRoute],
+  )
+
+  const closeFullscreen = useCallback(() => {
+    // Opened from the app: Back restores the roster exactly as it was.
+    if (window.history.state?.profileEntry) {
+      window.history.back()
+      return
+    }
+    // Opened from a shared link: there is no app entry behind it, so land on
+    // the roster instead of leaving the site.
+    window.history.replaceState({}, '', '/')
+    setProfileRoute(null)
+  }, [])
+
   const bench = useMemo(
     () => sitOutCounts(events, rounds, players),
     [events, rounds, players],
@@ -930,7 +1030,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="page">
+      <main className="page" tabIndex={-1}>
         <div className="intro">
           <h1>Balanced teams, every round.</h1>
           <p>
@@ -1187,6 +1287,30 @@ export function App() {
           isYou={myPlayerIds.includes(profileFor)}
           onClose={() => setProfileFor(null)}
           onOpenPlayer={setProfileFor}
+          onFullscreen={(id) => openFullscreen(activeId, id)}
+        />
+      )}
+      {profileRoute && session && (
+        <PlayerProfile
+          fullscreen
+          groupId={profileRoute.groupId}
+          playerId={profileRoute.playerId}
+          groupName={
+            activeGroup?.id === profileRoute.groupId
+              ? activeGroup.name
+              : undefined
+          }
+          signedIn={Boolean(session.user)}
+          signInHref={
+            session.mode === 'freebuff'
+              ? `/auth/freebuff/signin?returnTo=${encodeURIComponent(
+                  profilePath(profileRoute),
+                )}`
+              : undefined
+          }
+          isYou={myPlayerIds.includes(profileRoute.playerId)}
+          onClose={closeFullscreen}
+          onOpenPlayer={openFullscreenPlayer}
         />
       )}
     </div>
