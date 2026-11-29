@@ -2008,6 +2008,20 @@ button.generate {
   overflow-y: auto;
 }
 
+/* The sticky footer owns the bottom space, so nothing scrolls under it. */
+.dialog.profile-dialog {
+  padding-bottom: 0;
+}
+
+/* Close stays reachable however far the profile is scrolled. */
+.profile-dialog .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 22px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
 .profile-head {
   display: grid;
   gap: 6px;
