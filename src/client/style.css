@@ -150,30 +150,21 @@ a {
 /* ── header ───────────────────────────────────────────── */
 
 /* The action row is a banner that stays at the top of the window, so Settings,
-   Tags and Share are reachable from anywhere in a long roster. It keeps the
-   1240px grid, while its cream face spans the window so nothing shows past its
-   edges as the page scrolls beneath. */
+   Tags and Share are reachable from anywhere in a long roster. It spans the
+   window; the gutters grow with the page so the row stays on the same 1240px
+   grid as the panels, and the band never overflows sideways. */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 30;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 12px 24px;
+  --header-gutter: 24px;
+  padding: 12px
+    max(var(--header-gutter), calc((100% - 1240px) / 2 + var(--header-gutter)));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  background: var(--paper);
-}
-
-.app-header::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  margin-inline: calc(50% - 50vw);
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
@@ -1799,10 +1790,6 @@ button.generate {
 
   .page {
     padding: 14px 16px 56px;
-  }
-
-  .app-header {
-    padding: 10px 16px;
   }
 
   .panel {
@@ -3696,9 +3683,19 @@ button.generate {
   font-size: 16px;
 }
 
+/* A pinned banner is paid for on every scroll, so once its row starts to wrap
+   it packs tighter and lines its rows up on the gutter instead of the right
+   edge, which is what made the old wrap look ragged. The 560px block follows
+   this one so the tightest values are the ones that win. */
 @media (max-width: 720px) {
+  .app-header {
+    gap: 8px;
+  }
+
   .header-right {
     flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px 12px;
   }
 
   .group-select {
@@ -3707,6 +3704,28 @@ button.generate {
 
   .dialog {
     padding: 18px;
+  }
+}
+
+@media (max-width: 560px) {
+  .app-header {
+    --header-gutter: 16px;
+    padding-block: 8px;
+    gap: 6px;
+  }
+
+  .header-right {
+    gap: 6px 10px;
+  }
+
+  .app-header .chip {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  .account,
+  .app-header .link-button {
+    font-size: 12px;
   }
 }
 

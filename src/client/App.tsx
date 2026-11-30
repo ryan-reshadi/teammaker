@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { signInHref, signOutHref } from '../shared/auth'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
@@ -177,21 +184,31 @@ export function App() {
   )
   /** A second exit before the traversal lands must not walk past the roster. */
   const leavingProfile = useRef(false)
+  const bannerNode = useRef<HTMLElement | null>(null)
+  const bannerHeight = useRef(0)
   /**
    * The banner's height is whatever its action row wraps to, so it is measured
-   * into `--banner-h` for the sticky roster and for scroll padding.
+   * into `--banner-h` for the sticky roster and for scroll padding. The row's
+   * contents (the group switcher, Share, the synced chip) arrive after the
+   * first paint, so every render and every resize re-measures it.
    */
-  const bannerRef = useCallback((node: HTMLElement | null) => {
+  const measureBanner = useCallback(() => {
+    const node = bannerNode.current
     if (!node) return
-    const root = document.documentElement
-    const write = () =>
-      root.style.setProperty('--banner-h', `${node.offsetHeight}px`)
-    write()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(write)
-    observer.observe(node)
-    return () => observer.disconnect()
+    const height = Math.ceil(node.getBoundingClientRect().height)
+    if (height === bannerHeight.current) return
+    bannerHeight.current = height
+    document.documentElement.style.setProperty('--banner-h', `${height}px`)
   }, [])
+  useLayoutEffect(measureBanner)
+  useEffect(() => {
+    // A hidden tab can resize without a render; the change lands on return.
+    const events = ['resize', 'orientationchange', 'visibilitychange'] as const
+    for (const name of events) window.addEventListener(name, measureBanner)
+    return () => {
+      for (const name of events) window.removeEventListener(name, measureBanner)
+    }
+  }, [measureBanner])
 
   const remote = Boolean(session?.user && session.database)
   /**
@@ -1151,7 +1168,7 @@ export function App() {
       <p className="sr-only" role="status">
         {dragNotice}
       </p>
-      <header className="app-header" ref={bannerRef}>
+      <header className="app-header" ref={bannerNode}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             <i />
