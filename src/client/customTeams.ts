@@ -7,7 +7,7 @@ import {
 import { expectationsFromStrengths } from '../shared/elo'
 import type { Player } from '../shared/types'
 
-export type BuilderMode = 'balanced' | 'custom'
+export type BuilderMode = 'balanced' | 'custom' | 'optimize'
 
 export type CustomArrangement = {
   /** One team per column, including empty ones, in display order. */

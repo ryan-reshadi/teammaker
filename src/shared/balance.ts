@@ -121,6 +121,8 @@ export type SolveResult = {
 
 export type SolverRequest = {
   id: number
+  /** Absent (or "solve") for a balancing request; the worker also runs optimise. */
+  kind?: 'solve'
   players: SolverPlayer[]
   options: SolverOptions
 }
@@ -349,10 +351,10 @@ function tightestReachable(
   return { teams, spread, withinTolerance: false }
 }
 
-type IndexedPair = { a: number; b: number; together: boolean }
+export type IndexedPair = { a: number; b: number; together: boolean }
 
 /** Unknown ids, self-pairs and malformed rules are ignored; apart wins a conflict. */
-function indexPairRules(
+export function indexPairRules(
   rules: PairRule[] | undefined,
   players: SolverPlayer[],
 ): IndexedPair[] {

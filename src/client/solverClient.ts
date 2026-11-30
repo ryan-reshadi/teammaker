@@ -4,14 +4,26 @@ import {
   type SolverOptions,
   type SolverPlayer,
   type SolverRequest,
-  type SolverResponse,
 } from '../shared/balance'
+import {
+  optimize,
+  type OptimizeOptions,
+  type OptimizeRequest,
+  type OptimizeResult,
+} from '../shared/optimize'
+
+type WorkerRequest = SolverRequest | OptimizeRequest
+type WorkerResponse = {
+  id: number
+  result?: SolveResult | OptimizeResult
+  error?: string
+}
 
 let worker: Worker | null = null
 let sequence = 0
 const pending = new Map<
   number,
-  { resolve: (result: SolveResult) => void; reject: (error: Error) => void }
+  { resolve: (result: unknown) => void; reject: (error: Error) => void }
 >()
 
 function ensureWorker(): Worker {
@@ -19,7 +31,7 @@ function ensureWorker(): Worker {
   const next = new Worker(new URL('./solver.worker.ts', import.meta.url), {
     type: 'module',
   })
-  next.onmessage = (event: MessageEvent<SolverResponse>) => {
+  next.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const entry = pending.get(event.data.id)
     if (!entry) return
     pending.delete(event.data.id)
@@ -39,20 +51,16 @@ function ensureWorker(): Worker {
 }
 
 /**
- * Balance in a Worker so a large roster never blocks typing. If Workers are
- * unavailable the same pure solver runs inline instead.
+ * Run a search in a Worker so a large roster never blocks typing. If Workers
+ * are unavailable the same pure search runs inline instead.
  */
-export async function solveInWorker(
-  players: SolverPlayer[],
-  options: SolverOptions,
-): Promise<SolveResult> {
+function request<T>(message: WorkerRequest, inline: () => T): Promise<T> {
   try {
     const id = ++sequence
-    const request: SolverRequest = { id, players, options }
     const instance = ensureWorker()
-    return await new Promise<SolveResult>((resolve, reject) => {
-      pending.set(id, { resolve, reject })
-      instance.postMessage(request)
+    return new Promise<T>((resolve, reject) => {
+      pending.set(id, { resolve: (result) => resolve(result as T), reject })
+      instance.postMessage({ ...message, id })
       window.setTimeout(() => {
         if (!pending.has(id)) return
         pending.delete(id)
@@ -60,6 +68,22 @@ export async function solveInWorker(
       }, 8000)
     })
   } catch {
-    return solve(players, options)
+    return Promise.resolve(inline())
   }
+}
+
+export function solveInWorker(
+  players: SolverPlayer[],
+  options: SolverOptions,
+): Promise<SolveResult> {
+  return request({ id: 0, players, options }, () => solve(players, options))
+}
+
+export function optimizeInWorker(
+  players: SolverPlayer[],
+  options: OptimizeOptions,
+): Promise<OptimizeResult> {
+  return request({ id: 0, kind: 'optimize', players, options }, () =>
+    optimize(players, options),
+  )
 }

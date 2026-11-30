@@ -8,6 +8,7 @@ import {
   type SolverTeam,
 } from '../../shared/balance'
 import { expectationsFromStrengths } from '../../shared/elo'
+import type { OptimizeResult, OptimizeTeamGoal } from '../../shared/optimize'
 import {
   roleCoverage,
   tagLabel,
@@ -21,8 +22,9 @@ import {
 } from '../customTeams'
 import type { DropTarget } from '../playerDrag'
 import { syncPairRules } from '../pairRules'
-import { solveInWorker } from '../solverClient'
+import { optimizeInWorker, solveInWorker } from '../solverClient'
 import { describeSolveResult } from '../solvePresentation'
+import { OptimizeGoals } from './OptimizeGoals'
 import { ResultStatus } from './ResultStatus'
 
 function countRoles(players: SolverTeam['players'], tagIds: string[]): Record<string, number> {
@@ -67,6 +69,7 @@ function TeamColumn({
   placeholder,
   dropEnabled,
   dropActive,
+  missing,
   onRemovePlayer,
 }: {
   team: SolverTeam
@@ -79,6 +82,8 @@ function TeamColumn({
   /** Marks this column as a drop zone while the custom draft is active. */
   dropEnabled?: boolean
   dropActive?: boolean
+  /** Tag goals this team does not cover, shown as missing chips. */
+  missing?: string[]
   onRemovePlayer?: (id: string) => void
   /** The even share of players, which an uneven team's size is measured against. */
   reference: number
@@ -132,6 +137,19 @@ function TeamColumn({
             <span className="team-role" key={role} title={`${tagLabel(tags, role)}${count > 1 ? ` ×${count}` : ''}`}>
               {tagShort(tags, role)}
               {count > 1 ? count : ''}
+            </span>
+          ))}
+        </div>
+      )}
+      {missing && missing.length > 0 && (
+        <div className="team-missing">
+          {missing.map((role) => (
+            <span
+              className="team-role missing"
+              key={role}
+              title={`Missing ${tagLabel(tags, role)}`}
+            >
+              {tagShort(tags, role)}
             </span>
           ))}
         </div>
@@ -205,10 +223,27 @@ export function Build({
   const [pairB, setPairB] = useState('')
   const [pairKind, setPairKind] = useState<PairRule['kind']>('together')
   const [pairNotice, setPairNotice] = useState('')
+  const [optimizeGoals, setOptimizeGoals] = useState<OptimizeTeamGoal[]>([])
+  const [eloAllowance, setEloAllowance] = useState(100)
+  const [optimized, setOptimized] = useState<OptimizeResult | null>(null)
+  const [optimizeIndex, setOptimizeIndex] = useState(0)
+  const [optimizeSignature, setOptimizeSignature] = useState('')
 
   const benched = new Set(sitOutIds)
   const available = players.filter((player) => !benched.has(player.id))
   const hasRoles = tags.length > 0 && available.some((player) => player.tags.length > 0)
+  // Each team starts with the even share of the roster as its size, so the
+  // default fills every slot; the goal editor adjusts from there.
+  const defaultGoalSize = Math.max(
+    1,
+    Math.min(10, Math.floor(available.length / Math.max(1, teamCount)) || 1),
+  )
+  const goals = Array.from(
+    { length: teamCount },
+    (_, index): OptimizeTeamGoal =>
+      optimizeGoals[index] ?? { size: defaultGoalSize, tags: [] },
+  )
+  const slotTotal = goals.reduce((sum, goal) => sum + goal.size, 0)
   const { rules: activePairRules, notice: pairDrop } = syncPairRules(
     pairRules,
     available.map((player) => player.id),
@@ -231,6 +266,28 @@ export function Build({
       )
       .join('|')}`
   const stale = Boolean(result) && signature !== currentSignature
+  const optimizeCurrentSignature = `${goals
+    .map((goal) => `${goal.size}:${goal.tags.join('+')}`)
+    .join('|')}:${eloAllowance}:${pairSignature}:${available
+    .map(
+      (player) => `${player.id}${player.elo}${player.tags.join('+')}`,
+    )
+    .join('|')}`
+  const optimizeStale =
+    Boolean(optimized) && optimizeSignature !== optimizeCurrentSignature
+  const optimizedShown = optimized?.arrangements[optimizeIndex] ?? null
+  const optimizedMax = optimizedShown
+    ? Math.max(...optimizedShown.teams.map((team) => team.strength), 1)
+    : 1
+  const optimizedOdds = optimizedShown
+    ? expectationsFromStrengths(
+        optimizedShown.teams.map((team) => team.strength),
+      )
+    : []
+  const optimizedSpread = optimizedShown
+    ? Math.max(...optimizedShown.teams.map((team) => team.sum)) -
+      Math.min(...optimizedShown.teams.map((team) => team.sum))
+    : 0
   const arrangements = result?.arrangements ?? []
   const shown = arrangements[index] ?? null
   const max = shown ? Math.max(...shown.teams.map((team) => team.strength), 1) : 1
@@ -311,6 +368,50 @@ export function Build({
     }
   }
 
+  async function optimizeTeams() {
+    if (solving) return
+    const planned = goals.map((goal) => ({
+      size: Math.max(0, Math.min(goal.size, available.length)),
+      tags: goal.tags,
+    }))
+    if (planned.reduce((sum, goal) => sum + goal.size, 0) === 0) {
+      setError('Give at least one team a size to fill.')
+      return
+    }
+    setSolving(true)
+    setError('')
+    try {
+      const next = await optimizeInWorker(
+        available.map((player) => ({
+          id: player.id,
+          name: player.name,
+          elo: player.elo,
+          tags: player.tags,
+        })),
+        {
+          goals: planned,
+          eloAllowance,
+          pairRules: activePairRules,
+          tagIds: tags.map((tag) => tag.id),
+          // Slightly wider than the balancer's budget: this search also
+          // decides who sits, and the ceiling keeps the interface responsive.
+          timeBudgetMs: 400,
+        },
+      )
+      setOptimized(next)
+      setOptimizeSignature(optimizeCurrentSignature)
+      setOptimizeIndex(0)
+    } catch (problem) {
+      setError(
+        problem instanceof Error
+          ? problem.message
+          : 'These teams could not be optimized.',
+      )
+    } finally {
+      setSolving(false)
+    }
+  }
+
   const suggestedNames = players
     .filter((player) => suggestions.includes(player.id))
     .map((player) => player.name)
@@ -352,6 +453,11 @@ export function Build({
       setSignature('')
       setIndex(0)
     }
+    if (optimized?.constraintFailure) {
+      setOptimized(null)
+      setOptimizeSignature('')
+      setOptimizeIndex(0)
+    }
   }
 
   return (
@@ -360,26 +466,25 @@ export function Build({
         <div>
           <h2 id="build-title">Build</h2>
           <p className="sub">
-            {available.length} available · {teamCount} teams · tolerance ±{tolerance} elo
+            {available.length} available · {teamCount} teams ·{' '}
+            {builderMode === 'optimize'
+              ? `${slotTotal} slots`
+              : `tolerance ±${tolerance} elo`}
           </p>
         </div>
-        <div className="builder-mode" role="group" aria-label="Team building mode">
-          <button
-            type="button"
-            className={builderMode === 'balanced' ? 'on' : ''}
-            aria-pressed={builderMode === 'balanced'}
-            onClick={() => onBuilderMode('balanced')}
+        <div className="builder-mode">
+          <select
+            className="builder-mode-select"
+            aria-label="Team building function"
+            value={builderMode}
+            onChange={(event) =>
+              onBuilderMode(event.target.value as BuilderMode)
+            }
           >
-            Balanced
-          </button>
-          <button
-            type="button"
-            className={builderMode === 'custom' ? 'on' : ''}
-            aria-pressed={builderMode === 'custom'}
-            onClick={() => onBuilderMode('custom')}
-          >
-            Custom
-          </button>
+            <option value="balanced">Balanced — even teams</option>
+            <option value="custom">Custom — arrange by hand</option>
+            <option value="optimize">Optimize — sizes, tags, rules</option>
+          </select>
         </div>
       </div>
 
@@ -408,22 +513,46 @@ export function Build({
             </button>
           </div>
         </div>
-        <div className="control grow">
-          <label className="control-label" htmlFor="tolerance">
-            Tolerance <span className="control-value">±{tolerance} elo</span>
-          </label>
-          <input
-            id="tolerance"
-            className="range"
-            type="range"
-            min={0}
-            max={2000}
-            step={25}
-            value={tolerance}
-            onChange={(event) => onTolerance(Number(event.target.value))}
-          />
-          <p className="hint">{toleranceHint(tolerance)}</p>
-        </div>
+        {builderMode === 'optimize' ? (
+          <div className="control grow">
+            <label className="control-label" htmlFor="elo-allowance">
+              Tag allowance{' '}
+              <span className="control-value">±{eloAllowance} elo</span>
+            </label>
+            <input
+              id="elo-allowance"
+              className="range"
+              type="range"
+              min={0}
+              max={1000}
+              step={25}
+              value={eloAllowance}
+              onChange={(event) => setEloAllowance(Number(event.target.value))}
+            />
+            <p className="hint">
+              {eloAllowance === 0
+                ? 'Strongest lineup first; tags only break ties.'
+                : `Placed elo may drop ${eloAllowance} below the strongest lineup for better tag coverage.`}
+            </p>
+          </div>
+        ) : (
+          <div className="control grow">
+            <label className="control-label" htmlFor="tolerance">
+              Tolerance <span className="control-value">±{tolerance} elo</span>
+            </label>
+            <input
+              id="tolerance"
+              className="range"
+              type="range"
+              min={0}
+              max={2000}
+              step={25}
+              value={tolerance}
+              onChange={(event) => onTolerance(Number(event.target.value))}
+            />
+            <p className="hint">{toleranceHint(tolerance)}</p>
+          </div>
+        )}
       </div>
 
       {suggestions.length > 0 && (
@@ -437,6 +566,15 @@ export function Build({
             Sit them out
           </button>
         </div>
+      )}
+
+      {builderMode === 'optimize' && (
+        <OptimizeGoals
+          goals={goals}
+          tags={tags}
+          available={available.length}
+          onChange={setOptimizeGoals}
+        />
       )}
 
       {builderMode === 'balanced' && hasRoles && (
@@ -471,7 +609,7 @@ export function Build({
         </label>
       )}
 
-      {builderMode === 'balanced' && (
+      {builderMode !== 'custom' && (
       <details className="pair-rules">
         <summary>
           Pair rules
@@ -550,7 +688,7 @@ export function Build({
         )}
       </details>
       )}
-      {builderMode === 'balanced' && pairNotice && (
+      {builderMode !== 'custom' && pairNotice && (
         <p className="hint pair-notice" role="status">
           {pairNotice}
         </p>
@@ -560,16 +698,24 @@ export function Build({
         <button
           type="button"
           className="primary generate"
-          onClick={() => void generate()}
+          onClick={() =>
+            void (builderMode === 'optimize' ? optimizeTeams() : generate())
+          }
           disabled={solving}
         >
           {builderMode === 'custom'
             ? 'Generate balanced teams'
-            : solving
-              ? 'Balancing…'
-              : result
-                ? 'Generate again'
-                : 'Generate teams'}
+            : builderMode === 'optimize'
+              ? solving
+                ? 'Optimizing…'
+                : optimized
+                  ? 'Optimize again'
+                  : 'Optimize teams'
+              : solving
+                ? 'Balancing…'
+                : result
+                  ? 'Generate again'
+                  : 'Generate teams'}
         </button>
         {builderMode === 'custom' && (
           <button type="button" className="quiet" onClick={onClearCustom}>
@@ -579,9 +725,19 @@ export function Build({
         {builderMode === 'custom' && (
           <span className="hint">Generating replaces your custom teams.</span>
         )}
-        {builderMode === 'balanced' && stale && (
-          <span className="stale">Roster changed — generate again to update.</span>
-        )}
+        {builderMode === 'optimize'
+          ? optimized &&
+            optimizeStale && (
+              <span className="stale">
+                Roster or goals changed — optimize again to update.
+              </span>
+            )
+          : builderMode === 'balanced' &&
+            stale && (
+              <span className="stale">
+                Roster changed — generate again to update.
+              </span>
+            )}
       </div>
 
       {error && (
@@ -703,6 +859,145 @@ export function Build({
               {saved && <span className="saved">{saved}</span>}
             </div>
           </>
+        ) : builderMode === 'optimize' ? (
+          !optimized ? (
+            <p className="empty-state">
+              Set a size and ideal tags for each team, add any pair rules, then
+              optimize. We search the lineups that place the strongest roster
+              and take the ones that cover the most team tags.
+            </p>
+          ) : !optimizedShown ? (
+            <div className="warning constraint-failure">
+              <p>
+                No lineup fits these team sizes and your pair rules. Every split
+                was checked.
+              </p>
+              <div className="warning-actions">
+                <button type="button" className="quiet" onClick={clearPairRules}>
+                  Clear pair rules
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="result-head">
+                <span className="arrangement-count">
+                  Lineup {optimizeIndex + 1} of {optimized.arrangements.length}
+                </span>
+                {optimized.arrangements.length > 1 && (
+                  <div className="pager">
+                    <button
+                      type="button"
+                      aria-label="Previous lineup"
+                      onClick={() =>
+                        setOptimizeIndex(
+                          (optimizeIndex - 1 + optimized.arrangements.length) %
+                            optimized.arrangements.length,
+                        )
+                      }
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next lineup"
+                      onClick={() =>
+                        setOptimizeIndex(
+                          (optimizeIndex + 1) % optimized.arrangements.length,
+                        )
+                      }
+                    >
+                      ›
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="result-meta">
+                <span className="chip good">Elo {optimizedShown.totalElo}</span>
+                <span className="chip">
+                  Tags {optimizedShown.hits}/{optimized.goalCount}
+                </span>
+                {optimizedShown.benchedIds.length > 0 && (
+                  <span className="chip">
+                    {optimizedShown.benchedIds.length} benched
+                  </span>
+                )}
+                <span className="muted">
+                  Best elo {optimized.bestElo} of {optimized.maxElo}
+                </span>
+              </div>
+
+              <div
+                className="teams"
+                key={`${optimizeSignature}-${optimizeIndex}`}
+              >
+                {optimizedShown.teams.map((team, position) => (
+                  <TeamColumn
+                    key={position}
+                    team={team}
+                    index={position}
+                    max={optimizedMax}
+                    odds={optimizedOdds[position] ?? 0}
+                    tags={tags}
+                    reference={0}
+                    missing={team.misses}
+                  />
+                ))}
+              </div>
+              <p className="caption">
+                Optimized for the highest placed total elo; tag goals are best
+                effort within {optimized.eloAllowance} elo.
+                {optimizedShown.benchedIds.length > 0
+                  ? ` ${optimizedShown.benchedIds.length} player${
+                      optimizedShown.benchedIds.length === 1 ? '' : 's'
+                    } could not be placed.`
+                  : ''}
+                {!optimized.exhaustive
+                  ? ' The search stopped early, so a stronger lineup may exist.'
+                  : ''}
+              </p>
+
+              <div className="result-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={optimizeStale || solving}
+                  title={
+                    optimizeStale
+                      ? 'The roster or goals changed — optimize again before saving.'
+                      : undefined
+                  }
+                  onClick={() =>
+                    void onSaveRound({
+                      version: 2,
+                      teamCount,
+                      tolerance,
+                      spread: optimizedSpread,
+                      teams: optimizedShown.teams.map((team) => ({
+                        sum: team.sum,
+                        players: team.players.map((player) => ({
+                          id: player.id,
+                          name: player.name,
+                          elo: player.elo,
+                          tags: player.tags,
+                        })),
+                      })),
+                      benchedIds: [
+                        ...new Set([
+                          ...sitOutIds,
+                          ...optimizedShown.benchedIds,
+                        ]),
+                      ],
+                    })
+                  }
+                >
+                  Save round
+                </button>
+                {saved && <span className="saved">{saved}</span>}
+              </div>
+            </>
+          )
         ) : solving && !shown ? (
           <div className="skeleton" aria-label="Balancing teams">
             <span />
