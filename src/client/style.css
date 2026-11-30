@@ -15,6 +15,9 @@
   --warn-soft: #f8e9d8;
   --danger: #9a4037;
   --radius: 20px;
+  /* Measured from the sticky banner in App.tsx; the fallback matches its
+     single-row height before the first measurement. */
+  --banner-h: 64px;
   /* Motion: one rhythm for the whole app. */
   --dur-1: 120ms;
   --dur-2: 180ms;
@@ -33,6 +36,11 @@
 html,
 body {
   margin: 0;
+}
+
+/* A link or focus target scrolled into view has to clear the sticky banner. */
+html {
+  scroll-padding-top: calc(var(--banner-h) + 12px);
 }
 
 body {
@@ -141,15 +149,33 @@ a {
 
 /* ── header ───────────────────────────────────────────── */
 
+/* The action row is a banner that stays at the top of the window, so Settings,
+   Tags and Share are reachable from anywhere in a long roster. It keeps the
+   1240px grid, while its cream face spans the window so nothing shows past its
+   edges as the page scrolls beneath. */
 .app-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   max-width: 1240px;
   margin: 0 auto;
-  padding: 22px 24px 6px;
+  padding: 12px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+  background: var(--paper);
+}
+
+.app-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  margin-inline: calc(50% - 50vw);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
 }
 
 .brand {
@@ -350,8 +376,8 @@ a {
    view while a long list is browsed or dragged from. */
 .roster {
   position: sticky;
-  top: 12px;
-  max-height: calc(100dvh - 24px);
+  top: calc(var(--banner-h) + 12px);
+  max-height: calc(100dvh - var(--banner-h) - 24px);
   display: flex;
   flex-direction: column;
 }
@@ -1776,7 +1802,7 @@ button.generate {
   }
 
   .app-header {
-    padding: 16px 16px 4px;
+    padding: 10px 16px;
   }
 
   .panel {

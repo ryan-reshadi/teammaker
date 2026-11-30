@@ -177,6 +177,21 @@ export function App() {
   )
   /** A second exit before the traversal lands must not walk past the roster. */
   const leavingProfile = useRef(false)
+  /**
+   * The banner's height is whatever its action row wraps to, so it is measured
+   * into `--banner-h` for the sticky roster and for scroll padding.
+   */
+  const bannerRef = useCallback((node: HTMLElement | null) => {
+    if (!node) return
+    const root = document.documentElement
+    const write = () =>
+      root.style.setProperty('--banner-h', `${node.offsetHeight}px`)
+    write()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(write)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
 
   const remote = Boolean(session?.user && session.database)
   /**
@@ -1136,7 +1151,7 @@ export function App() {
       <p className="sr-only" role="status">
         {dragNotice}
       </p>
-      <header className="app-header">
+      <header className="app-header" ref={bannerRef}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             <i />
