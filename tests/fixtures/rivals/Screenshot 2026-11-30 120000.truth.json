@@ -1,0 +1,11 @@
+{
+  "note": "2v2 Gate, 448x343, gold 5 vs purple 1. Cut from a window smaller than the board: the gold score box is split by its own avatar tiles and a coin patch, and that is the case that used to crop the `5` out. VaderKiller6752 prints no handle, so the display name is the username.",
+  "teams": { "gold": 5, "purple": 1 },
+  "winner": "gold",
+  "rows": [
+    { "username": "TyggrGMR", "team": "gold", "damage": 1179 },
+    { "username": "president166", "team": "purple", "damage": 556 },
+    { "username": "destruction_lord9", "team": "gold", "damage": 551 },
+    { "username": "VaderKiller6752", "team": "purple", "damage": 397 }
+  ]
+}
