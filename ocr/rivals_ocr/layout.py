@@ -243,6 +243,40 @@ def _bands(combined: np.ndarray, width: int, height: int) -> list[tuple[int, int
     return bands
 
 
+#: How far two rows of one table can sit apart: player stripes butt together.
+BAND_GAP_SHARE = 0.5
+
+
+def _table_bands(bands: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """The one contiguous block of bands that is the scoreboard's table.
+
+    Scenery behind the HUD can be the same hue as a team stripe: on a 788x596
+    1v1 capture the blurred blue world along the top edge passed both the colour
+    and the stripe gates as a 14 px purple band, 289 px above the table. Taken
+    as the first row it put the header and the score strip outside the frame —
+    the header crop collapsed to nothing, so no DMG column was ever located and
+    every damage cell, both scores and the winner came back blank.
+
+    Player rows butt against each other; a scrolled list has no gap between them.
+    So the table is the tallest block of bands that touch within half a row of
+    each other, and a band further away than that is not part of it.
+    """
+    if len(bands) <= 1:
+        return bands
+    heights = sorted(y1 - y0 for y0, y1, _x0, _x1 in bands)
+    reach = max(4, int(round(heights[len(heights) // 2] * BAND_GAP_SHARE)))
+    blocks: list[list[tuple[int, int, int, int]]] = []
+    for band in bands:
+        if blocks and band[0] - blocks[-1][-1][1] <= reach:
+            blocks[-1].append(band)
+        else:
+            blocks.append([band])
+    return max(
+        blocks,
+        key=lambda block: (sum(y1 - y0 for y0, y1, _x0, _x1 in block), len(block)),
+    )
+
+
 def _color_runs(
     gold: np.ndarray, purple: np.ndarray, band: tuple[int, int, int, int]
 ) -> list[tuple[int, int]]:
@@ -315,6 +349,21 @@ def _score_hud(
     )
 
 
+def _same_score_box(a: list[int], b: list[int]) -> bool:
+    """Whether two runs of colour are pieces of the same score box.
+
+    A box is a solid rectangle with things drawn on top of it (avatar tiles, a coin
+    badge, the score numeral), so its own colour arrives as several runs, one per
+    gap between those objects. The pieces are the same box because they cover the
+    same rows, and nothing drawn inside a box is taller than the box is, so a hole
+    in it is never wider than the box is tall.
+    """
+    shared = min(a[3], b[3]) - max(a[2], b[2])
+    if shared < min(a[3] - a[2], b[3] - b[2]) * 0.5:
+        return False
+    return b[0] - a[1] <= max(6, a[3] - a[2] + 1)
+
+
 def score_regions(
     gold: np.ndarray, purple: np.ndarray, band: tuple[int, int, int, int] | None, width: int
 ) -> dict[str, tuple[int, int, int, int]]:
@@ -333,21 +382,46 @@ def score_regions(
         # A box is at least ~40 px tall; capping the share keeps a plain box
         # found when the band also caught something else, like a bright sky.
         minimum = max(2.0, min((y1 - y0) * 0.2, 25.0))
-        columns = mask[y0:y1, x0:x1].sum(axis=0) / 255.0 >= minimum
-        xs = np.flatnonzero(columns)
-        if xs.size == 0:
+        area = mask[y0:y1, x0:x1] / 255.0
+        counts = area.sum(axis=0)
+        # Each run of adjacent columns that hold enough of the colour, with the
+        # rows that colour covers on them.
+        runs: list[list[int]] = []
+        for offset in np.flatnonzero(counts >= minimum):
+            rows = np.flatnonzero(area[:, offset])
+            if rows.size == 0:
+                continue
+            edge = x0 + int(offset)
+            top = y0 + int(rows[0])
+            bottom = y0 + int(rows[-1])
+            if runs and runs[-1][1] == edge:
+                runs[-1][1] = edge + 1
+                runs[-1][2] = min(runs[-1][2], top)
+                runs[-1][3] = max(runs[-1][3], bottom)
+            else:
+                runs.append([edge, edge + 1, top, bottom])
+        if not runs:
             continue
-        # A score numeral is drawn over its box, so the box's columns have a hole
-        # in them; the gap is bridged here instead of splitting the box in two.
-        spans = _column_spans(xs, max(4, int(round(width * 0.04))))
-        start, end = max(spans, key=lambda span: span[1] - span[0])
+        # The runs of one box are joined back together; taking the widest run
+        # alone cut the gold `5` off a 5-1 board, because that run was the coin
+        # patch beside it and the score sat right of the avatar tile that split
+        # the box.
+        boxes: list[list[int]] = []
+        for run in runs:
+            if boxes and _same_score_box(boxes[-1], run):
+                boxes[-1][1] = run[1]
+                boxes[-1][2] = min(boxes[-1][2], run[2])
+                boxes[-1][3] = max(boxes[-1][3], run[3])
+            else:
+                boxes.append(list(run))
+        start, end = max(boxes, key=lambda box: box[1] - box[0])[:2]
         if end - start < max(12, width * 0.02):
             continue
         pad = max(3, int(round((y1 - y0) * 0.08)))
         regions[color] = (
-            max(0, x0 + start - pad),
+            max(0, start - pad),
             max(0, y0 - pad),
-            min(width, x0 + end + pad),
+            min(width, end + pad),
             min(int(mask.shape[0]), y1 + pad),
         )
     return regions
@@ -373,7 +447,7 @@ def analyze(hsv: np.ndarray) -> Layout:
     height, width = hsv.shape[:2]
     gold, purple = masks(hsv)
     combined = cv2.bitwise_or(gold, purple)
-    bands = _bands(combined, width, height)
+    bands = _table_bands(_bands(combined, width, height))
     if not bands:
         raise ScoreboardError("No RIVALS scoreboard was found in that screenshot.")
 

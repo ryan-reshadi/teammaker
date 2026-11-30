@@ -127,7 +127,11 @@ text parsing, `recognize.py` wraps the engine, `imaging.py` validates uploads.
    band with no text at all is split by the typical row height instead), and a
    trailing band shorter than 70% of a row is dropped: that is the next player
    scrolled off the bottom edge, not a row. Rows are found wherever they are, so
-   the screenshot can be cropped or scaled.
+   the screenshot can be cropped or scaled. The rows of one table butt against
+   each other, so the table is the tallest block of bands that touch within half
+   a row; a band further away is scenery — the blurred game world along a frame
+   edge is often a team's own hue — and taking it as the first row throws the
+   header and the score strip out of the crop.
 4. **Username extraction** — OCR of the row crop; tokens left of the DMG column,
    rank digits dropped, and the `@handle` line is preferred over the display
    name above it (the `@` is stripped). A row with no handle line falls back to
@@ -229,8 +233,9 @@ OCR call leaves it.
 
 ## Limitations
 
-- Layout tuning is validated against synthetic fixtures. A real RIVALS screenshot
-  has not been used, so thresholds may need adjusting for the live UI.
+- Layout tuning is measured against real Tab captures in `tests/captures` (kept
+  locally), alongside synthetic fixtures, so a new UI skin may still need
+  threshold changes.
 - Two teams, vertical Tab scoreboard, rows of roughly equal height.
 - The DMG column needs a readable header; without it damage is left blank.
 - Rows without a visible colour gap may merge; a very tall band is split by the

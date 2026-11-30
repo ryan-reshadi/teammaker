@@ -4,6 +4,7 @@ import {
   damageColumn,
   parseRow,
   readScoreNumber,
+  scoreRegions,
   type Hsv,
   type TextLine,
 } from '../src/client/ocr/layout'
@@ -102,6 +103,50 @@ describe('a table over scenery of the same colours', () => {
 })
 
 /**
+ * Blurred scenery along the frame edge can pass for a team stripe.
+ *
+ * On the 788x596 1v1 capture from the report the blue world behind the HUD is the
+ * same hue as the purple team, and along the top edge it reached the colour and
+ * stripe floors as a 14 px band 289 px above the table. Taken as the first row it
+ * put the header and the score strip outside the frame, so the header crop
+ * collapsed, no DMG column was located, and every damage cell, both scores and
+ * the winner came back blank.
+ */
+const sceneryAboveTable = (): Hsv => {
+  const width = 400
+  const height = 300
+  const h = new Uint8Array(width * height)
+  const s = new Uint8Array(width * height)
+  const v = new Uint8Array(width * height).fill(20)
+  const paint = (x0: number, y0: number, x1: number, y1: number, hue: number) => {
+    for (let y = y0; y < y1; y += 1)
+      for (let x = x0; x < x1; x += 1) {
+        const index = y * width + x
+        h[index] = hue
+        s[index] = 200
+        v[index] = 180
+      }
+  }
+  paint(0, 0, width, 14, 130)
+  paint(60, 220, 340, 250, 21)
+  paint(60, 250, 340, 280, 130)
+  return { h, s, v, width, height }
+}
+
+describe('scenery far above the table', () => {
+  test('is not a player row', () => {
+    const layout = analyze(sceneryAboveTable())
+    expect(layout.rows.map((row) => row.color)).toEqual(['gold', 'purple'])
+    expect(layout.table[1]).toBe(220)
+  })
+
+  test('leaves the header above the table', () => {
+    // Without it no DMG column is located, so damage is never read.
+    expect(analyze(sceneryAboveTable()).header).not.toBeNull()
+  })
+})
+
+/**
  * A team's score box also holds avatars, coin badges and a level bar.
  *
  * On the cropped 1v1 board the purple box was located without its numeral, and
@@ -149,6 +194,40 @@ describe('a score the whole box contradicts', () => {
 
   test('stands when the other crop sees no numeral at all', () => {
     expect(confirmScore({ value: 1, confidence: 0.999 }, { value: null, confidence: 0 }).value).toBe(1)
+  })
+})
+
+/**
+ * A score box broken up by what is drawn over it.
+ *
+ * On the 448x343 2v2 capture from the report, gold's 5 sat on the far side of an
+ * avatar tile: the box's colour arrived in five runs (x 40-60, 64-89, 115-131,
+ * 137-138, 143-155, all rows 4-47) and the widest, the coin patch, ended before
+ * the numeral. Gold was cropped without its score, so the 5-1 board could not
+ * name a winner at all.
+ */
+describe('a score box whose avatars break up its colour', () => {
+  const width = 448
+  const height = 343
+  const band: [number, number, number, number] = [22, 0, 433, 139]
+  const paint = (mask: Uint8Array, columns: [number, number][], top: number, bottom: number) => {
+    for (const [from, to] of columns)
+      for (let x = from; x < to; x += 1)
+        for (let y = top; y <= bottom; y += 1) mask[y * width + x] = 255
+  }
+  const gold = new Uint8Array(width * height)
+  const purple = new Uint8Array(width * height)
+  paint(gold, [[40, 61], [64, 90], [115, 132], [137, 138], [143, 156]], 4, 47)
+  paint(purple, [[270, 390]], 2, 95)
+
+  test('the run beside the numeral is part of the same box', () => {
+    const regions = scoreRegions(gold, purple, band, width)
+    // The crop has to reach past the tile at x 115-132 to take in the `5`.
+    expect(regions.gold).toEqual([29, 0, 167, 150])
+  })
+
+  test('a box that is already one run is unchanged', () => {
+    expect(scoreRegions(gold, purple, band, width).purple).toEqual([259, 0, 401, 150])
   })
 })
 

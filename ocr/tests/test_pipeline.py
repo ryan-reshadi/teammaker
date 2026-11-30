@@ -6,6 +6,8 @@ import os
 import sys
 import unittest
 
+import numpy as np
+
 TESTS = os.path.dirname(os.path.abspath(__file__))
 OCR = os.path.dirname(TESTS)
 sys.path.insert(0, OCR)
@@ -18,6 +20,7 @@ from rivals_ocr.layout import (  # noqa: E402
     DamageColumn,
     Row,
     ScoreboardError,
+    analyze,
     parse_row,
     read_score_number,
     refine_rows,
@@ -344,6 +347,45 @@ class DisplayNameTests(unittest.TestCase):
         ]
 
         self.assertEqual(parse_row(lines, self.column(), 56).username, "DeltaRat13")
+
+
+def scenery_above_table() -> np.ndarray:
+    """A table with a band of scenery near the top edge of the frame.
+
+    The 788x596 1v1 capture from the report is a scoreboard drawn over the game
+    world: the blurred blue background along the top edge is the same hue as the
+    purple team, and reaches the colour and stripe floors as a 14 px band 289 px
+    above the table. It has an OpenCV-style HSV layout, so `analyze` sees exactly
+    what it saw on that screenshot.
+    """
+    width, height = 400, 300
+    hsv = np.full((height, width, 3), (0, 0, 20), dtype=np.uint8)
+
+    def paint(x0: int, y0: int, x1: int, y1: int, hue: int) -> None:
+        hsv[y0:y1, x0:x1] = (hue, 200, 180)
+
+    paint(0, 0, width, 14, 130)
+    paint(60, 220, 340, 250, 21)
+    paint(60, 250, 340, 280, 130)
+    return hsv
+
+
+class SceneryBandTests(unittest.TestCase):
+    """Scenery along the frame edge is not a player row.
+
+    Taken as the first row it put the header and the score strip outside the
+    frame, so the crop collapsed, no DMG column was located and every damage
+    cell, both scores and the winner came back blank.
+    """
+
+    def test_the_rows_are_the_table_not_the_scenery(self):
+        layout = analyze(scenery_above_table())
+        self.assertEqual([row.color for row in layout.rows], ["gold", "purple"])
+        self.assertEqual(layout.table[1], 220)
+
+    def test_the_header_above_the_table_is_kept(self):
+        # Without it no DMG column is located, so damage is never read.
+        self.assertIsNotNone(analyze(scenery_above_table()).header)
 
 
 if __name__ == "__main__":

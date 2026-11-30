@@ -98,6 +98,26 @@ export class ScoreboardError extends Error {
 
 export type Hsv = { h: Uint8Array; s: Uint8Array; v: Uint8Array; width: number; height: number }
 
+/** A run of adjacent columns of one team's colour, with the rows it covers. */
+type ColourRun = { from: number; to: number; top: number; bottom: number }
+
+/**
+ * Whether two runs of colour are pieces of the same score box.
+ *
+ * A box is a solid rectangle with things drawn on top of it — avatar tiles, a coin
+ * badge, the score numeral — so its own colour arrives as several runs, one per
+ * gap between those objects. The pieces are the same box because they cover the
+ * same rows. Nothing drawn inside a box is taller than the box, so a hole in it is
+ * never wider than the box is tall, and that is how far a run is allowed to reach
+ * for its neighbour: the next box is the other team's colour, and the round timer
+ * between them is neither.
+ */
+function sameScoreBox(a: ColourRun, b: ColourRun): boolean {
+  const shared = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+  if (shared < Math.min(a.bottom - a.top, b.bottom - b.top) * 0.5) return false
+  return b.from - a.to <= Math.max(6, a.bottom - a.top + 1)
+}
+
 /** RGBA → OpenCV-style HSV (H 0-179, S 0-255, V 0-255). */
 export function toHsv(image: Bitmap): Hsv {
   const { width, height, data } = image
@@ -345,6 +365,46 @@ function bands(combined: Mask, width: number, height: number): Box[] {
   return found
 }
 
+/** How far two rows of one table can sit apart: player stripes butt together. */
+const BAND_GAP_SHARE = 0.5
+
+/**
+ * The one contiguous block of bands that is the scoreboard's table.
+ *
+ * Scenery behind the HUD can be the same hue as a team stripe: on a 788x596 1v1
+ * capture the blurred blue world along the top edge passed both the colour and
+ * the stripe gates as a 14 px purple band, 289 px above the table. Taken as the
+ * first row it put the header and the score strip outside the frame — the header
+ * crop collapsed to nothing, so no DMG column was ever located and every damage
+ * cell, both scores and the winner came back blank.
+ *
+ * Player rows butt against each other; a scrolled list has no gap between them.
+ * So the table is the tallest block of bands that touch within half a row of
+ * each other, and a band further away than that is not part of it.
+ */
+function tableBands(found: Box[]): Box[] {
+  if (found.length <= 1) return found
+  const heights = found.map((band) => band[3] - band[1]).sort((a, b) => a - b)
+  const reach = Math.max(4, Math.round(heights[Math.floor(heights.length / 2)]! * BAND_GAP_SHARE))
+  const blocks: Box[][] = []
+  for (const band of found) {
+    const last = blocks[blocks.length - 1]
+    const previous = last?.[last.length - 1]
+    if (last && previous && band[1] - previous[3] <= reach) last.push(band)
+    else blocks.push([band])
+  }
+  let best = blocks[0]!
+  let bestHeight = -1
+  for (const block of blocks) {
+    const height = block.reduce((total, band) => total + (band[3] - band[1]), 0)
+    if (height > bestHeight || (height === bestHeight && block.length > best.length)) {
+      best = block
+      bestHeight = height
+    }
+  }
+  return best
+}
+
 /** Splits a striped band where the team colour changes. */
 function colorRuns(gold: Mask, purple: Mask, band: Box, width: number): Run[] {
   const [x0, y0, x1, y1] = band
@@ -489,27 +549,47 @@ export function scoreRegions(
     // A box is at least ~40 px tall; capping the share keeps a plain box found
     // when the band also caught something else, like a bright sky.
     const minimum = Math.max(2, Math.min((y1 - y0) * 0.2, 25))
-    // Columns are stored relative to the band, then offset once below: the band
-    // does not start at x=0, and adding its left edge twice moves every score box
-    // onto the round timer.
-    const columns: number[] = []
+    // Each run of adjacent columns that hold enough of the colour, with the rows
+    // that colour covers on them.
+    const runs: ColourRun[] = []
     for (let x = x0; x < x1; x += 1) {
       let count = 0
-      for (let y = y0; y < y1; y += 1) if (mask[y * width + x]) count += 1
-      if (count >= minimum) columns.push(x - x0)
+      let top = -1
+      let bottom = -1
+      for (let y = y0; y < y1; y += 1) {
+        if (!mask[y * width + x]) continue
+        count += 1
+        if (top < 0) top = y
+        bottom = y
+      }
+      if (count < minimum) continue
+      const last = runs[runs.length - 1]
+      if (last && last.to === x) {
+        last.to = x + 1
+        last.top = Math.min(last.top, top)
+        last.bottom = Math.max(last.bottom, bottom)
+      } else runs.push({ from: x, to: x + 1, top, bottom })
     }
-    if (!columns.length) continue
-    // A score numeral is drawn over its box, so the box's columns have a hole in
-    // them; the gap is bridged here instead of splitting the box in two.
-    const spans = columnSpans(columns, Math.max(4, Math.round(width * 0.04)))
-    const widest = spans.reduce((best, span) => (span[1] - span[0] > best[1] - best[0] ? span : best), spans[0]!)
-    const [start, end] = widest
-    if (end - start < Math.max(12, width * 0.02)) continue
+    if (!runs.length) continue
+    // The runs of one box are joined back together; taking the widest run alone
+    // cut the gold `5` off a 5-1 board, because that run was the coin patch beside
+    // it and the score sat right of the avatar tile that split the box.
+    const boxes: ColourRun[] = []
+    for (const run of runs) {
+      const last = boxes[boxes.length - 1]
+      if (last && sameScoreBox(last, run)) {
+        last.to = run.to
+        last.top = Math.min(last.top, run.top)
+        last.bottom = Math.max(last.bottom, run.bottom)
+      } else boxes.push({ ...run })
+    }
+    const widest = boxes.reduce((best, box) => (box.to - box.from > best.to - best.from ? box : best), boxes[0]!)
+    if (widest.to - widest.from < Math.max(12, width * 0.02)) continue
     const pad = Math.max(3, Math.round((y1 - y0) * 0.08))
     regions[color] = [
-      Math.max(0, x0 + start - pad),
+      Math.max(0, widest.from - pad),
       Math.max(0, y0 - pad),
-      Math.min(width, x0 + end + pad),
+      Math.min(width, widest.to + pad),
       Math.min(gold.length / width, y1 + pad),
     ]
   }
@@ -519,7 +599,7 @@ export function scoreRegions(
 export function analyze(hsv: Hsv): Layout {
   const { width, height } = hsv
   const { gold, purple, combined } = masks(hsv)
-  const found = bands(combined, width, height)
+  const found = tableBands(bands(combined, width, height))
   if (!found.length) throw new ScoreboardError('No RIVALS scoreboard was found in that screenshot.')
 
   const rows: Row[] = []
