@@ -13,12 +13,14 @@ const nameOf = (account: SessionAccount) =>
 export function AccountMenu({
   session,
   playerHint,
+  onOpenGroups,
   onOpenProfile,
   onOpenPlayer,
 }: {
   session: Session
   /** Why the player shortcut cannot be used, or null when it can. */
   playerHint: string | null
+  onOpenGroups: () => void
   onOpenProfile: () => void
   onOpenPlayer: () => void
 }) {
@@ -84,6 +86,17 @@ export function AccountMenu({
 
           {user && (
             <>
+              <button
+                type="button"
+                role="menuitem"
+                className="account-item"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenGroups()
+                }}
+              >
+                Your groups
+              </button>
               <button
                 type="button"
                 role="menuitem"

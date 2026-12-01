@@ -47,6 +47,17 @@ incomplete sign-in configuration.
   and custom builders and profiles all work read-only, and every edit stays
   refused. A public group offers **Join group**; an open one offers a player
   request when its owner allows it.
+- **My groups and bookmarks** — **My groups** (in the header, the account menu
+  and at `/groups`) lists your groups in three sections: **Owned**, **Shared
+  with you** (a group an invite link or an approved request let you into) and
+  **Bookmarked**. The bookmark control appears on Explore cards, in the header
+  while a group is open, and on each card in My groups. A bookmark is a
+  shortcut, not a permission. If access ends — you are removed, the group turns
+  private or it is archived — the app says so once, in a notice that opens the
+  bookmarked list, and the group stays under **No longer available** with the
+  reason and a **Remove** action instead of disappearing; it reopens on its own
+  if access comes back. Bookmarks belong to the account, so device-only mode
+  has none.
 - **Sharing** — the owner opens **Share** and creates a viewer or editor invite
   link. Anyone signed in who opens the link joins with that role; a visitor
   without an account can **Continue as guest** instead, which opens the group
@@ -599,7 +610,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (308 tests):
+`bun test` runs these suites (322 tests):
 
 - `tests/visibility.test.ts` — the visibility levels and read access: private
   stays 401/404, public and open answer signed in and signed out with no member
@@ -611,6 +622,11 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   covers names, owners, tags and players with literal `%`/`_`, paging is stable,
   the payload carries nothing sensitive, and the endpoint is open and
   rate-limited.
+- `tests/bookmarks.test.ts` — saving a group you can read is idempotent and
+  lists only shortcut fields; a private group you were not let into answers
+  404; a lost seat, an archived group and a group turned private are reported
+  with `lostAt` and can still be cleared; access coming back clears the record;
+  acknowledging is per account; and the routes are per-session and same-origin.
 - `tests/me-profile.test.ts` — approved claims appear with their player, while
   pending, dismissed, disconnected, archived, private and other accounts do
   not; duplicate approved rows collapse and tags follow the group's own list.
@@ -619,6 +635,10 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   open to view and private from its settings, joining a public group with a
   created player at the average, a transparent group with requests off, and
   `/me` opening its group.
+- `tests/my-groups-browser.test.tsx` — the real app: the owned/shared split at
+  `/groups`, arrow keys between tabs, bookmarking an Explore card and finding it
+  under Bookmarked, the lost-access notice and its “No longer available” row
+  with **Remove**, and **Got it** keeping the notice quiet across a reload.
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
   through, viewer refusal on every mutating route, player-claim requests (create and link, approval,

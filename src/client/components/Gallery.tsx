@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GalleryGroup } from '../../shared/types'
+import { BookmarkButton } from './MyGroups'
 
 const PAGE_SIZE = 24
 
@@ -24,7 +25,16 @@ const problem = (error: unknown) =>
  * keyword search over group, owner, tag and player names. It needs no account,
  * and opening a card reads that group without joining it.
  */
-export function Gallery({ onOpen }: { onOpen: (groupId: string) => void }) {
+export function Gallery({
+  onOpen,
+  bookmarks,
+  onToggleBookmark,
+}: {
+  onOpen: (groupId: string) => void
+  /** Ids this account bookmarked; absent when there is no account. */
+  bookmarks?: Set<string>
+  onToggleBookmark?: (groupId: string, next: boolean) => void
+}) {
   const [query, setQuery] = useState(
     () => new URLSearchParams(window.location.search).get('q') ?? '',
   )
@@ -123,42 +133,57 @@ export function Gallery({ onOpen }: { onOpen: (groupId: string) => void }) {
             : 'No public groups yet. Create one and set it to Public or Open to view.'}
         </p>
       ) : (
-        <div className="gallery-grid">
-          {groups.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              className="gallery-card"
-              onClick={() => onOpen(group.id)}
-            >
-              <span className="gallery-card-head">
-                <strong>{group.name}</strong>
-                <span
-                  className={`chip${group.visibility === 'public' ? ' good' : ''}`}
+        <ul className="gallery-grid">
+          {groups.map((group) => {
+            const saved = bookmarks?.has(group.id) ?? false
+            return (
+              <li key={group.id} className="gallery-card">
+                {/* The card's content is the button; the bookmark is a
+                    sibling, because a control inside a button is not
+                    reachable and not valid HTML. */}
+                <button
+                  type="button"
+                  className="gallery-card-open"
+                  onClick={() => onOpen(group.id)}
                 >
-                  {chipLabel(group.visibility)}
-                </span>
-              </span>
-              <span className="gallery-owner">by {group.ownerName}</span>
-              <span className="gallery-meta">
-                {plural(group.playerCount, 'player', 'players')} ·{' '}
-                {plural(group.memberCount, 'member', 'members')}
-              </span>
-              {group.tags.length > 0 && (
-                <span className="gallery-tags">
-                  {group.tags.map((label) => (
-                    <span className="chip" key={label}>
-                      {label}
+                  <span className="gallery-card-head">
+                    <strong>{group.name}</strong>
+                    <span
+                      className={`chip${group.visibility === 'public' ? ' good' : ''}`}
+                    >
+                      {chipLabel(group.visibility)}
                     </span>
-                  ))}
-                </span>
-              )}
-              <span className="gallery-updated">
-                Updated {day(group.updatedAt)}
-              </span>
-            </button>
-          ))}
-        </div>
+                  </span>
+                  <span className="gallery-owner">by {group.ownerName}</span>
+                  <span className="gallery-meta">
+                    {plural(group.playerCount, 'player', 'players')} ·{' '}
+                    {plural(group.memberCount, 'member', 'members')}
+                  </span>
+                  {group.tags.length > 0 && (
+                    <span className="gallery-tags">
+                      {group.tags.map((label) => (
+                        <span className="chip" key={label}>
+                          {label}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  <span className="gallery-updated">
+                    Updated {day(group.updatedAt)}
+                  </span>
+                </button>
+                {onToggleBookmark && (
+                  <BookmarkButton
+                    className="gallery-card-bookmark"
+                    name={group.name}
+                    saved={saved}
+                    onToggle={() => onToggleBookmark(group.id, !saved)}
+                  />
+                )}
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       {nextOffset !== null && groups.length > 0 && (

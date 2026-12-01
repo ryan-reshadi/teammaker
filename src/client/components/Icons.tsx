@@ -100,6 +100,33 @@ export function ShareIcon({ className }: IconProps) {
   )
 }
 
+/** Bookmark: a ribbon, filled once the group is saved. */
+export function BookmarkIcon({
+  className,
+  filled = false,
+}: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      {...base}
+      className={className}
+      fill={filled ? 'currentColor' : 'none'}
+    >
+      <path d="M4.3 2.6h7.4c.4 0 .7.3.7.7v9.7c0 .5-.6.8-1 .5L8 10.9l-3.4 2.6c-.4.3-1 0-1-.5V3.3c0-.4.3-.7.7-.7Z" />
+    </svg>
+  )
+}
+
+/** My groups: a stack of group cards. */
+export function GroupsIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2.6" y="4.8" width="10.8" height="8.6" rx="1.4" />
+      <path d="M4.6 2.6h6.8" />
+      <path d="M2.6 8.2h10.8" />
+    </svg>
+  )
+}
+
 /** Leaving the gallery for the group behind it. */
 export function ArrowLeftIcon({ className }: IconProps) {
   return (

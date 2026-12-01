@@ -330,7 +330,7 @@ test('the gallery is browsable signed out, and a card opens its group read-only'
   await typeInto(search, 'open')
   await waitForText('Gallery open', 'the filtered result')
 
-  const card = qa('button.gallery-card').find((entry) =>
+  const card = qa('button.gallery-card-open').find((entry) =>
     (entry.textContent ?? '').includes('Gallery open'),
   )
   if (!card) throw new Error('No gallery card to open')
@@ -353,12 +353,12 @@ test('an owner opening their own group from Explore keeps edit access', async ()
   await mount('/explore', OWNER)
   await waitFor(
     () =>
-      qa('button.gallery-card').some((entry) =>
+      qa('button.gallery-card-open').some((entry) =>
         (entry.textContent ?? '').includes('Mine open'),
       ),
     'the owner card',
   )
-  const card = qa('button.gallery-card').find((entry) =>
+  const card = qa('button.gallery-card-open').find((entry) =>
     (entry.textContent ?? '').includes('Mine open'),
   )
   if (!card) throw new Error('No gallery card')
@@ -390,12 +390,12 @@ test('the owner changes a group between public, open to view and private in sett
   await mount('/explore', OWNER)
   await waitFor(
     () =>
-      qa('button.gallery-card').some((entry) =>
+      qa('button.gallery-card-open').some((entry) =>
         (entry.textContent ?? '').includes('Switch me'),
       ),
     'the group card',
   )
-  const card = qa('button.gallery-card').find((entry) =>
+  const card = qa('button.gallery-card-open').find((entry) =>
     (entry.textContent ?? '').includes('Switch me'),
   )
   if (!card) throw new Error('No gallery card')
@@ -481,7 +481,7 @@ test('joining a public group creates a player at the group average', async () =>
 
   await mount(`/explore`, joiner)
   await waitForText('Join me', 'the public group card')
-  const card = qa('button.gallery-card').find((entry) =>
+  const card = qa('button.gallery-card-open').find((entry) =>
     (entry.textContent ?? '').includes('Join me'),
   )
   if (!card) throw new Error('No gallery card')
@@ -532,7 +532,7 @@ test('a transparent group with requests off says so instead of offering one', as
   }
   await mount('/explore', viewer)
   await waitForText('Quiet group', 'the transparent card')
-  const card = qa('button.gallery-card').find((entry) =>
+  const card = qa('button.gallery-card-open').find((entry) =>
     (entry.textContent ?? '').includes('Quiet group'),
   )
   if (!card) throw new Error('No gallery card')

@@ -18,6 +18,7 @@ import {
   type SquashInfo,
 } from '../shared/elo'
 import type {
+  BookmarkedGroup,
   GroupDetail,
   GroupPlayerRequest,
   GroupRole,
@@ -35,7 +36,9 @@ import { FullRoster } from './components/FullRoster'
 import { Gallery } from './components/Gallery'
 import {
   ArrowLeftIcon,
+  BookmarkIcon,
   CompassIcon,
+  GroupsIcon,
   InboxIcon,
   ShareIcon,
   SlidersIcon,
@@ -64,6 +67,7 @@ import {
 import { History } from './components/History'
 import { Matches } from './components/Matches'
 import { MePage } from './components/Me'
+import { MyGroups, type MyGroupsTab } from './components/MyGroups'
 import { PlayerProfile } from './components/Profile'
 import { ConnectDialog, RequestsDialog, type ClaimPayload } from './components/Requests'
 import { Roster } from './components/Roster'
@@ -165,6 +169,9 @@ const readMeRoute = () => /^\/me\/?$/.test(window.location.pathname)
 /** The public gallery lives at `/explore`, with or without a trailing slash. */
 const readExploreRoute = () => /^\/explore\/?$/.test(window.location.pathname)
 
+/** My groups lives at `/groups`, with or without its trailing slash. */
+const readGroupsRoute = () => /^\/groups\/?$/.test(window.location.pathname)
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [groups, setGroups] = useState<GroupSummary[]>([])
@@ -211,6 +218,13 @@ export function App() {
   const [meOpen, setMeOpen] = useState(readMeRoute)
   /** The public gallery at `/explore`; the header stays put above it. */
   const [browse, setBrowse] = useState(readExploreRoute)
+  /** My groups at `/groups`, opened over the group like the account page. */
+  const [groupsOpen, setGroupsOpen] = useState(readGroupsRoute)
+  const [groupsTab, setGroupsTab] = useState<MyGroupsTab>('owned')
+  /** Account-level shortcuts to groups, a lost one included. */
+  const [bookmarks, setBookmarks] = useState<BookmarkedGroup[]>([])
+  /** One live region announces bookmark changes. */
+  const [announce, setAnnounce] = useState('')
   /**
    * A group opened from the gallery. It is session-only: never written as this
    * device's active group, and leaving it returns to Explore.
@@ -278,6 +292,30 @@ export function App() {
   const role: GroupRole = activeGroup?.role ?? 'viewer'
   const canEdit = role !== 'viewer'
   const groupBase = activeId ? `/api/groups/${encodeURIComponent(activeId)}` : ''
+  const ownedGroups = useMemo(
+    () => groups.filter((entry) => entry.role === 'owner'),
+    [groups],
+  )
+  const sharedGroups = useMemo(
+    () => groups.filter((entry) => entry.role !== 'owner'),
+    [groups],
+  )
+  const bookmarkedIds = useMemo(
+    () => new Set(bookmarks.map((entry) => entry.id)),
+    [bookmarks],
+  )
+  const lostBookmarks = useMemo(
+    () => bookmarks.filter((entry) => !entry.accessible),
+    [bookmarks],
+  )
+  /** Lost bookmarks this account has not been told about yet. */
+  const unheardBookmarks = useMemo(
+    () =>
+      bookmarks.filter(
+        (entry) => !entry.accessible && entry.noticedAt === undefined,
+      ),
+    [bookmarks],
+  )
   /** The account email is what a claim attaches; it is never an access key. */
   const myEmail = (session?.user?.email ?? '').trim().toLowerCase()
   const myRequest = requests.find((request) => request.isYou) ?? null
@@ -364,8 +402,9 @@ export function App() {
       setMeOpen(readMeRoute())
       const explore = readExploreRoute()
       setBrowse(explore)
-      // Back out of a gallery group returns to the gallery, not the roster.
-      if (explore) setOpenedGroupId(null)
+      setGroupsOpen(readGroupsRoute())
+      // Back out of an opened group returns to the list it came from.
+      if (explore || readGroupsRoute()) setOpenedGroupId(null)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -373,13 +412,13 @@ export function App() {
 
   // The roster stays put behind the full-screen view.
   useEffect(() => {
-    if (!profileRoute && !meOpen) return
+    if (!profileRoute && !meOpen && !groupsOpen) return
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = previous
     }
-  }, [profileRoute, meOpen])
+  }, [profileRoute, meOpen, groupsOpen])
 
   // A profile link, or Forward into one, opens its group behind it.
   useEffect(() => {
@@ -390,16 +429,16 @@ export function App() {
   }, [profileRoute, activeId, groups])
 
   // Leaving a full-screen view hands focus back to the page it returned to.
-  const hadFullscreen = useRef(Boolean(profileRoute) || meOpen)
+  const hadFullscreen = useRef(Boolean(profileRoute) || meOpen || groupsOpen)
   useEffect(() => {
     const had = hadFullscreen.current
-    const open = Boolean(profileRoute) || meOpen
+    const open = Boolean(profileRoute) || meOpen || groupsOpen
     hadFullscreen.current = open
     if (had && !open)
       window.requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('main')?.focus()
       })
-  }, [profileRoute, meOpen])
+  }, [profileRoute, meOpen, groupsOpen])
 
   /** The match log arrives whole: every response carries all three fields. */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
@@ -462,6 +501,86 @@ export function App() {
     },
     [],
   )
+
+  const refreshBookmarks = useCallback(async () => {
+    if (!remote) {
+      setBookmarks([])
+      return
+    }
+    try {
+      const body = await api<{ bookmarks: BookmarkedGroup[] }>(
+        '/api/bookmarks',
+        { cache: 'no-store' },
+      )
+      setBookmarks(body.bookmarks)
+    } catch {
+      // A shortcut list that failed to read simply stays as it was.
+    }
+  }, [remote])
+
+  // Read with the session, so the header badge and the lost-access notice are
+  // right on the first paint after a load.
+  useEffect(() => {
+    void refreshBookmarks()
+  }, [refreshBookmarks])
+
+  /**
+   * Bookmarking is optimistic: the row appears or leaves at once, and the
+   * server's list is re-read afterwards. A refusal puts the old list back and
+   * says why, and the re-read is also what reports a lost seat.
+   */
+  const toggleBookmark = useCallback(
+    (groupId: string, next: boolean) => {
+      const name =
+        bookmarks.find((entry) => entry.id === groupId)?.name ??
+        groups.find((entry) => entry.id === groupId)?.name ??
+        activeGroup?.name ??
+        'that group'
+      setAnnounce(
+        next ? `Bookmarked “${name}”.` : `Removed the bookmark for “${name}”.`,
+      )
+      setBookmarks((previous) => {
+        if (!next) return previous.filter((entry) => entry.id !== groupId)
+        if (previous.some((entry) => entry.id === groupId)) return previous
+        const known = groups.find((entry) => entry.id === groupId)
+        return [
+          {
+            id: groupId,
+            name: known?.name ?? activeGroup?.name ?? name,
+            role: known?.role ?? null,
+            visibility:
+              activeGroup?.id === groupId ? activeGroup.visibility : null,
+            accessible: true,
+            addedAt: Date.now(),
+            playerCount: known?.playerCount ?? 0,
+            memberCount: known?.memberCount ?? 0,
+          },
+          ...previous,
+        ]
+      })
+      void (async () => {
+        try {
+          await api(`/api/bookmarks/${encodeURIComponent(groupId)}`, {
+            method: next ? 'PUT' : 'DELETE',
+          })
+        } catch (problemValue) {
+          setError(message(problemValue))
+        }
+        await refreshBookmarks()
+      })()
+    },
+    [activeGroup, bookmarks, groups, refreshBookmarks],
+  )
+
+  /** The lost-access notice was read: it stays quiet for these bookmarks. */
+  const acknowledgeLostBookmarks = useCallback(async () => {
+    try {
+      await api('/api/bookmarks/acknowledge', { method: 'POST' })
+    } catch {
+      // Nothing to do: the notice simply comes back next time.
+    }
+    await refreshBookmarks()
+  }, [refreshBookmarks])
 
   useEffect(() => {
     if (!session) return
@@ -1221,7 +1340,10 @@ export function App() {
   }, [])
 
   const leaveGalleryGroup = useCallback(() => {
-    if (window.history.state?.galleryEntry) {
+    if (
+      window.history.state?.galleryEntry ||
+      window.history.state?.groupsGroupEntry
+    ) {
       window.history.back()
       return
     }
@@ -1240,6 +1362,53 @@ export function App() {
     window.history.replaceState({}, '', '/')
     setMeOpen(false)
   }, [])
+
+  /** My groups opens from the header, the account menu and its own address. */
+  const openMyGroups = useCallback((tab: MyGroupsTab = 'owned') => {
+    setGroupsTab(tab)
+    if (!readGroupsRoute())
+      window.history.pushState({ groupsEntry: true }, '', '/groups')
+    setGroupsOpen(true)
+  }, [])
+
+  const closeMyGroups = useCallback(() => {
+    // Opened from the app: Back restores the group exactly as it was.
+    if (window.history.state?.groupsEntry) {
+      window.history.back()
+      return
+    }
+    // Opened from a shared link: there is no app entry behind it.
+    window.history.replaceState({}, '', '/')
+    setGroupsOpen(false)
+  }, [])
+
+  /**
+   * Opening a card from My groups: a group this account belongs to becomes the
+   * open group; a bookmark to a listed group it does not belong to opens
+   * read-only, and Back returns to My groups rather than Explore.
+   */
+  const openMyGroupsGroup = useCallback(
+    (groupId: string) => {
+      setGroupsOpen(false)
+      setGroup(null)
+      if (groups.some((entry) => entry.id === groupId)) {
+        writeActiveGroupId(groupId)
+        setActiveId(groupId)
+        setOpenedGroupId(null)
+        setBrowse(false)
+        window.history.replaceState({}, '', '/')
+      } else {
+        if (!readGroupsRoute())
+          window.history.pushState({ groupsEntry: true }, '', '/groups')
+        window.history.pushState({ groupsGroupEntry: true }, '', '/')
+        setOpenedGroupId(groupId)
+        setBrowse(false)
+        setActiveId(groupId)
+      }
+      setNonce((value) => value + 1)
+    },
+    [groups],
+  )
 
   const bench = useMemo(
     () => sitOutCounts(events, rounds, players),
@@ -1279,6 +1448,8 @@ export function App() {
     )
 
   const showWorkspace = Boolean(activeGroup)
+  /** A group opened from My groups exits back there, not to Explore. */
+  const openedFromGroups = Boolean(window.history.state?.groupsGroupEntry)
   // One href for the header and the device-only notice; absent when the
   // deployment has no sign-in configured.
   const signIn = signInHref(session.mode, '/')
@@ -1302,7 +1473,7 @@ export function App() {
         <DropDock teamCount={teamCount} target={drag.target} />
       )}
       <p className="sr-only" role="status">
-        {dragNotice}
+        {dragNotice || announce}
       </p>
       <header className="app-header" ref={bannerNode}>
         <div className="brand">
@@ -1325,7 +1496,9 @@ export function App() {
                 onClick={leaveGalleryGroup}
               >
                 <ArrowLeftIcon />
-                <span>Back to Explore</span>
+                <span>
+                  {openedFromGroups ? 'Back to My groups' : 'Back to Explore'}
+                </span>
               </button>
             </div>
           ) : remote ? (
@@ -1347,11 +1520,24 @@ export function App() {
                 }}
               >
                 {groups.length === 0 && <option value="">No groups yet</option>}
-                {groups.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </option>
-                ))}
+                {ownedGroups.length > 0 && (
+                  <optgroup label="Your groups">
+                    {ownedGroups.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {sharedGroups.length > 0 && (
+                  <optgroup label="Shared with you">
+                    {sharedGroups.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <button
                 type="button"
@@ -1381,6 +1567,24 @@ export function App() {
               <span>Explore</span>
             </button>
           )}
+          {!openedGroupId && remote && (
+            <button
+              type="button"
+              className="tool-button"
+              onClick={() => openMyGroups()}
+              aria-label={
+                lostBookmarks.length > 0
+                  ? `My groups, ${lostBookmarks.length} no longer available`
+                  : 'My groups'
+              }
+            >
+              <GroupsIcon />
+              <span>My groups</span>
+              {lostBookmarks.length > 0 && (
+                <span className="tool-badge">{lostBookmarks.length}</span>
+              )}
+            </button>
+          )}
           {!browse && activeGroup && (
             <span className="chip">
               {activeGroup.visitor
@@ -1389,6 +1593,23 @@ export function App() {
                   : 'Open to view'
                 : roleName(role)}
             </span>
+          )}
+          {!browse && remote && activeGroup && (
+            <button
+              type="button"
+              className="tool-button"
+              aria-pressed={bookmarkedIds.has(activeGroup.id)}
+              aria-label={`Bookmark “${activeGroup.name}”`}
+              onClick={() =>
+                toggleBookmark(
+                  activeGroup.id,
+                  !bookmarkedIds.has(activeGroup.id),
+                )
+              }
+            >
+              <BookmarkIcon filled={bookmarkedIds.has(activeGroup.id)} />
+              <span>Bookmark</span>
+            </button>
           )}
           {!browse && remote && activeGroup && !activeGroup.visitor && (
             <button
@@ -1451,6 +1672,7 @@ export function App() {
               <AccountMenu
                 session={session}
                 playerHint={playerHint}
+                onOpenGroups={() => openMyGroups()}
                 onOpenProfile={openMe}
                 onOpenPlayer={() => {
                   if (myPlayers[0]) setProfileFor(myPlayers[0].id)
@@ -1466,8 +1688,39 @@ export function App() {
       </header>
 
       <main className="page" tabIndex={-1}>
+        {unheardBookmarks.length > 0 && (
+          <div className="notice import lost-notice">
+            <span>
+              You no longer have access to “{unheardBookmarks[0]?.name}”
+              {unheardBookmarks.length > 1
+                ? ` and ${unheardBookmarks.length - 1} other ${
+                    unheardBookmarks.length === 2 ? 'group' : 'groups'
+                  }`
+                : ''}
+              . It stays bookmarked in case access returns.
+            </span>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => openMyGroups('bookmarked')}
+            >
+              Review
+            </button>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => void acknowledgeLostBookmarks()}
+            >
+              Got it
+            </button>
+          </div>
+        )}
         {browse ? (
-          <Gallery onOpen={openGalleryGroup} />
+          <Gallery
+            onOpen={openGalleryGroup}
+            bookmarks={remote ? bookmarkedIds : undefined}
+            onToggleBookmark={remote ? toggleBookmark : undefined}
+          />
         ) : (
           <>
             <div className="intro">
@@ -1895,6 +2148,27 @@ export function App() {
             setNonce((value) => value + 1)
             window.history.replaceState({}, '', '/')
             setMeOpen(false)
+          }}
+        />
+      )}
+      {groupsOpen && session && (
+        <MyGroups
+          session={session}
+          owned={ownedGroups}
+          shared={sharedGroups}
+          bookmarks={bookmarks}
+          initialTab={groupsTab}
+          onClose={closeMyGroups}
+          onOpenGroup={openMyGroupsGroup}
+          onToggleBookmark={toggleBookmark}
+          onRefresh={refreshBookmarks}
+          onCreateGroup={() => {
+            // The dialog sits below this page, so leave it first. Back still
+            // works: the pushed `/groups` entry stays where it was.
+            if (window.history.state?.groupsEntry) window.history.back()
+            else window.history.replaceState({}, '', '/')
+            setGroupsOpen(false)
+            setDialog('new')
           }}
         />
       )}
