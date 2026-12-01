@@ -91,10 +91,6 @@ function writeAll(all: Record<string, RosterView>) {
   }
 }
 
-const isField = (value: unknown): value is RosterField =>
-  typeof value === 'string' &&
-  (ROSTER_FIELDS as readonly string[]).includes(value)
-
 /** One group's grid preferences, with anything malformed falling back. */
 export function readRosterView(groupId: string): RosterView {
   const stored = readAll()[groupId]
