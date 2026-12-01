@@ -56,12 +56,6 @@ export const filterActive = (filter: RosterFilter) =>
   filter.tagIds.length > 0 ||
   filter.sittingOnly
 
-/** How many filters are on, for the clear button and the result count. */
-export const activeFilterCount = (filter: RosterFilter) =>
-  (filter.query.trim() ? 1 : 0) +
-  filter.tagIds.length +
-  (filter.sittingOnly ? 1 : 0)
-
 export type RosterView = {
   fields: RosterField[]
   density: RosterDensity
