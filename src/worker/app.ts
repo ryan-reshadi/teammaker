@@ -1113,6 +1113,97 @@ export function createApp(
     }
   })
 
+  // The gallery is the one anonymous read: names, counts and tags of groups
+  // their owner chose to list. No member, player or email leaves it.
+  app.use('/api/gallery', async (c, next) => {
+    if (
+      !allowRequest(
+        `gallery:${clientKey(c.req.raw, hostPlatform(c.env))}`,
+        60,
+        60_000,
+      )
+    ) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    await next()
+  })
+
+  app.get('/api/gallery', async (c) => {
+    const db = c.env.DB
+    if (!db) return c.json({ error: 'The gallery is still being set up.' }, 503)
+    await ensureSchema(db)
+    const raw = (c.req.query('q') ?? '').trim()
+    const query = cleanText(raw).replace(/\s+/g, ' ').slice(0, 40)
+    const offsetRaw = Number(c.req.query('offset') ?? 0)
+    const offset =
+      Number.isInteger(offsetRaw) && offsetRaw >= 0
+        ? Math.min(offsetRaw, 500)
+        : 0
+    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+    const rows = await db
+      .prepare(
+        `SELECT g.id, g.name, g.visibility, g.owner_name, g.updated_at,
+                (SELECT COUNT(*) FROM players p
+                  WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
+                (SELECT COUNT(*) FROM group_members m
+                  WHERE m.group_id = g.id) + 1 AS member_count
+         FROM groups g
+         WHERE g.deleted_at IS NULL AND g.visibility IN ('public', 'transparent')
+           AND (? = '' OR g.name LIKE ? ESCAPE '\\'
+                OR g.owner_name LIKE ? ESCAPE '\\'
+                OR EXISTS (SELECT 1 FROM players p
+                            WHERE p.group_id = g.id AND p.deleted_at IS NULL
+                              AND p.name LIKE ? ESCAPE '\\')
+                OR EXISTS (SELECT 1 FROM group_tags t
+                            WHERE t.group_id = g.id AND t.label LIKE ? ESCAPE '\\'))
+         ORDER BY g.updated_at DESC, g.id ASC
+         LIMIT 24 OFFSET ?`,
+      )
+      .bind(query, pattern, pattern, pattern, pattern, offset)
+      .all<{
+        id: string
+        name: string
+        visibility: string
+        owner_name: string
+        updated_at: number
+        player_count: number
+        member_count: number
+      }>()
+
+    const ids = rows.results.map((row) => row.id)
+    const labels = new Map<string, string[]>()
+    if (ids.length > 0) {
+      const tags = await db
+        .prepare(
+          `SELECT group_id, label FROM group_tags
+           WHERE group_id IN (${ids.map(() => '?').join(', ')})
+           ORDER BY sort ASC, id ASC`,
+        )
+        .bind(...ids)
+        .all<{ group_id: string; label: string }>()
+      for (const tag of tags.results) {
+        const list = labels.get(tag.group_id) ?? []
+        list.push(tag.label)
+        labels.set(tag.group_id, list)
+      }
+    }
+
+    return c.json({
+      groups: rows.results.map((row) => ({
+        id: row.id,
+        name: row.name,
+        ownerName: cleanText(row.owner_name || '') || 'Owner',
+        visibility: row.visibility === 'public' ? 'public' : 'transparent',
+        playerCount: row.player_count,
+        memberCount: row.member_count,
+        tags: labels.get(row.id) ?? [],
+        updatedAt: row.updated_at,
+      })),
+      nextOffset: rows.results.length === 24 ? offset + 24 : null,
+    })
+  })
+
   app.get('/api/session', async (c) => {
     const user = await authenticate(c.req.raw, c.env)
     // A signed-out visitor holding an invite keeps a read-only seat at that

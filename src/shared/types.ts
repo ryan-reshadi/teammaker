@@ -99,6 +99,18 @@ export type GroupDetail = GroupSummary & {
   averageElo: number | null
 }
 
+/** One card in the public gallery: names, counts and tags only. */
+export type GalleryGroup = {
+  id: string
+  name: string
+  ownerName: string
+  visibility: 'public' | 'transparent'
+  playerCount: number
+  memberCount: number
+  tags: string[]
+  updatedAt: number
+}
+
 export type GroupInvite = {
   id: string
   role: 'editor' | 'viewer'

@@ -32,6 +32,7 @@ import type {
 import { AccountMenu } from './components/AccountMenu'
 import { Build } from './components/Build'
 import { FullRoster } from './components/FullRoster'
+import { Gallery } from './components/Gallery'
 import {
   assignPlayer,
   emptyTeams,
@@ -153,6 +154,9 @@ const profilePath = (route: ProfileRoute) =>
 /** The account's own page lives at `/me`, with or without its trailing slash. */
 const readMeRoute = () => /^\/me\/?$/.test(window.location.pathname)
 
+/** The public gallery lives at `/explore`, with or without a trailing slash. */
+const readExploreRoute = () => /^\/explore\/?$/.test(window.location.pathname)
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [groups, setGroups] = useState<GroupSummary[]>([])
@@ -197,6 +201,13 @@ export function App() {
   )
   /** The account page at `/me`, opened over the group like a profile. */
   const [meOpen, setMeOpen] = useState(readMeRoute)
+  /** The public gallery at `/explore`; the header stays put above it. */
+  const [browse, setBrowse] = useState(readExploreRoute)
+  /**
+   * A group opened from the gallery. It is session-only: never written as this
+   * device's active group, and leaving it returns to Explore.
+   */
+  const [openedGroupId, setOpenedGroupId] = useState<string | null>(null)
   /** A second exit before the traversal lands must not walk past the roster. */
   const leavingProfile = useRef(false)
   const bannerNode = useRef<HTMLElement | null>(null)
@@ -231,8 +242,8 @@ export function App() {
    * read-only, straight from the server, and nothing has to be chosen first.
    */
   const guestAccess = !remote && session?.guest ? session.guest : null
-  /** Reads come from the server for a member or a guest; writes only members. */
-  const server = remote || Boolean(guestAccess)
+  /** Reads come from the server for a member, a guest or a gallery visitor. */
+  const server = remote || Boolean(guestAccess) || Boolean(openedGroupId)
 
   const guestGroup = useMemo<GroupDetail | null>(() => {
     if (!session || server) return null
@@ -294,13 +305,17 @@ export function App() {
         : null
 
   const storeFor = useCallback(
-    (id: string): Store =>
-      remote
+    (id: string): Store => {
+      // A group opened from the gallery is read-only on this device, even for a
+      // signed-in visitor, so a doomed write is refused before it is sent.
+      if (openedGroupId === id) return createGuestStore(id)
+      return remote
         ? createStore(true, id)
         : guestAccess
           ? createGuestStore(id)
-          : createStore(false, id),
-    [remote, guestAccess],
+          : createStore(false, id)
+    },
+    [remote, guestAccess, openedGroupId],
   )
   const store = useMemo<Store | null>(
     () => (session && activeId ? storeFor(activeId) : null),
@@ -337,6 +352,10 @@ export function App() {
       if (next) leavingProfile.current = false
       setProfileRoute(next)
       setMeOpen(readMeRoute())
+      const explore = readExploreRoute()
+      setBrowse(explore)
+      // Back out of a gallery group returns to the gallery, not the roster.
+      if (explore) setOpenedGroupId(null)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -565,6 +584,14 @@ export function App() {
 
   /** Membership can be revoked while the tab is open; drop what was shared. */
   const loseAccess = useCallback(async () => {
+    // A gallery group that stopped being listed returns to Explore.
+    if (openedGroupId) {
+      setOpenedGroupId(null)
+      setBrowse(true)
+      window.history.replaceState({}, '', '/explore')
+      setError('This group is no longer open.')
+      return
+    }
     setGroup(null)
     setPlayers([])
     setEvents([])
@@ -582,7 +609,7 @@ export function App() {
         previous ? { ...previous, guest: null } : previous,
       )
     if (remote) await refreshGroups()
-  }, [guestAccess, remote, refreshGroups])
+  }, [guestAccess, remote, refreshGroups, openedGroupId])
 
   // A reload can outlive the tick that started it; the guard keeps a slow one
   // from being restarted, so two responses never land out of order.
@@ -1161,6 +1188,35 @@ export function App() {
     setMeOpen(true)
   }, [])
 
+  /** Explore is its own address, so it can be linked and left with Back. */
+  const openExplore = useCallback(() => {
+    window.history.pushState({ exploreEntry: true }, '', '/explore')
+    setBrowse(true)
+    setOpenedGroupId(null)
+  }, [])
+
+  /** A gallery card opens its group read-only, without touching the device's list. */
+  const openGalleryGroup = useCallback((groupId: string) => {
+    if (!readExploreRoute())
+      window.history.pushState({ exploreEntry: true }, '', '/explore')
+    window.history.pushState({ galleryEntry: true }, '', '/')
+    setOpenedGroupId(groupId)
+    setBrowse(false)
+    setActiveId(groupId)
+    setGroup(null)
+    setNonce((value) => value + 1)
+  }, [])
+
+  const leaveGalleryGroup = useCallback(() => {
+    if (window.history.state?.galleryEntry) {
+      window.history.back()
+      return
+    }
+    setOpenedGroupId(null)
+    setBrowse(true)
+    window.history.replaceState({}, '', '/explore')
+  }, [])
+
   const closeMe = useCallback(() => {
     // Opened from the menu: Back restores the group exactly as it was.
     if (window.history.state?.meEntry) {
@@ -1213,6 +1269,8 @@ export function App() {
   // One href for the header and the device-only notice; absent when the
   // deployment has no sign-in configured.
   const signIn = signInHref(session.mode, '/')
+  // A visitor who signs in from a gallery group lands back in Explore.
+  const exploreSignIn = signInHref(session.mode, '/explore')
 
   return (
     <div className="app">
@@ -1243,7 +1301,20 @@ export function App() {
           <span className="brand-name">Teammaker</span>
         </div>
         <div className="header-right">
-          {remote ? (
+          {openedGroupId ? (
+            <div className="group-switcher">
+              <span className="group-label">
+                {activeGroup?.name ?? 'Group'}
+              </span>
+              <button
+                type="button"
+                className="quiet"
+                onClick={leaveGalleryGroup}
+              >
+                Back to Explore
+              </button>
+            </div>
+          ) : remote ? (
             <div className="group-switcher">
               <select
                 className="input group-select"
@@ -1254,6 +1325,10 @@ export function App() {
                   writeActiveGroupId(next)
                   setActiveId(next)
                   setGroup(null)
+                  setBrowse(false)
+                  setOpenedGroupId(null)
+                  if (readExploreRoute())
+                    window.history.replaceState({}, '', '/')
                   setNonce((value) => value + 1)
                 }}
               >
@@ -1284,7 +1359,12 @@ export function App() {
               </span>
             </span>
           )}
-          {activeGroup && (
+          {!openedGroupId && !browse && (
+            <button type="button" className="quiet" onClick={openExplore}>
+              Explore
+            </button>
+          )}
+          {!browse && activeGroup && (
             <span className="chip">
               {activeGroup.visitor
                 ? activeGroup.visibility === 'public'
@@ -1293,7 +1373,7 @@ export function App() {
                 : roleName(role)}
             </span>
           )}
-          {remote && activeGroup && !activeGroup.visitor && (
+          {!browse && remote && activeGroup && !activeGroup.visitor && (
             <button
               type="button"
               className="quiet"
@@ -1306,7 +1386,7 @@ export function App() {
               Settings
             </button>
           )}
-          {activeGroup && canEdit && (
+          {!browse && activeGroup && canEdit && (
             <button
               type="button"
               className="quiet"
@@ -1315,7 +1395,7 @@ export function App() {
               Tags
             </button>
           )}
-          {remote && activeGroup && canEdit && (
+          {!browse && remote && activeGroup && canEdit && (
             <button
               type="button"
               className="quiet"
@@ -1324,7 +1404,7 @@ export function App() {
               Requests{requests.length > 0 ? ` (${requests.length})` : ''}
             </button>
           )}
-          {remote && activeGroup && role === 'owner' && (
+          {!browse && remote && activeGroup && role === 'owner' && (
             <button
               type="button"
               className="primary share-button"
@@ -1363,6 +1443,10 @@ export function App() {
       </header>
 
       <main className="page" tabIndex={-1}>
+        {browse ? (
+          <Gallery onOpen={openGalleryGroup} />
+        ) : (
+          <>
         <div className="intro">
           <h1>Balanced teams, every round.</h1>
           <p>
@@ -1397,8 +1481,8 @@ export function App() {
                   Join group
                 </button>
               ) : (
-                signIn && (
-                  <a className="quiet link-button" href={signIn}>
+                exploreSignIn && (
+                  <a className="quiet link-button" href={exploreSignIn}>
                     Sign in to join
                   </a>
                 )
@@ -1419,8 +1503,8 @@ export function App() {
                 </span>
               )
             ) : (
-              signIn && (
-                <a className="quiet link-button" href={signIn}>
+              exploreSignIn && (
+                <a className="quiet link-button" href={exploreSignIn}>
                   Sign in to request
                 </a>
               )
@@ -1643,6 +1727,8 @@ export function App() {
                 : Promise.reject(new Error('Sign in to import screenshots.'))
             }
           />
+        )}
+          </>
         )}
       </main>
 

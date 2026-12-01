@@ -4216,3 +4216,83 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
   align-items: center;
   font-size: 13px;
 }
+
+/* The public gallery at /explore. */
+.gallery {
+  display: grid;
+  gap: 16px;
+}
+
+.gallery-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.gallery-head h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+.gallery-search {
+  min-width: 260px;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.gallery-card {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fffdf8;
+  cursor: pointer;
+}
+
+.gallery-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 8px 18px -14px rgba(29, 44, 35, 0.45);
+}
+
+.gallery-card-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gallery-card-head strong {
+  font-size: 15px;
+}
+
+.gallery-owner,
+.gallery-meta,
+.gallery-updated {
+  font-size: 12.5px;
+  color: #6b675d;
+}
+
+.gallery-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gallery-more {
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .gallery-search {
+    min-width: 100%;
+  }
+}
