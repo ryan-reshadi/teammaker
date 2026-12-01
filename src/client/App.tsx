@@ -1729,7 +1729,7 @@ export function App() {
                 Shared groups keep the roster, ratings and match history in sync.
                 Anyone with the link can build teams; only editors change elo.
                 <br />
-                Who is sitting out and the teams you generate stay on your device.
+                Who is unavailable and the teams you generate stay on your device.
               </p>
             </div>
 

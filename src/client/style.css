@@ -951,7 +951,7 @@ button.quiet {
 }
 
 /* A placard folds to two skimmable lines: the name owns the first one, so it
-   never shares its width with the elo, team and sit-out controls. */
+   never shares its width with the elo, team and availability controls. */
 .player-row.folded {
   padding: 10px 0;
 }
@@ -1345,7 +1345,7 @@ body.dragging-player {
 /* ── row action pills ─────────────────────────────────── */
 
 /* A player's name opens their profile, so editing needs its own control: a
-   quiet link reads as text. Edit and Sit out are one pill so the pair of row
+   quiet link reads as text. Edit and Mark Unavailable are one pill so the pair
    actions reads as a set. */
 .player-edit,
 .sit-toggle {

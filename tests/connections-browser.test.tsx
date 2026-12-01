@@ -1499,8 +1499,16 @@ test('an invite opens read-only to a guest with no account and no player chosen'
       ['Share', 'Settings', 'Tags'].includes(norm(entry.textContent ?? '')),
     ),
   ).toBe(false)
-  await click(findButton('Sit out'))
-  await waitForText('Out', 'the local sit-out toggle')
+  await click(findButton('Mark Unavailable'))
+  await waitFor(
+    () =>
+      qa('button').some(
+        (entry) =>
+          norm(entry.textContent ?? '') === 'Unavailable' &&
+          entry.getAttribute('aria-pressed') === 'true',
+      ),
+    'the local availability toggle',
+  )
 
   // Joining as a guest wrote nothing to the group: the only POST was the seat.
   expect(

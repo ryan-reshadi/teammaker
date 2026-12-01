@@ -28,7 +28,7 @@ import {
   type RosterView,
 } from '../rosterView'
 import type { PlayerDraft, PlayerPatch } from '../store'
-import { ChevronsIcon, GridIcon } from './Icons'
+import { ChevronsIcon, GridIcon, PersonIcon } from './Icons'
 import { RolePicker } from './RolePicker'
 import { SkillPicker } from './SkillPicker'
 
@@ -54,6 +54,15 @@ type Props = {
   teamCount?: number
   onAssignPlayer?: (id: string, teamIndex: number | null) => void
   onStartDrag?: (event: React.PointerEvent<Element>, player: Player) => void
+  /**
+   * Press handling for the placement card's body: one press taps the player up
+   * or lifts into a drag.
+   */
+  onArmDrag?: (event: React.PointerEvent<Element>, player: Player) => void
+  /** A keyboard activation of the card, which no pointer press reaches. */
+  onArmPlayer?: (id: string) => void
+  /** The picked player whose team is about to be chosen. */
+  armedId?: string | null
   /** The roster itself is the unassign drop zone for a drag in progress. */
   dropActive?: boolean
   suggestions: string[]
@@ -96,6 +105,9 @@ export function Roster({
   teamCount = 0,
   onAssignPlayer,
   onStartDrag,
+  onArmDrag,
+  onArmPlayer,
+  armedId = null,
   dropActive = false,
   suggestions,
   canEdit,
@@ -414,7 +426,7 @@ export function Roster({
           <p className="sub">
             <strong>{players.length}</strong> {players.length === 1 ? 'player' : 'players'} ·{' '}
             <strong>{total}</strong> total elo · avg <strong>{average}</strong>
-            {benched > 0 && <> · {benched} sitting out</>}
+            {benched > 0 && <> · {benched} unavailable</>}
           </p>
         </div>
         <div className="panel-head-actions">
@@ -518,7 +530,7 @@ export function Roster({
                     }))
                   }
                 >
-                  Sitting out
+                  Unavailable
                 </button>
               )}
             </div>
@@ -656,6 +668,11 @@ export function Roster({
             const isFolded = folded.has(player.id)
             const team = assignedTeam?.(player.id) ?? null
             const rank = rankById.get(player.id)!
+            // In custom mode the placard is a placement surface: the body taps
+            // the player up and the same press can lift into a drag. The editing
+            // controls stand down, so the body earns the whole card.
+            const placing = assignable && Boolean(onArmDrag)
+            const armed = armedId === player.id
             return (
               <li
                 key={player.id}
@@ -664,10 +681,101 @@ export function Roster({
                   else rows.current.delete(player.id)
                 }}
                 className={`player-row${isSitting ? ' benched' : ''}${
-                  isFolded ? ' folded' : ''
+                  placing ? ' placing' : isFolded ? ' folded' : ''
                 }`}
               >
-                {isFolded ? (
+                {placing ? (
+                  <div className={`player-placement${armed ? ' armed' : ''}`}>
+                    {onStartDrag && (
+                      <span
+                        className="drag-handle"
+                        aria-hidden="true"
+                        title={`Drag ${player.name} to a team`}
+                        onPointerDown={(event) => onStartDrag(event, player)}
+                      >
+                        ⠿
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      id={`placard-arm-${player.id}`}
+                      className="player-placement-body"
+                      aria-pressed={armed}
+                      aria-label={
+                        armed
+                          ? `Cancel moving ${player.name}`
+                          : `Move ${player.name} to a team`
+                      }
+                      title={
+                        armed
+                          ? 'Tap a team to place, or tap again to cancel'
+                          : 'Tap to pick up, or drag onto a team'
+                      }
+                      onPointerDown={(event) => onArmDrag?.(event, player)}
+                      // A press reaches the tap through the drag helper, so a
+                      // pointer click is ignored; a keyboard activation reports
+                      // no detail and is the one that arms from here.
+                      onClick={(event) => {
+                        if (event.detail !== 0) return
+                        onArmPlayer?.(player.id)
+                      }}
+                    >
+                      <span className="placement-line">
+                        <span
+                          className="player-rank"
+                          title={`Rank ${rank} by elo`}
+                        >
+                          #{rank}
+                        </span>
+                        <span className="player-name-text">{player.name}</span>
+                        {connectedIds.includes(player.id) && (
+                          <span className="chip good player-you">You</span>
+                        )}
+                        {team !== null && (
+                          <span className="chip good player-team">
+                            Team {team + 1}
+                          </span>
+                        )}
+                      </span>
+                      <span className="placement-line placement-meta">
+                        {player.username && (
+                          <span className="player-username">
+                            @{player.username}
+                          </span>
+                        )}
+                        <span className="placement-elo">{player.elo} elo</span>
+                        <span className="placement-hint">
+                          {armed ? 'Tap a team' : 'Tap or drag'}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sit-toggle placement-sit"
+                      aria-pressed={isSitting}
+                      title={
+                        isSitting
+                          ? `${player.name} is sitting out on this device — bring them back in`
+                          : `Sit ${player.name} out of this round on this device`
+                      }
+                      onClick={() => onToggleSit(player.id)}
+                    >
+                      <span className="sit-dot" aria-hidden="true" />
+                      {isSitting ? 'Out' : 'Sit'}
+                    </button>
+                    {onOpenProfile && (
+                      <button
+                        type="button"
+                        className="placement-profile"
+                        aria-label={`Open ${player.name}'s profile`}
+                        title={`Open ${player.name}'s profile`}
+                        onClick={() => onOpenProfile(player.id)}
+                      >
+                        <PersonIcon />
+                      </button>
+                    )}
+                  </div>
+                ) : isFolded ? (
                   <div className="player-compact">
                     <div className="compact-top">
                       {assignable && onStartDrag && (
@@ -766,13 +874,13 @@ export function Roster({
                         aria-pressed={isSitting}
                         title={
                           isSitting
-                            ? `${player.name} is sitting out on this device — bring them back in`
-                            : `Sit ${player.name} out of this round on this device`
+                            ? `${player.name} is unavailable on this device — bring them back in`
+                            : `Mark ${player.name} unavailable for this round on this device`
                         }
                         onClick={() => onToggleSit(player.id)}
                       >
                         <span className="sit-dot" aria-hidden="true" />
-                        {isSitting ? 'Out' : 'Sit out'}
+                        {isSitting ? 'Unavailable' : 'Mark Unavailable'}
                       </button>
                     </div>
                   </div>
@@ -1090,13 +1198,13 @@ export function Roster({
                       aria-pressed={isSitting}
                       title={
                         isSitting
-                          ? `${player.name} is sitting out on this device — bring them back in`
-                          : `Sit ${player.name} out of this round on this device`
+                          ? `${player.name} is unavailable on this device — bring them back in`
+                          : `Mark ${player.name} unavailable for this round on this device`
                       }
                       onClick={() => onToggleSit(player.id)}
                     >
                       <span className="sit-dot" aria-hidden="true" />
-                      {isSitting ? 'Out' : 'Sit out'}
+                      {isSitting ? 'Unavailable' : 'Mark Unavailable'}
                     </button>
                     {canEdit && (
                       <button

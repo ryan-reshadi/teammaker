@@ -6,7 +6,7 @@
 ## Why
 
 The roster is the app's editing surface, but each player is a single line carrying
-controls: name, elo badge, rating-history arrow, ten rating ticks, "Sit out" and
+controls: name, elo badge, rating-history arrow, ten rating ticks, "Mark Unavailable" and
 `×`. (The provisional `P` badge has since been retired with the flat-K change, so
 the roster no longer shows it; the layout below is otherwise current.) The panel
 is capped at 400px and the name is the only flexible column, so it collapses to
@@ -66,7 +66,7 @@ Markup in `src/client/components/Roster.tsx`:
     rating ticks + value            ...            elo badge · history arrow
   </div>
   <div class="player-foot">        ← line 3, wraps
-    role chips                     ...            sit-out toggle · remove
+    role chips                     ...            availability toggle · remove
   </div>
   history panel (when open, full width)
 </li>
@@ -78,7 +78,7 @@ Sketch:
 Ada Lovelace
 ada#1
 ▮▮▮▮▮▯▯▯▯▯ 5                     [500] ↗
-Sniper IGL                   [Sit out]  ×
+Sniper IGL                   [Mark Unavailable]  ×
 ```
 
 - Line 1 holds only the identity, so the name and username get the full ~350px;
@@ -87,7 +87,7 @@ Sniper IGL                   [Sit out]  ×
 - Line 2 is the rating on its own line, with the exact elo and the history arrow
   aligned right. The ticks can grow into the freed width
   instead of being 6px slivers.
-- Line 3 carries the role chips (left) and sit-out plus remove (right).
+- Line 3 carries the role chips (left) and availability plus remove (right).
 - `.player-details-editor` replaces line 1 with the two inputs stacked at full
   row width (~350px), Save/Cancel beneath, and the rating line stays visible
   directly under it.
@@ -116,7 +116,7 @@ can fold back into the rating line for players with no roles.
 - Move the exact elo badge and the history arrow down to the rating line, so all
   the rating information reads together.
 - Put the username under the name rather than beside it.
-- Move sit-out and remove to the bottom-right of the row, away from the name.
+- Move availability and remove to the bottom-right of the row, away from the name.
 
 ## What's left to the builder
 

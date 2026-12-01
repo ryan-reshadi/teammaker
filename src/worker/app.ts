@@ -2607,7 +2607,7 @@ export function createApp(
       return c.json(
         {
           error:
-            'Nothing to update. Sitting out is saved on each device, not in the group.',
+            'Nothing to update. Availability is saved on each device, not in the group.',
         },
         400,
       )

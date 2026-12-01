@@ -22,7 +22,7 @@ export const FIELD_LABELS: Record<RosterField, string> = {
   rank: 'Rank',
   tags: 'Tags',
   team: 'Team',
-  sitOut: 'Sit out',
+  sitOut: 'Unavailable',
 }
 
 export type RosterDensity = 'compact' | 'comfortable'

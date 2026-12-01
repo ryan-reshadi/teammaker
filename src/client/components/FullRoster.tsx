@@ -333,7 +333,7 @@ export function FullRoster({
                     {team !== null && (
                       <span className="chip good">Team {team + 1}</span>
                     )}
-                    {isSitting && <span className="chip warn">Sitting out</span>}
+                    {isSitting && <span className="chip warn">Unavailable</span>}
                     {customOrder && (
                       <span className="roster-card-order">
                         <button
@@ -448,13 +448,13 @@ export function FullRoster({
                       aria-pressed={isSitting}
                       title={
                         isSitting
-                          ? `${player.name} is sitting out on this device — bring them back in`
-                          : `Sit ${player.name} out of this round on this device`
+                          ? `${player.name} is unavailable on this device — bring them back in`
+                          : `Mark ${player.name} unavailable for this round on this device`
                       }
                       onClick={() => onToggleSit(player.id)}
                     >
                       <span className="sit-dot" aria-hidden="true" />
-                      {isSitting ? 'Out' : 'Sit out'}
+                      {isSitting ? 'Unavailable' : 'Mark Unavailable'}
                     </button>
                   )}
                 </article>

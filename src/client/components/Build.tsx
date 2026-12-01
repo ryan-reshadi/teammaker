@@ -48,6 +48,9 @@ type Props = {
   onAssignPlayer: (id: string, teamIndex: number | null) => void
   /** The team or roster under a pointer drag, for highlighting. */
   dropTarget: DropTarget | null
+  /** The player picked by tap, whose name labels every target. */
+  armedName?: string | null
+  onPlace?: (teamIndex: number | null) => void
   teamCount: number
   tolerance: number
   onTeamCount: (value: number) => void
@@ -69,6 +72,8 @@ function TeamColumn({
   placeholder,
   dropEnabled,
   dropActive,
+  placeName,
+  onPlace,
   missing,
   onRemovePlayer,
 }: {
@@ -82,6 +87,9 @@ function TeamColumn({
   /** Marks this column as a drop zone while the custom draft is active. */
   dropEnabled?: boolean
   dropActive?: boolean
+  /** The armed player this column can place with a tap, if any. */
+  placeName?: string | null
+  onPlace?: (teamIndex: number) => void
   /** Tag goals this team does not cover, shown as missing chips. */
   missing?: string[]
   onRemovePlayer?: (id: string) => void
@@ -163,6 +171,16 @@ function TeamColumn({
           ))}
         </div>
       )}
+      {placeName && onPlace && (
+        <button
+          type="button"
+          className="team-place"
+          title={`Place ${placeName} on Team ${index + 1}`}
+          onClick={() => onPlace(index)}
+        >
+          Place {placeName} on Team {index + 1}
+        </button>
+      )}
       {team.players.length === 0 && placeholder ? (
         <p className="team-empty">{placeholder}</p>
       ) : (
@@ -210,6 +228,8 @@ export function Build({
   onClearCustom,
   onAssignPlayer,
   dropTarget,
+  armedName = null,
+  onPlace,
   teamCount,
   tolerance,
   onTeamCount,
@@ -572,7 +592,7 @@ export function Build({
             <strong>{suggestedNames.join(', ')}</strong>.
           </p>
           <button type="button" className="quiet" onClick={() => onSitOut(suggestions)}>
-            Sit them out
+            Mark them unavailable
           </button>
         </div>
       )}
@@ -778,12 +798,18 @@ export function Build({
                   odds={custom.odds[position] ?? null}
                   tags={tags}
                   reference={custom.reference}
-                  placeholder="Drag a player here"
+                  placeholder={
+                    armedName
+                      ? 'Tap the button above to place'
+                      : 'Drag a player here'
+                  }
                   dropEnabled
                   dropActive={
                     dropTarget?.kind === 'team' &&
                     dropTarget.teamIndex === position
                   }
+                  placeName={armedName}
+                  onPlace={onPlace}
                   onRemovePlayer={(id) => onAssignPlayer(id, null)}
                 />
               ))}
@@ -791,9 +817,8 @@ export function Build({
 
             {custom.assignedCount === 0 && (
               <p className="caption">
-                No players assigned yet. Drag a player from the roster onto a
-                team, or use their team menu, to see live elo, win odds and
-                spread.
+                No players assigned yet. Tap a player to pick them up and tap a
+                team, or drag one across, to see live elo, win odds and spread.
               </p>
             )}
             {!custom.comparable && custom.assignedCount > 0 && (

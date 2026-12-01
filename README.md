@@ -4,7 +4,7 @@ Balanced teams from an elo-rated roster — now a shared team tracker. Each
 **group** is one roster with its own elo history and its own skill tags: make
 one per game or friend circle, invite people with a link, or list it in the
 public gallery, and choose who can edit. Editors record matches and change
-ratings; viewers read everything and build teams on their own device. Who is sitting out, the teams you generate and
+ratings; viewers read everything and build teams on their own device. Who is unavailable, the teams you generate and
 the custom teams you build never leave your browser.
 
 A single-page React app served by a Hono Worker on Freebuff Sites, with a D1
@@ -91,10 +91,10 @@ incomplete sign-in configuration.
   name opens their profile, and the row's **Edit** action renames them, sets
   their username and manages their connected emails. "Add several at once"
   pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
-  header tracks player count, total elo, average and how many are sitting out on
+  header tracks player count, total elo, average and how many are unavailable on
   this device. Each placard folds to two compact lines: the name and elo on the
   first, so the name always reads in full, with username, connected emails, team
-  and sit-out beneath it. Its own chevron on the first line folds that one
+  and availability beneath it. Its own chevron on the first line folds that one
   placard, while **Collapse all / Uncollapse all** in the panel head folds the
   whole roster; the choice is remembered per group on this device. Folding eases
   the placard's height and settles its contents in, so the list slides rather
@@ -103,7 +103,7 @@ incomplete sign-in configuration.
   builder stays in view.
 - **Sort and filter the sidebar roster** — the find field matches every word of
   a query against names, usernames, connected emails and tag labels, while the
-  tag chips and a **Sitting out** chip narrow the list in one tap. **Sort**
+  tag chips and an **Unavailable** chip narrow the list in one tap. **Sort**
   offers rank, elo, name or the custom order the full roster arranges, so both
   views describe the roster the same way per group on this device. A narrowed
   list says how many players are left and offers **Clear filters**; ranks stay
@@ -112,7 +112,7 @@ incomplete sign-in configuration.
   reduced motion. Filters are session-only: a reload shows everyone again.
 - **Full roster** — **View full roster** opens a full-screen grid of everyone in
   the group. Choose which details each card shows (username, emails, elo, rank,
-  tags, team, sit-out), switch between compact and comfortable density, and sort
+  tags, team, availability), switch between compact and comfortable density, and sort
   by rank, elo, name or a custom order. In custom order, cards can be dragged
   into place or moved with arrow buttons; the field, density and ordering
   choices are remembered per group on this device. A player's name opens their
@@ -159,9 +159,9 @@ incomplete sign-in configuration.
   Results show each team's missing goals as chips, the covered goal count, the
   best placed elo found against the ceiling the sizes allow, and can be saved as
   a round.
-- **Sit out** — a per-player toggle. It is stored in this browser only, separately
+- **Mark Unavailable** — a per-player toggle. It is stored in this browser only, separately
   for each group, and never written to the shared roster. When the available
-  players do not divide evenly, the helper names who should sit (fewest logged
+  players do not divide evenly, the helper names who should be unavailable (fewest logged
   matches sat, then lowest skill) and can apply it in one click. Logged matches
   are the source; saved rounds on this device are the fallback.
 - **Matches** — log a played match with two to eight teams: pick roster players
@@ -220,7 +220,7 @@ incomplete sign-in configuration.
 | File or cancel your own player-link request | yes | yes | yes |
 | Rename group, change K | yes | yes | — |
 | Invite links, member roles, remove members, delete group | yes | — | — |
-| Sit-outs, generated and custom teams, saved rounds (this device) | yes | yes | yes |
+| Availability, generated and custom teams, saved rounds (this device) | yes | yes | yes |
 
 Public joining is a viewer seat: a signed-in visitor joins a public group with
 one click and may add their own player (at the rounded average of the live
@@ -527,7 +527,7 @@ label first. The guest workspace keeps its own tags in localStorage; a device
 that already had role tags starts with exactly those, and a fresh one starts
 with none.
 
-Sitting out, generated teams and saved rounds are always device-local. The active
+Availability, generated teams and saved rounds are always device-local. The active
 group is remembered per device too.
 
 ## Accounts
@@ -644,7 +644,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   through, viewer refusal on every mutating route, player-claim requests (create and link, approval,
   cancellation and the 0-elo start), editor-managed emails, non-member 404s,
   cross-group isolation, owner-only sharing, tag scoping and stripping,
-  device-local sit-outs, read-only legacy rounds, and idempotent migration of a
+  device-local availability, read-only legacy rounds, and idempotent migration of a
   pre-groups workspace.
 - `tests/profile.test.ts` — the profile derivation (record, streaks, form, peak
   and low elo, team damage share, teammates with least-common and best duo, the
@@ -656,13 +656,13 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   changes, squash behaviour and formula compatibility.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, wider shapes and their ranking, pair rules, tag coverage
-  ranking and sit-out suggestions.
+  ranking and availability suggestions.
 - `tests/optimize.test.ts` — per-team sizes, the strongest-roster objective,
   the elo allowance trading a weaker player in for a tag goal, per-team tag
   goals and misses, hard pair rules (including an unsatisfiable plan), and
   unknown or absent tag goals.
 - `tests/customTeams.test.ts` — manual assignment and moving between teams,
-  team-count resizing, roster/sit-out reconciliation, the live custom stats
+  team-count resizing, roster/availability reconciliation, the live custom stats
   against the same size weighting and odds the solver uses, and empty columns
   neither inflating the spread nor hiding unassigned bench players.
 - `tests/optimize-browser.test.tsx` — the real builder in Optimize mode: the
@@ -676,7 +676,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   chips stacking and clearing, and a sort reordering the rows while saving only
   the group's sort and order.
 - `tests/rosterView.test.ts` — full-roster field/density/sort preferences, the
-  sidebar's word, tag and sit-out filters, custom-order reconciliation and the
+  sidebar's word, tag and availability filters, custom-order reconciliation and the
   rank, elo, name and custom orderings.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage
   (including a group's own tag ids) and custom-tag ranking.

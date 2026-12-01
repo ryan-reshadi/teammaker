@@ -339,7 +339,7 @@ export function Matches({
         </p>
       ) : !canEdit ? (
         <p className="empty-state view-only">
-          You have view-only access to this group. Mark who is sitting out and
+          You have view-only access to this group. Mark who is unavailable and
           generate teams as much as you like — the log updates here as editors
           record matches.
         </p>
