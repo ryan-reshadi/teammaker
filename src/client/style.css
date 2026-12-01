@@ -4156,10 +4156,13 @@ button.generate {
   font-size: 13px;
 }
 
+/* The dialog scrolls, but its bottom padding moves into the sticky footer so
+   a long list never pushes the one save past the bottom edge. */
 .tag-dialog {
   width: min(620px, 100%);
   max-height: calc(100vh - 40px);
   overflow-y: auto;
+  padding-bottom: 0;
 }
 
 /* Rows are edited in place and nothing is written until the footer's one
@@ -4194,13 +4197,18 @@ button.generate {
 .tag-list .icon-button {
   width: 30px;
   height: 30px;
-  font-size: 18px;
 }
 
 .tag-short {
   width: 58px;
   text-align: center;
   text-transform: uppercase;
+}
+
+/* The label takes the room the save button left; the short form stays the
+   narrow column it is in the add row. */
+.tag-list .tag-short {
+  flex: none;
 }
 
 .tag-add {
@@ -4224,8 +4232,11 @@ button.generate {
 }
 
 .tag-dialog-actions {
-  padding-top: 14px;
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0 24px;
   border-top: 1px solid var(--line);
+  background: var(--card);
 }
 
 .join-page {

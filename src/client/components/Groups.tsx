@@ -635,6 +635,7 @@ export function TagsDialog({
                 className="input"
                 maxLength={24}
                 aria-label={`Label for ${tag.label}`}
+                aria-invalid={draftFor(tag).label.trim() ? undefined : true}
                 value={draftFor(tag).label}
                 onChange={(event) => update(tag, { label: event.target.value })}
               />
