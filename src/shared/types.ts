@@ -159,10 +159,19 @@ export type Round = {
   config: RoundConfig
 }
 
+/** An account this device can switch back to, kept in a sealed cookie. */
+export type SessionAccount = {
+  sub: string
+  name?: string
+  email?: string
+}
+
 export type Session = {
   user: { sub: string; name?: string; email?: string } | null
   mode: 'local' | 'google' | 'freebuff' | 'setup'
   database: boolean
+  /** Accounts signed in on this device, current first; empty when unsupported. */
+  accounts?: SessionAccount[]
   /**
    * A signed-out visitor who arrived on an invite link: they read the named
    * group as a guest, with no membership and nothing they can change.

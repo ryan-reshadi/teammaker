@@ -6,9 +6,13 @@ import { backfillIdentities, ensureSchema, type Database } from '../src/worker/d
 import { resolveIdentity, type GoogleProfile } from '../src/worker/identity'
 import { safeReturnTo } from '../src/worker/google'
 import {
+  ACCOUNTS_COOKIE,
+  accountsCookie,
   issueSession,
   open,
+  readAccounts,
   readSession,
+  rememberAccount,
   seal,
   SESSION_COOKIE,
 } from '../src/worker/session'
@@ -290,10 +294,18 @@ test('a session cookie is signed, expires, and cannot be edited', async () => {
   expect(await readSession(request(pair), {})).toBeNull()
 })
 
-test('signing out clears both providers and refuses another origin', async () => {
+test('signing out clears both providers and keeps other remembered accounts', async () => {
   const env = await envWith()
   const app = createApp(async () => null)
   const signedIn = await issueSession(SECRET, { sub: 'freebuff:alice' }, true)
+  const remembered = await accountsCookie(
+    rememberAccount([{ sub: 'freebuff:bob', name: 'Bob' }], {
+      sub: 'freebuff:alice',
+      name: 'Alice',
+    }),
+    SECRET,
+    true,
+  )
 
   const refused = await app.request(
     `${ORIGIN}/auth/google/signout`,
@@ -306,7 +318,10 @@ test('signing out clears both providers and refuses another origin', async () =>
     `${ORIGIN}/auth/google/signout`,
     {
       method: 'POST',
-      headers: { origin: ORIGIN, cookie: signedIn.split(';')[0] },
+      headers: {
+        origin: ORIGIN,
+        cookie: `${signedIn.split(';')[0]}; ${remembered.split(';')[0]}`,
+      },
     },
     env,
   )
@@ -326,6 +341,15 @@ test('signing out clears both providers and refuses another origin', async () =>
   expect(
     cleared.some((entry) => entry.startsWith('__Host-freebuff_session=')),
   ).toBe(true)
+  // Only the account that signed out leaves the switcher.
+  const kept = cookiePair(setCookies(response), ACCOUNTS_COOKIE)
+  expect(kept).toBeTruthy()
+  expect(
+    await readAccounts(
+      new Request(`${ORIGIN}/`, { headers: { cookie: kept! } }),
+      env,
+    ),
+  ).toEqual([{ sub: 'freebuff:bob', name: 'Bob' }])
 })
 
 test('the reported mode follows the configured provider', () => {
@@ -368,4 +392,139 @@ test('a sealed handshake cannot be opened without the secret', async () => {
   expect(await open(SECRET, sealed)).toEqual({ state: 'abc' })
   expect(await open('another-secret', sealed)).toBeNull()
   expect(await open(SECRET, 'not-a-seal')).toBeNull()
+})
+
+const aliceAccount = {
+  sub: 'freebuff:alice',
+  name: 'Alice',
+  email: 'alice@example.test',
+}
+const bobAccount = { sub: 'freebuff:bob', name: 'Bob' }
+
+test('a remembered-accounts cookie is sealed and cannot be edited', async () => {
+  const env = await envWith()
+  const issued = await accountsCookie([aliceAccount, bobAccount], SECRET, true)
+  const pair = issued.split(';')[0]!
+  const request = (cookie: string) =>
+    new Request(`${ORIGIN}/`, { headers: { cookie } })
+
+  expect(await readAccounts(request(pair), env)).toEqual([
+    aliceAccount,
+    bobAccount,
+  ])
+  expect(await readAccounts(request(pair), {})).toEqual([])
+  expect(
+    await readAccounts(request(pair), { SESSION_SECRET: 'another-secret' }),
+  ).toEqual([])
+
+  const [name, value] = pair.split('=')
+  const tampered = `${name}=${value!.slice(0, -2)}aa`
+  expect(await readAccounts(request(tampered), env)).toEqual([])
+})
+
+test('the session remembers every account signed in on this device', async () => {
+  const env = await envWith()
+  const app = createApp(currentUser)
+  const remembered = await accountsCookie([bobAccount], SECRET, true)
+  const session = await issueSession(SECRET, aliceAccount, true)
+
+  const response = await app.request(
+    `${ORIGIN}/api/session`,
+    {
+      headers: {
+        cookie: `${remembered.split(';')[0]}; ${session.split(';')[0]}`,
+      },
+    },
+    env,
+  )
+  const body = (await response.json()) as {
+    accounts: { sub: string }[]
+  }
+  expect(body.accounts).toEqual([aliceAccount, bobAccount])
+
+  const updated = cookiePair(setCookies(response), ACCOUNTS_COOKIE)
+  expect(updated).toBeTruthy()
+  expect(
+    await open(SECRET, updated!.slice(updated!.indexOf('=') + 1)),
+  ).toMatchObject({ v: 1, accounts: [aliceAccount, bobAccount] })
+})
+
+test('a remembered account switches without the provider', async () => {
+  const env = await envWith()
+  const app = createApp(currentUser)
+  const accounts = await accountsCookie(
+    rememberAccount([bobAccount], aliceAccount),
+    SECRET,
+    true,
+  )
+  const session = await issueSession(SECRET, aliceAccount, true)
+  const cookie = `${accounts.split(';')[0]}; ${session.split(';')[0]}`
+  const switchTo = (sub: string, origin = ORIGIN) =>
+    app.request(
+      `${ORIGIN}/api/accounts/switch`,
+      {
+        method: 'POST',
+        headers: {
+          origin,
+          'content-type': 'application/x-www-form-urlencoded',
+          cookie,
+        },
+        body: new URLSearchParams({ sub }).toString(),
+      },
+      env,
+    )
+
+  // Only an identity already in the sealed cookie is ever accepted.
+  expect((await switchTo('freebuff:mallory')).status).toBe(400)
+  expect((await switchTo('freebuff:bob', 'https://evil.example')).status).toBe(
+    403,
+  )
+
+  const switched = await switchTo('freebuff:bob')
+  expect(switched.status).toBe(303)
+  expect(switched.headers.get('location')).toBe(`${ORIGIN}/`)
+  const nextSession = cookiePair(setCookies(switched), SESSION_COOKIE)
+  expect(nextSession).toBeTruthy()
+  const who = (await (
+    await app.request(
+      `${ORIGIN}/api/session`,
+      { headers: { cookie: nextSession! } },
+      env,
+    )
+  ).json()) as { user: { sub: string } }
+  expect(who.user.sub).toBe('freebuff:bob')
+})
+
+test('forgetting an account removes only that entry', async () => {
+  const env = await envWith()
+  const app = createApp(currentUser)
+  const accounts = await accountsCookie(
+    rememberAccount([bobAccount], aliceAccount),
+    SECRET,
+    true,
+  )
+  const pair = accounts.split(';')[0]!
+
+  const response = await app.request(
+    `${ORIGIN}/api/accounts/forget`,
+    {
+      method: 'POST',
+      headers: {
+        origin: ORIGIN,
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: pair,
+      },
+      body: new URLSearchParams({ sub: bobAccount.sub }).toString(),
+    },
+    env,
+  )
+  expect(response.status).toBe(303)
+  const kept = cookiePair(setCookies(response), ACCOUNTS_COOKIE)
+  expect(kept).toBeTruthy()
+  expect(
+    await readAccounts(
+      new Request(`${ORIGIN}/`, { headers: { cookie: kept! } }),
+      env,
+    ),
+  ).toEqual([aliceAccount])
 })

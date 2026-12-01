@@ -177,3 +177,88 @@ export async function refreshSession(
   if (!session?.stale || !env.SESSION_SECRET) return null
   return issueSession(env.SESSION_SECRET, session.user, secure)
 }
+
+/**
+ * The accounts this device has signed in on, so the menu can switch back
+ * without another trip through the provider.
+ *
+ * Like the session, it is sealed rather than stored: the browser can read and
+ * replay it, but it cannot add an identity. Signing out removes only the
+ * current account from the list; rotating `SESSION_SECRET` clears them all.
+ */
+export const ACCOUNTS_COOKIE = 'teammaker_accounts'
+/** Enough for the usual handful of accounts, small enough for a cookie. */
+export const MAX_ACCOUNTS = 5
+
+type AccountsClaims = { v: 1; accounts: SessionUser[] }
+
+/** Rebuilds one entry from untrusted JSON, dropping anything malformed. */
+const tidyAccount = (value: unknown): SessionUser | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const account = value as Record<string, unknown>
+  if (typeof account.sub !== 'string' || !account.sub) return null
+  const entry: SessionUser = { sub: account.sub }
+  if (typeof account.name === 'string' && account.name) entry.name = account.name
+  if (typeof account.email === 'string' && account.email)
+    entry.email = account.email
+  return entry
+}
+
+/** The remembered accounts, or none when the cookie is absent or unusable. */
+export async function readAccounts(
+  request: Request,
+  env: { SESSION_SECRET?: string },
+): Promise<SessionUser[]> {
+  const secret = env.SESSION_SECRET
+  if (!secret) return []
+  const sealed = readCookie(request, ACCOUNTS_COOKIE)
+  if (!sealed) return []
+  const claims = await open<AccountsClaims>(secret, sealed)
+  if (!claims || claims.v !== 1 || !Array.isArray(claims.accounts)) return []
+  const seen = new Set<string>()
+  const accounts: SessionUser[] = []
+  for (const value of claims.accounts) {
+    const account = tidyAccount(value)
+    if (!account || seen.has(account.sub)) continue
+    seen.add(account.sub)
+    accounts.push(account)
+    if (accounts.length === MAX_ACCOUNTS) break
+  }
+  return accounts
+}
+
+export async function accountsCookie(
+  accounts: SessionUser[],
+  secret: string,
+  secure: boolean,
+): Promise<string> {
+  return cookie(ACCOUNTS_COOKIE, await seal(secret, { v: 1, accounts }), {
+    maxAge: SESSION_MAX_AGE,
+    secure,
+  })
+}
+
+/** The current account first, its name refreshed, duplicates and extras gone. */
+export function rememberAccount(
+  accounts: SessionUser[],
+  user: SessionUser,
+): SessionUser[] {
+  const entry: SessionUser = { sub: user.sub }
+  if (user.name) entry.name = user.name
+  if (user.email) entry.email = user.email
+  return [entry, ...accounts.filter((account) => account.sub !== user.sub)].slice(
+    0,
+    MAX_ACCOUNTS,
+  )
+}
+
+export function forgetAccount(
+  accounts: SessionUser[],
+  sub: string,
+): SessionUser[] {
+  return accounts.filter((account) => account.sub !== sub)
+}
+
+/** Order is part of the list: the current account leads it. */
+export const sameAccounts = (a: SessionUser[], b: SessionUser[]): boolean =>
+  JSON.stringify(a) === JSON.stringify(b)

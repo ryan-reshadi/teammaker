@@ -11,6 +11,7 @@ import type { Hono } from 'hono'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import {
   appOrigin,
+  currentUser,
   getAuth,
   googleCredentials,
   type Env,
@@ -23,12 +24,16 @@ import { allowRequest, clientKey, hostPlatform } from './limit'
 import {
   OAUTH_COOKIE,
   SESSION_COOKIE,
+  accountsCookie,
   clearCookie,
   cookie,
+  forgetAccount,
   issueSession,
   open,
   randomToken,
+  readAccounts,
   readCookie,
+  sameAccounts,
   seal,
   sha256Base64Url,
   timingSafeEqual,
@@ -265,6 +270,18 @@ export function registerGoogleRoutes(
     if (!origin || !isSameOriginRequest(c.req.raw, origin))
       return c.json({ error: 'Cross-origin request refused.' }, 403)
     const secure = origin.startsWith('https:')
+    // Read who is leaving before their session cookie is cleared, so only this
+    // account leaves the remembered list; the others stay switchable.
+    const user = await currentUser(c.req.raw, c.env)
+    const remembered = await readAccounts(c.req.raw, c.env)
+    const secret = c.env.SESSION_SECRET
+    if (secret && user) {
+      const kept = forgetAccount(remembered, user.sub)
+      if (!sameAccounts(kept, remembered))
+        c.header('Set-Cookie', await accountsCookie(kept, secret, secure), {
+          append: true,
+        })
+    }
     for (const stale of await freebuffSignOut(c.req.raw, c.env, origin))
       c.header('Set-Cookie', stale, { append: true })
     // The SDK call above is best-effort and swallows its failures. Clearing the

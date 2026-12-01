@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@freebuff/auth'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
@@ -83,7 +84,15 @@ import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 import { cleanText } from '../shared/text'
 import { allowRequest, clientKey, hostPlatform } from './limit'
-import { refreshSession } from './session'
+import {
+  accountsCookie,
+  forgetAccount,
+  issueSession,
+  readAccounts,
+  refreshSession,
+  rememberAccount,
+  sameAccounts,
+} from './session'
 
 const ROSTER_LIMIT = 200
 const MAX_BATCH = 50
@@ -1177,12 +1186,90 @@ export function createApp(
       origin.startsWith('https:'),
     )
     if (refreshed) c.header('Set-Cookie', refreshed)
+    // The device remembers who has signed in here, so the account menu can
+    // switch back without another trip through the provider. The cookie is
+    // sealed, capped and rewritten only when the list actually changed.
+    const remembered = await readAccounts(c.req.raw, c.env)
+    const accounts = user ? rememberAccount(remembered, user) : remembered
+    const secret = c.env.SESSION_SECRET
+    if (secret && user && !sameAccounts(accounts, remembered))
+      c.header(
+        'Set-Cookie',
+        await accountsCookie(accounts, secret, origin.startsWith('https:')),
+        { append: true },
+      )
     return c.json({
       user,
       mode: authMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
       guest,
+      accounts,
     })
+  })
+
+  /**
+   * Remembered accounts are a sealed-cookie credential, so every route here is
+   * same-origin and throttled, and only a sub already in the cookie is ever
+   * accepted. Switching issues a new session for that identity; it never reads
+   * or trusts a value supplied by the browser beyond the sub to look up.
+   */
+  app.use('/api/accounts/*', async (c, next) => {
+    const origin = appOrigin(c.req.raw, c.env)
+    if (!origin || !isSameOriginRequest(c.req.raw, origin))
+      return c.json({ error: 'Cross-origin request refused.' }, 403)
+    if (
+      !allowRequest(
+        `account:${clientKey(c.req.raw, hostPlatform(c.env))}`,
+        30,
+        60_000,
+      )
+    ) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    await next()
+  })
+
+  app.post('/api/accounts/switch', async (c) => {
+    const origin = appOrigin(c.req.raw, c.env)
+    const secret = c.env.SESSION_SECRET
+    if (!origin || !secret)
+      return c.json({ error: 'Account switching is not available here.' }, 503)
+    const form = await c.req.parseBody().catch(() => null)
+    const sub = form && typeof form.sub === 'string' ? form.sub : ''
+    const accounts = await readAccounts(c.req.raw, c.env)
+    const account = accounts.find((entry) => entry.sub === sub)
+    // A generic refusal: never confirm whether some other account exists.
+    if (!account)
+      return c.json({ error: 'That account is no longer remembered.' }, 400)
+    const secure = origin.startsWith('https:')
+    const next = rememberAccount(accounts, account)
+    c.header('Set-Cookie', await issueSession(secret, account, secure), {
+      append: true,
+    })
+    if (!sameAccounts(next, accounts))
+      c.header('Set-Cookie', await accountsCookie(next, secret, secure), {
+        append: true,
+      })
+    return c.redirect(new URL('/', origin).toString(), 303)
+  })
+
+  app.post('/api/accounts/forget', async (c) => {
+    const origin = appOrigin(c.req.raw, c.env)
+    const secret = c.env.SESSION_SECRET
+    if (!origin || !secret)
+      return c.json({ error: 'Account switching is not available here.' }, 503)
+    const form = await c.req.parseBody().catch(() => null)
+    const sub = form && typeof form.sub === 'string' ? form.sub : ''
+    const accounts = await readAccounts(c.req.raw, c.env)
+    const next = forgetAccount(accounts, sub)
+    if (!sameAccounts(next, accounts))
+      c.header(
+        'Set-Cookie',
+        await accountsCookie(next, secret, origin.startsWith('https:')),
+        { append: true },
+      )
+    return c.redirect(new URL('/', origin).toString(), 303)
   })
 
   registerGoogleRoutes(app, google)

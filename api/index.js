@@ -79,6 +79,7 @@ function createLibsqlDatabase(url, authToken) {
 }
 
 // src/worker/app.ts
+import { isSameOriginRequest as isSameOriginRequest3 } from "@freebuff/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
@@ -918,6 +919,62 @@ async function refreshSession(request, env, secure) {
     return null;
   return issueSession(env.SESSION_SECRET, session.user, secure);
 }
+var ACCOUNTS_COOKIE = "teammaker_accounts";
+var MAX_ACCOUNTS = 5;
+var tidyAccount = (value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return null;
+  const account = value;
+  if (typeof account.sub !== "string" || !account.sub)
+    return null;
+  const entry = { sub: account.sub };
+  if (typeof account.name === "string" && account.name)
+    entry.name = account.name;
+  if (typeof account.email === "string" && account.email)
+    entry.email = account.email;
+  return entry;
+};
+async function readAccounts(request, env) {
+  const secret = env.SESSION_SECRET;
+  if (!secret)
+    return [];
+  const sealed = readCookie(request, ACCOUNTS_COOKIE);
+  if (!sealed)
+    return [];
+  const claims = await open(secret, sealed);
+  if (!claims || claims.v !== 1 || !Array.isArray(claims.accounts))
+    return [];
+  const seen = new Set;
+  const accounts = [];
+  for (const value of claims.accounts) {
+    const account = tidyAccount(value);
+    if (!account || seen.has(account.sub))
+      continue;
+    seen.add(account.sub);
+    accounts.push(account);
+    if (accounts.length === MAX_ACCOUNTS)
+      break;
+  }
+  return accounts;
+}
+async function accountsCookie(accounts, secret, secure) {
+  return cookie(ACCOUNTS_COOKIE, await seal(secret, { v: 1, accounts }), {
+    maxAge: SESSION_MAX_AGE,
+    secure
+  });
+}
+function rememberAccount(accounts, user) {
+  const entry = { sub: user.sub };
+  if (user.name)
+    entry.name = user.name;
+  if (user.email)
+    entry.email = user.email;
+  return [entry, ...accounts.filter((account) => account.sub !== user.sub)].slice(0, MAX_ACCOUNTS);
+}
+function forgetAccount(accounts, sub) {
+  return accounts.filter((account) => account.sub !== sub);
+}
+var sameAccounts = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // src/worker/auth.ts
 var LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -1600,6 +1657,16 @@ function registerGoogleRoutes(app, deps = defaultGoogleDeps) {
     if (!origin || !isSameOriginRequest(c.req.raw, origin))
       return c.json({ error: "Cross-origin request refused." }, 403);
     const secure = origin.startsWith("https:");
+    const user = await currentUser(c.req.raw, c.env);
+    const remembered = await readAccounts(c.req.raw, c.env);
+    const secret = c.env.SESSION_SECRET;
+    if (secret && user) {
+      const kept = forgetAccount(remembered, user.sub);
+      if (!sameAccounts(kept, remembered))
+        c.header("Set-Cookie", await accountsCookie(kept, secret, secure), {
+          append: true
+        });
+    }
     for (const stale of await freebuffSignOut(c.req.raw, c.env, origin))
       c.header("Set-Cookie", stale, { append: true });
     c.header("Set-Cookie", clearCookie(secure ? "__Host-freebuff_session" : "freebuff_session", secure), { append: true });
@@ -2645,12 +2712,63 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const refreshed = await refreshSession(c.req.raw, c.env, origin.startsWith("https:"));
     if (refreshed)
       c.header("Set-Cookie", refreshed);
+    const remembered = await readAccounts(c.req.raw, c.env);
+    const accounts = user ? rememberAccount(remembered, user) : remembered;
+    const secret = c.env.SESSION_SECRET;
+    if (secret && user && !sameAccounts(accounts, remembered))
+      c.header("Set-Cookie", await accountsCookie(accounts, secret, origin.startsWith("https:")), { append: true });
     return c.json({
       user,
       mode: authMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
-      guest
+      guest,
+      accounts
     });
+  });
+  app.use("/api/accounts/*", async (c, next) => {
+    const origin = appOrigin(c.req.raw, c.env);
+    if (!origin || !isSameOriginRequest3(c.req.raw, origin))
+      return c.json({ error: "Cross-origin request refused." }, 403);
+    if (!allowRequest(`account:${clientKey(c.req.raw, hostPlatform(c.env))}`, 30, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    await next();
+  });
+  app.post("/api/accounts/switch", async (c) => {
+    const origin = appOrigin(c.req.raw, c.env);
+    const secret = c.env.SESSION_SECRET;
+    if (!origin || !secret)
+      return c.json({ error: "Account switching is not available here." }, 503);
+    const form = await c.req.parseBody().catch(() => null);
+    const sub = form && typeof form.sub === "string" ? form.sub : "";
+    const accounts = await readAccounts(c.req.raw, c.env);
+    const account = accounts.find((entry) => entry.sub === sub);
+    if (!account)
+      return c.json({ error: "That account is no longer remembered." }, 400);
+    const secure = origin.startsWith("https:");
+    const next = rememberAccount(accounts, account);
+    c.header("Set-Cookie", await issueSession(secret, account, secure), {
+      append: true
+    });
+    if (!sameAccounts(next, accounts))
+      c.header("Set-Cookie", await accountsCookie(next, secret, secure), {
+        append: true
+      });
+    return c.redirect(new URL("/", origin).toString(), 303);
+  });
+  app.post("/api/accounts/forget", async (c) => {
+    const origin = appOrigin(c.req.raw, c.env);
+    const secret = c.env.SESSION_SECRET;
+    if (!origin || !secret)
+      return c.json({ error: "Account switching is not available here." }, 503);
+    const form = await c.req.parseBody().catch(() => null);
+    const sub = form && typeof form.sub === "string" ? form.sub : "";
+    const accounts = await readAccounts(c.req.raw, c.env);
+    const next = forgetAccount(accounts, sub);
+    if (!sameAccounts(next, accounts))
+      c.header("Set-Cookie", await accountsCookie(next, secret, origin.startsWith("https:")), { append: true });
+    return c.redirect(new URL("/", origin).toString(), 303);
   });
   registerGoogleRoutes(app, google);
   const resolveGuest = async (request, db, groupId) => {

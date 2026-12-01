@@ -466,11 +466,30 @@ with none.
 Sitting out, generated teams and saved rounds are always device-local. The active
 group is remembered per device too.
 
+## Accounts
+
+One account is active at a time, and **Sign in** always asks the provider which
+one to use, so a signed-out visitor chooses instead of being dropped back into
+the last account. The account menu keeps up to five accounts this device has
+signed in on, sealed in an HttpOnly `teammaker_accounts` cookie with the same
+`SESSION_SECRET` as the session. **Switch account** re-issues a session for one
+of them; **Forget** removes one. Signing out clears the app session, the
+handshake and the legacy Freebuff cookie, and drops only the current account
+from the switcher — the others stay. Without `SESSION_SECRET` there is no
+remembered list and only the active account exists.
+
+The remembered list is a device credential: anyone using that browser profile
+can switch into those accounts without the provider, so sign out and forget on
+a shared machine. Rotating `SESSION_SECRET` clears every session and every
+remembered account.
+
 ## API
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/session` | current user, auth mode, database availability |
+| GET | `/api/session` | current user, auth mode, database availability, remembered accounts |
+| POST | `/api/accounts/switch` | form `{ sub }`; signs in a remembered account, same-origin, 30/min |
+| POST | `/api/accounts/forget` | form `{ sub }`; removes a remembered account |
 | GET | `/api/health` | liveness and schema state |
 | GET | `/api/groups` | groups you own or belong to, with your role |
 | POST | `/api/groups` | `{ name }`; 25 owned groups per account |
@@ -624,7 +643,7 @@ Environment names are the same everywhere:
 | `TURSO_AUTH_TOKEN` | Vercel | libSQL token |
 | `APP_ORIGIN` | Vercel / Sites | canonical origin for cookies, CSRF and invite links |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Vercel / Sites | Google OAuth client; the secret stays server-side |
-| `SESSION_SECRET` | Vercel / Sites | signs the session cookie; rotating it signs everyone out |
+| `SESSION_SECRET` | Vercel / Sites | signs the session and remembered-accounts cookies; rotating it signs everyone out and forgets the switcher |
 | `FREEBUFF_CLIENT_ID` / `FREEBUFF_ISSUER` | Vercel / Sites | optional: keeps sessions issued before the switch valid |
 
 ## Publishing
