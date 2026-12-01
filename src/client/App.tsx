@@ -1586,9 +1586,7 @@ export function App() {
                   className="primary new-group-button"
                   onClick={() => setDialog('new')}
                 >
-                  <span className="new-group-mark" aria-hidden="true">
-                    +
-                  </span>
+                  <span className="new-group-mark" aria-hidden="true" />
                   New group
                 </button>
               </section>
