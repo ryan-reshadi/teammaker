@@ -3156,6 +3156,11 @@ button.generate {
   font-size: 12px;
 }
 
+.me-page h1 {
+  margin: 4px 0 0;
+  font-size: 24px;
+}
+
 .me-intro {
   margin: 0;
   color: var(--muted);
@@ -3546,6 +3551,17 @@ button.generate {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* The exit is one label; the group's own name takes the wrap instead. */
+.group-exit {
+  flex: none;
+  white-space: nowrap;
+}
+
+.group-switcher .group-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .group-select {
@@ -4240,6 +4256,12 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
   min-width: 260px;
 }
 
+/* Chrome paints its own blue clear button; the field already reads as a search. */
+.gallery-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -4301,8 +4323,4 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
 .me-player {
   font-size: 14px;
   font-weight: 550;
-}
-
-.me-group .me-group-meta {
-  grid-column: 1 / -1;
 }

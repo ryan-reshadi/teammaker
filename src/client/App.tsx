@@ -306,16 +306,18 @@ export function App() {
 
   const storeFor = useCallback(
     (id: string): Store => {
-      // A group opened from the gallery is read-only on this device, even for a
-      // signed-in visitor, so a doomed write is refused before it is sent.
-      if (openedGroupId === id) return createGuestStore(id)
+      // A listed group opened from the gallery is read-only on this device, so a
+      // doomed write is refused before it is sent. The account's own groups keep
+      // their store, since a member opening one from Explore is still a member.
+      if (openedGroupId === id && !groups.some((entry) => entry.id === id))
+        return createGuestStore(id)
       return remote
         ? createStore(true, id)
         : guestAccess
           ? createGuestStore(id)
           : createStore(false, id)
     },
-    [remote, guestAccess, openedGroupId],
+    [remote, guestAccess, openedGroupId, groups],
   )
   const store = useMemo<Store | null>(
     () => (session && activeId ? storeFor(activeId) : null),
@@ -1311,7 +1313,7 @@ export function App() {
               </span>
               <button
                 type="button"
-                className="quiet"
+                className="quiet group-exit"
                 onClick={leaveGalleryGroup}
               >
                 Back to Explore
@@ -1472,7 +1474,7 @@ export function App() {
                 <span>
                   {activeGroup.visibility === 'public'
                     ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; ${session.user ? 'join to keep it in your list, and edits need an editor.' : 'sign in to join, and edits need an editor.'}`
-                    : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; edits need an editor.`}
+                    : `Open to view — you are viewing “${activeGroup.name}”. Build teams with the roster; edits need an editor.`}
                 </span>
                 {activeGroup.visibility === 'public' ? (
                   session.user ? (
@@ -1495,7 +1497,7 @@ export function App() {
                   activeGroup.allowRepresentRequests ? (
                     <button
                       type="button"
-                      className="quiet"
+                      className="primary"
                       onClick={() => setDialog('connect')}
                     >
                       Request a player

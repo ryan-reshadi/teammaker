@@ -345,6 +345,43 @@ test('the gallery is browsable signed out, and a card opens its group read-only'
   expect(groupId).toBeTruthy()
 })
 
+test('an owner opening their own group from Explore keeps edit access', async () => {
+  const { groupId } = await newGroup('Mine open', 'public', [
+    { name: 'Ada', skill: 5 },
+  ])
+
+  await mount('/explore', OWNER)
+  await waitFor(
+    () =>
+      qa('button.gallery-card').some((entry) =>
+        (entry.textContent ?? '').includes('Mine open'),
+      ),
+    'the owner card',
+  )
+  const card = qa('button.gallery-card').find((entry) =>
+    (entry.textContent ?? '').includes('Mine open'),
+  )
+  if (!card) throw new Error('No gallery card')
+  await click(card)
+
+  // The gallery exit is there, but this account owns the group, so the roster
+  // keeps its own store and a write goes through.
+  await waitForText('Back to Explore', 'the gallery exit')
+  await waitFor(
+    () => Boolean(q('input[placeholder="Add a player…"]')),
+    'the owner roster',
+  )
+  const name = q<Field>('input[placeholder="Add a player…"]')!
+  await typeInto(name, 'Editor')
+  await click(findButton('Add'))
+  await waitForText('Editor', 'the added player')
+
+  const roster = await jsonOf<{ players: { name: string }[] }>(
+    await api(OWNER, `/api/groups/${groupId}/players`),
+  )
+  expect(roster.players.map((player) => player.name)).toContain('Editor')
+})
+
 test('joining a public group creates a player at the group average', async () => {
   const { groupId } = await newGroup('Join me', 'public', [
     { name: 'Low', skill: 4 },

@@ -580,7 +580,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (306 tests):
+`bun test` runs these suites (307 tests):
 
 - `tests/visibility.test.ts` — the visibility levels and read access: private
   stays 401/404, public and open answer signed in and signed out with no member

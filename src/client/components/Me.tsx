@@ -76,7 +76,7 @@ export function MePage({
       className="me-fullscreen"
       role="dialog"
       aria-modal="true"
-      aria-label="Your profile"
+      aria-label="Your players"
     >
       <div className="me-page">
         <div className="me-topbar">
@@ -98,7 +98,7 @@ export function MePage({
 
         {!user ? (
           <section className="panel me-signin">
-            <h1>Your profile</h1>
+            <h1>Your players</h1>
             <p className="hint">
               Sign in to see the players your account represents.
             </p>
@@ -110,6 +110,7 @@ export function MePage({
           </section>
         ) : (
           <>
+            <h1>Your players</h1>
             <p className="me-intro">
               Every public or open group where an approved claim still connects
               your account to a player. Private groups stay off this page.
