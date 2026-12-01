@@ -1,7 +1,7 @@
 # Graph Report - teammaker  (2026-12-01)
 
 ## Corpus Check
-- 152 files · ~215,318 words
+- 152 files · ~215,388 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 5, .tar 2, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `b7bb90d7`
+- Built from commit: `c5c2d4d9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -143,8 +143,6 @@
 10. `run()` - 23 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Shared plumbing` --references--> `GroupDetail`  [INFERRED]
-  docs/improvements/2026-11-30/plans/00-overview.md → src/shared/types.ts
 - `Guest mode vs shared` --references--> `Store`  [INFERRED]
   README.md → src/client/store.ts
 - `Limits of this pass` --references--> `Database`  [INFERRED]
@@ -153,6 +151,8 @@
   docs/improvements/2026-11-29/plans/03-adjustment-rev.md → src/worker/db.ts
 - `Evidence` --references--> `Database`  [INFERRED]
   docs/improvements/2026-11-29/plans/03-adjustment-rev.md → src/worker/db.ts
+- `Deploying to Vercel` --references--> `Database`  [INFERRED]
+  README.md → src/worker/db.ts
 
 ## Import Cycles
 - None detected.
@@ -565,17 +565,17 @@ Nodes (3): Changes, Changes, MatchesResponse
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `react` connect `react` to `problem`, `roster-controls-browser.test.tsx`, `customTeams-browser.test.tsx`, `Roster.tsx`, `Build.tsx`, `Matches.tsx`, `AccountMenu.tsx`, `App.tsx`, `rosterView.ts`, `MyGroups.tsx`, `package.json`, `Requests.tsx`, `presentation.test.ts`, `rivalsImport.ts`, `profile.ts`?**
-  _High betweenness centrality (0.037) - this node is a cross-community bridge._
+- **Why does `@freebuff/auth` connect `guard.ts` to `index.js`, `session.ts`, `worker/auth.ts`, `package.json`, `app.ts`?**
+  _High betweenness centrality (0.045) - this node is a cross-community bridge._
 - **Are the 22 inferred relationships involving `App()` (e.g. with `Approach` and `initialJoinToken()`) actually correct?**
   _`App()` has 22 INFERRED edges - model-reasoned connections that need verification._
 - **Should `createApp` be split into smaller, more focused modules?**
   _Cohesion score 0.10333333333333333 - nodes in this community are weakly interconnected._
-- **Why does `@freebuff/auth` connect `guard.ts` to `index.js`, `session.ts`, `worker/auth.ts`, `package.json`, `app.ts`?**
-  _High betweenness centrality (0.034) - this node is a cross-community bridge._
+- **Why does `hono` connect `guard.ts` to `session.ts`, `index.js`, `package.json`, `app.ts`?**
+  _High betweenness centrality (0.037) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `createApp()` (e.g. with `.batch()` and `.prepare()`) actually correct?**
   _`createApp()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `problem` be split into smaller, more focused modules?**
   _Cohesion score 0.09871794871794871 - nodes in this community are weakly interconnected._
 - **Why does `App()` connect `App` to `problem`, `Roster.tsx`, `Matches.tsx`, `AccountMenu.tsx`, `connections-browser.test.tsx`, `store.ts`, `rivals-browser.test.tsx`, `my-groups-browser.test.tsx`, `Build.tsx`, `localState.ts`, `App.tsx`, `Bound the match-log payload`, `Requests.tsx`, `visibility-browser.test.tsx`, `sharing-browser.test.tsx`, `solverClient.ts`, `react`, `profile.ts`, `FullRoster`, `MyGroups.tsx`?**
-  _High betweenness centrality (0.031) - this node is a cross-community bridge._
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
