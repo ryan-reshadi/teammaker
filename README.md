@@ -103,8 +103,8 @@ incomplete sign-in configuration.
   **Pair rules** keep chosen players together or apart as
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
   for fuller tag coverage.
-- **Custom teams** — switch the builder from **Balanced** to **Custom** to build
-  a split by hand. Drag a player from the roster by its grip onto a team, or use
+- **Custom teams** — switch the builder's function menu from **Balanced** to
+  **Custom** to build a split by hand. Drag a player from the roster by its grip onto a team, or use
   the team menu on the placard for tap and keyboard assignment; teams also have
   a remove button and dropping back on the roster unassigns. When the layout
   stacks on a narrow screen, a drag opens a fixed dock with every team and the
@@ -115,6 +115,16 @@ incomplete sign-in configuration.
   off a team is saved on the bench. The draft lives for this session only:
   reloading, switching groups or pressing **Generate balanced teams** replaces
   it.
+- **Optimize** — the third item in the builder's function menu builds teams to a
+  plan instead of to an even spread. Give each team its own size and the tags it
+  should cover, add the same **Pair rules** the balancer takes, and set a **Tag
+  allowance**: the search always places the strongest roster it can, then
+  prefers the lineups that meet the most per-team tag goals, giving up at most
+  that much placed elo to do it. A roster larger than the slots is trimmed to its
+  strongest players and the rest are benched; a smaller one fills what it can.
+  Results show each team's missing goals as chips, the covered goal count, the
+  best placed elo found against the ceiling the sizes allow, and can be saved as
+  a round.
 - **Sit out** — a per-player toggle. It is stored in this browser only, separately
   for each group, and never written to the shared roster. When the available
   players do not divide evenly, the helper names who should sit (fewest logged
@@ -248,6 +258,41 @@ original roles.
   lower bound rather than claiming completeness.
 - Pair rules and tag preference are session-only. Saved rounds record the teams
   and bench they produced, not the builder controls that found them.
+
+## How optimizing works
+
+`src/shared/optimize.ts` is the second pure search, built on the balancer's
+shape: same pair-rule handling, same bounded depth-first walk, same worker.
+
+1. **A plan, not a target.** The caller supplies one goal per team: a maximum
+   size and the tag ids that team should cover. Sizes may differ, so a night can
+   run 4 v 3 v 3 with a different composition goal for each team.
+2. **Strongest roster first.** The walk visits players strongest first and
+   branches to every team with a free slot, plus the bench when the roster
+   outnumbers the slots. A bound on the strongest players still unplaced and the
+   slots that remain prunes a branch as soon as it cannot come within the
+   allowance of the best lineup found.
+3. **Tags break the elo tie.** A greedy lineup seeds the search so a short
+   budget still returns something. Candidates are then ranked by team goals
+   covered, then by placed total elo, then by a canonical key, so the same plan
+   and roster always produce the same lineup.
+4. **Allowance.** `eloAllowance` is how far below the strongest lineup a split
+   may sit before it stops being eligible. At 0 the strongest lineup wins and
+   tags only break exact ties; a wider allowance lets a tag-covering player
+trade in for a slightly higher-rated one.
+5. **Pair rules stay hard.** Together and apart rules prune the walk and also
+   keep a pair from being split between a team and the bench; an unsatisfiable
+   plan reports `constraintFailure` rather than showing a lineup that breaks
+   them.
+6. **Caps and fallback.** 400 ms in the builder, 500,000 nodes, and the 200
+   best candidates; the seed is the best-effort answer when the search is cut
+   short, and `exhaustive: false` says a stronger lineup may exist. Up to 12
+   lineups are returned, thinned so each is the furthest from those already
+   chosen.
+
+Max placed elo is the sum of the strongest `slots` players, ignoring pair rules;
+the result reports it beside the best lineup actually found, so a plan that
+cannot reach its ceiling shows the gap instead of hiding it.
 
 ## How the ratings work
 
@@ -467,7 +512,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (249 tests):
+`bun test` runs these suites (275 tests):
 
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
@@ -487,10 +532,17 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, wider shapes and their ranking, pair rules, tag coverage
   ranking and sit-out suggestions.
+- `tests/optimize.test.ts` — per-team sizes, the strongest-roster objective,
+  the elo allowance trading a weaker player in for a tag goal, per-team tag
+  goals and misses, hard pair rules (including an unsatisfiable plan), and
+  unknown or absent tag goals.
 - `tests/customTeams.test.ts` — manual assignment and moving between teams,
   team-count resizing, roster/sit-out reconciliation, the live custom stats
   against the same size weighting and odds the solver uses, and empty columns
   neither inflating the spread nor hiding unassigned bench players.
+- `tests/optimize-browser.test.tsx` — the real builder in Optimize mode: the
+  function menu, per-team sizes and tag goals, generating a lineup through the
+  inline fallback, and saving it as a round.
 - `tests/customTeams-browser.test.tsx` — the real custom-team components in a
   DOM: a saved round records unassigned players on the bench, and the phone drop
   dock offers every team and the bench while highlighting the drop target.
@@ -587,8 +639,8 @@ fallback.
 ## Current limits
 
 - Saved rounds are capped at the newest 60 per group, per device.
-- A custom team draft and the Balanced/Custom choice are session-only; only the
-  round snapshot is kept.
+- A custom team draft, the builder's function choice and the Optimize goals are
+  session-only; only the round snapshot is kept.
 - The server keeps the newest 1000 rating events per group; older ones are
   squashed into the anchors as described above, and a group's match list only
   covers the kept window. A squash keeps its newest 500 whenever they replay to

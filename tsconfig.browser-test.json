@@ -4,6 +4,7 @@
     "types": ["vite/client", "bun", "@cloudflare/workers-types"]
   },
   "include": [
+    "tests/optimize-browser.test.tsx",
     "tests/customTeams-browser.test.tsx",
     "tests/rivals-browser.test.tsx",
     "tests/sharing-browser.test.tsx",
