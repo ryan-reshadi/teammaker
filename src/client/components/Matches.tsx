@@ -18,6 +18,7 @@ import {
   type RematchTeam as DraftTeam,
 } from '../rematch'
 import { RivalsImport } from './RivalsImport'
+import { Select } from './Select'
 
 type Props = {
   players: Player[]
@@ -448,10 +449,10 @@ export function Matches({
                   ))}
                 </ul>
                 <div className="match-add">
-                  <select
+                  <Select
                     className="input"
                     value=""
-                    aria-label={`Add a player to team ${teamIndex + 1}`}
+                    label={`Add a player to team ${teamIndex + 1}`}
                     onChange={(event) => addTracked(teamIndex, event.target.value)}
                   >
                     <option value="">Add from roster…</option>
@@ -460,7 +461,7 @@ export function Matches({
                         {player.name} · {player.elo}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <button
                     type="button"
                     className="quiet"

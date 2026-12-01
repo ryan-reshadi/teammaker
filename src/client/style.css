@@ -267,15 +267,29 @@ a {
   color: var(--accent);
 }
 
+/* The account menu draws its own panel, so its caret can turn over and the
+   panel itself can arrive. Everything else is a native select, whose popup is
+   the browser's to paint. */
 .account-caret {
+  display: inline-block;
   font-size: 10px;
   color: var(--muted);
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    color var(--dur-1) var(--ease-soft);
+}
+
+.account-trigger[aria-expanded='true'] .account-caret {
+  transform: rotate(180deg);
+  color: var(--ink-soft);
 }
 
 .account-popup {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
+  transform-origin: top right;
+  animation: select-pop var(--dur-2) var(--ease-out);
   z-index: 40;
   width: 248px;
   display: grid;
@@ -677,12 +691,9 @@ a {
   color: var(--muted);
 }
 
-.input.roster-sort-select {
+.roster-sort-select {
   width: auto;
-  min-height: 36px;
-  padding: 6px 6px 6px 8px;
   font-size: 12.5px;
-  border-radius: 10px;
 }
 
 /* Tags and availability are the fastest way in: one visible tap, no menu. */
@@ -834,6 +845,124 @@ a {
 
 .input::placeholder {
   color: #a9a294;
+}
+
+/* ── selects ───────────────────────────────────────────── */
+
+/* Every dropdown is the browser's own <select> wearing the app's face: no OS
+   chrome, one caret drawn on the shared glyph grid, and one geometry per
+   family. The wrapper is what gets sized; the select fills it. */
+.select {
+  position: relative;
+  /* Shrink-to-fit where it is inline, stretch where a grid or flex parent
+     sizes it — the same behaviour the bare select had. */
+  display: inline-grid;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.select-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 34px 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #fffefa;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition:
+    background-color var(--dur-1) var(--ease-soft),
+    border-color var(--dur-1) var(--ease-soft),
+    box-shadow var(--dur-1) var(--ease-soft),
+    color var(--dur-1) var(--ease-soft);
+}
+
+.select-input::placeholder {
+  color: #a9a294;
+}
+
+.select-input:hover:not(:disabled) {
+  background: #fffdf6;
+  border-color: color-mix(in oklab, var(--accent) 35%, var(--line-strong));
+}
+
+/* The global focus ring is the app's keyboard language, so it stays; the accent
+   border underneath is what makes the closed face itself read as focused. */
+.select-input:focus-visible {
+  border-color: var(--accent);
+}
+
+.select-input:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.select-input:disabled {
+  background: var(--paper-deep);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* A nudge towards the list on hover, never a spin: a native select's open state
+   cannot be observed across browsers, so the caret does not claim to flip. */
+.select-caret {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  width: 15px;
+  height: 15px;
+  margin-top: -7.5px;
+  color: var(--muted);
+  pointer-events: none;
+  transition:
+    transform var(--dur-1) var(--ease-soft),
+    color var(--dur-1) var(--ease-soft);
+}
+
+.select:hover .select-caret,
+.select-input:focus-visible + .select-caret {
+  color: var(--ink-soft);
+  transform: translateY(1px);
+}
+
+/* Team assignment inside a roster card: one step smaller than a form field. */
+.select--compact .select-input {
+  min-height: 28px;
+  padding: 3px 24px 3px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.select--compact .select-caret {
+  right: 7px;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+}
+
+/* The builder's function menu already sits inside a pill frame, so it brings
+   no border or face of its own. */
+.select--pill .select-input {
+  min-height: 30px;
+  padding: 4px 26px 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.select--pill .select-input:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.select--pill .select-caret {
+  right: 8px;
 }
 
 .add-row {
@@ -1197,15 +1326,9 @@ button.quiet {
 
 .assign-select {
   width: auto;
-  min-height: 27px;
-  padding: 2px 6px;
-  border-radius: 8px;
-  font-size: 11px;
-  color: var(--ink-soft);
 }
 
-.player-compact .assign-select {
-  flex: none;
+.player-compact .select {
   max-width: 110px;
 }
 
@@ -1799,18 +1922,6 @@ body.dragging-player {
   background: #fffefa;
 }
 
-.builder-mode-select {
-  min-height: 30px;
-  padding: 5px 10px;
-  border: 0;
-  border-radius: 999px;
-  background: none;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .team-empty {
   padding: 9px 8px;
   border: 1px dashed
@@ -2400,6 +2511,18 @@ button.generate {
 
 /* ── motion ───────────────────────────────────────────── */
 
+/* A dropdown panel arrives from the control it belongs to, not from nowhere. */
+@keyframes select-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @keyframes rise {
   from {
     opacity: 0;
@@ -2715,8 +2838,12 @@ button.generate {
   gap: 6px;
 }
 
+.match-add .select {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
 .match-add .input {
-  padding: 6px 8px;
   font-size: 12.5px;
 }
 
@@ -2962,7 +3089,6 @@ button.generate {
 }
 
 .role-allowance .input {
-  padding: 6px 8px;
   font-size: 12.5px;
 }
 
@@ -2994,7 +3120,6 @@ button.generate {
 }
 
 .pair-rule-form .input {
-  padding: 6px 8px;
   font-size: 12.5px;
 }
 
@@ -3461,9 +3586,6 @@ button.generate {
 }
 
 .full-roster-select .input {
-  width: auto;
-  min-height: 34px;
-  padding: 6px 10px;
   font-size: 13px;
   letter-spacing: 0;
   text-transform: none;
@@ -3604,8 +3726,6 @@ button.generate {
 }
 
 .roster-card-fields .assign-select {
-  width: 100%;
-  min-height: 28px;
   font-size: 12px;
 }
 
@@ -4046,7 +4166,7 @@ button.generate {
   min-width: 0;
 }
 
-.rivals-row-fields select.input {
+.rivals-row-fields .select {
   flex: 1 1 130px;
   min-width: 0;
 }
@@ -4120,10 +4240,9 @@ button.generate {
   overflow-wrap: anywhere;
 }
 
-.group-select {
+.group-switcher .select {
   min-width: 150px;
   max-width: 220px;
-  padding: 6px 10px;
 }
 
 .group-label {
@@ -4246,6 +4365,10 @@ button.generate {
 }
 
 .share-create .input {
+  flex: 1 1 220px;
+}
+
+.share-create .select {
   flex: 1 1 220px;
 }
 
@@ -4464,8 +4587,6 @@ button.generate {
 }
 
 .member-role {
-  width: auto;
-  padding: 4px 8px;
   font-size: 13px;
 }
 
@@ -4613,7 +4734,7 @@ button.generate {
     gap: 8px 12px;
   }
 
-  .group-select {
+  .group-switcher .select {
     max-width: 150px;
   }
 

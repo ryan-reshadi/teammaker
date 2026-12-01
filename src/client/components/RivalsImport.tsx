@@ -23,6 +23,7 @@ import {
   swapTeams,
   type ImportDraft,
 } from '../rivalsImport'
+import { Select } from './Select'
 
 type Props = {
   players: Player[]
@@ -431,9 +432,9 @@ export function RivalsImport({
                             update(setUsername(draft, row.key, event.target.value))
                           }
                         />
-                        <select
+                        <Select
                           className="input"
-                          aria-label={`Roster player for ${row.username || 'this row'}`}
+                          label={`Roster player for ${row.username || 'this row'}`}
                           value={
                             row.choice?.kind === 'roster' ? row.choice.playerId : ''
                           }
@@ -456,7 +457,7 @@ export function RivalsImport({
                               </option>
                             )
                           })}
-                        </select>
+                        </Select>
                         <input
                           className="damage-input"
                           type="text"

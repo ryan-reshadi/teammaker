@@ -71,6 +71,7 @@ import { MyGroups, type MyGroupsTab } from './components/MyGroups'
 import { PlayerProfile } from './components/Profile'
 import { ConnectDialog, RequestsDialog, type ClaimPayload } from './components/Requests'
 import { Roster } from './components/Roster'
+import { Select } from './components/Select'
 import {
   importLegacyRounds,
   readActiveGroupId,
@@ -1577,10 +1578,10 @@ export function App() {
             </div>
           ) : remote ? (
             <div className="group-switcher">
-              <select
+              <Select
                 className="input group-select"
                 value={activeId ?? ''}
-                aria-label="Open group"
+                label="Open group"
                 onChange={(event) => {
                   const next = event.target.value
                   writeActiveGroupId(next)
@@ -1612,7 +1613,7 @@ export function App() {
                     ))}
                   </optgroup>
                 )}
-              </select>
+              </Select>
               <button
                 type="button"
                 className="new-group-button new-group-button--compact"

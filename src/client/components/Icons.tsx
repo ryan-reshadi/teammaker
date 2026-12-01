@@ -126,6 +126,15 @@ export function PersonIcon() {
   )
 }
 
+/** A dropdown's caret, so no OS chrome shows through the face. */
+export function CaretDownIcon() {
+  return (
+    <svg {...base} className="select-caret">
+      <path d="m4.2 6.4 3.8 3.6 3.8-3.6" />
+    </svg>
+  )
+}
+
 /** Leaving the gallery for the group behind it. */
 export function ArrowLeftIcon() {
   return (

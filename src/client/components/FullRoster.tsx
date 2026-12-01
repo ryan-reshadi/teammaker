@@ -14,6 +14,7 @@ import {
   type RosterSort,
   type RosterView,
 } from '../rosterView'
+import { Select } from './Select'
 
 type Props = {
   groupId: string
@@ -230,7 +231,7 @@ export function FullRoster({
           <div className="full-roster-selects">
             <label className="full-roster-select">
               <span>Density</span>
-              <select
+              <Select
                 className="input"
                 value={view.density}
                 onChange={(event) =>
@@ -242,11 +243,11 @@ export function FullRoster({
               >
                 <option value="comfortable">Comfortable</option>
                 <option value="compact">Compact</option>
-              </select>
+              </Select>
             </label>
             <label className="full-roster-select">
               <span>Sort</span>
-              <select
+              <Select
                 className="input"
                 value={view.sort}
                 onChange={(event) =>
@@ -265,7 +266,7 @@ export function FullRoster({
                     {SORT_LABELS[sort]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
         </div>
@@ -394,9 +395,10 @@ export function FullRoster({
                         <dt>Team</dt>
                         <dd>
                           {onAssignPlayer ? (
-                            <select
+                            <Select
                               className="input assign-select"
-                              aria-label={`Assign ${player.name} to a team`}
+                              size="compact"
+                              label={`Assign ${player.name} to a team`}
                               value={team === null ? '' : String(team)}
                               onChange={(event) =>
                                 onAssignPlayer(
@@ -416,7 +418,7 @@ export function FullRoster({
                                   </option>
                                 ),
                               )}
-                            </select>
+                            </Select>
                           ) : team === null ? (
                             'Unassigned'
                           ) : (

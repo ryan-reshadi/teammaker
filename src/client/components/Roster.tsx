@@ -31,6 +31,7 @@ import {
 import type { PlayerDraft, PlayerPatch } from '../store'
 import { ChevronsIcon, GridIcon, PersonIcon } from './Icons'
 import { RolePicker } from './RolePicker'
+import { Select } from './Select'
 import { SkillPicker } from './SkillPicker'
 
 type Props = {
@@ -499,7 +500,7 @@ export function Roster({
             </div>
             <label className="roster-sort">
               <span className="roster-sort-label">Sort</span>
-              <select
+              <Select
                 className="input roster-sort-select"
                 value={view.sort}
                 onChange={(event) =>
@@ -511,7 +512,7 @@ export function Roster({
                     {SORT_LABELS[sort]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
 
@@ -896,9 +897,10 @@ export function Roster({
                         </span>
                       )}
                       {assignable && onAssignPlayer && (
-                        <select
+                        <Select
                           className="input assign-select"
-                          aria-label={`Assign ${player.name} to a team`}
+                          size="compact"
+                          label={`Assign ${player.name} to a team`}
                           value={team === null ? '' : String(team)}
                           onChange={(event) =>
                             onAssignPlayer(
@@ -915,7 +917,7 @@ export function Roster({
                               Team {index + 1}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       )}
                       <button
                         type="button"
@@ -1209,9 +1211,10 @@ export function Roster({
                   </div>
                   <div className="player-actions">
                     {assignable && onAssignPlayer && (
-                      <select
+                      <Select
                         className="input assign-select"
-                        aria-label={`Assign ${player.name} to a team`}
+                        size="compact"
+                        label={`Assign ${player.name} to a team`}
                         value={team === null ? '' : String(team)}
                         onChange={(event) =>
                           onAssignPlayer(
@@ -1228,7 +1231,7 @@ export function Roster({
                             Team {index + 1}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     )}
                     {canEdit && (
                       <button

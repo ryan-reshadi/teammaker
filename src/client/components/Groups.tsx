@@ -11,6 +11,7 @@ import type {
 import { signInHref } from '../../shared/auth'
 import { PlayerClaimForm, type ClaimPayload } from './Requests'
 import { RolePicker } from './RolePicker'
+import { Select } from './Select'
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -235,17 +236,17 @@ export function ShareDialog({
         </p>
 
         <div className="share-create">
-          <select
+          <Select
             className="input"
             value={role}
-            aria-label="Role for the new invite link"
+            label="Role for the new invite link"
             onChange={(event) =>
               setRole(event.target.value === 'editor' ? 'editor' : 'viewer')
             }
           >
             <option value="viewer">Can view and build teams</option>
             <option value="editor">Can edit players, elo and matches</option>
-          </select>
+          </Select>
           <button type="button" className="primary" onClick={() => void create()}>
             Create invite link
           </button>
@@ -337,10 +338,11 @@ export function ShareDialog({
                   <span className="chip">Owner</span>
                 ) : (
                   <>
-                    <select
+                    <Select
                       className="input member-role"
+                      size="compact"
                       value={member.role}
-                      aria-label={`Role for ${member.name}`}
+                      label={`Role for ${member.name}`}
                       onChange={(event) =>
                         void changeRole(
                           member.id,
@@ -350,7 +352,7 @@ export function ShareDialog({
                     >
                       <option value="viewer">Can view</option>
                       <option value="editor">Can edit</option>
-                    </select>
+                    </Select>
                     <button
                       type="button"
                       className="quiet danger"

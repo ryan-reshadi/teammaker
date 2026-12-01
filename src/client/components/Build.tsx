@@ -26,6 +26,7 @@ import { optimizeInWorker, solveInWorker } from '../solverClient'
 import { describeSolveResult } from '../solvePresentation'
 import { OptimizeGoals } from './OptimizeGoals'
 import { ResultStatus } from './ResultStatus'
+import { Select } from './Select'
 
 function countRoles(players: SolverTeam['players'], tagIds: string[]): Record<string, number> {
   const counts: Record<string, number> = {}
@@ -502,9 +503,10 @@ export function Build({
           </p>
         </div>
         <div className="builder-mode">
-          <select
+          <Select
             className="builder-mode-select"
-            aria-label="Team building function"
+            size="pill"
+            label="Team building function"
             value={builderMode}
             onChange={(event) =>
               onBuilderMode(event.target.value as BuilderMode)
@@ -513,7 +515,7 @@ export function Build({
             <option value="balanced">Balanced — even teams</option>
             <option value="custom">Custom — arrange by hand</option>
             <option value="optimize">Optimize — sizes, tags, rules</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -623,7 +625,7 @@ export function Build({
       {builderMode === 'balanced' && hasRoles && spreadRoles && (
         <label className="role-allowance">
           <span className="control-label">Role preference</span>
-          <select
+          <Select
             className="input"
             value={roleAllowance}
             onChange={(event) => setRoleAllowance(Number(event.target.value))}
@@ -631,7 +633,7 @@ export function Build({
             <option value={0}>Tightest first</option>
             <option value={50}>Prefer roles within 50 elo</option>
             <option value={100}>Prefer roles within 100 elo</option>
-          </select>
+          </Select>
           <span className="hint">
             How much extra spread to accept for better role coverage.
           </span>
@@ -648,10 +650,10 @@ export function Build({
           Hard rules: every shown split keeps these players together or apart.
         </p>
         <div className="pair-rule-form">
-          <select
+          <Select
             className="input"
             value={pairA}
-            aria-label="First player for the pair rule"
+            label="First player for the pair rule"
             onChange={(event) => setPairA(event.target.value)}
           >
             <option value="">Player…</option>
@@ -660,22 +662,22 @@ export function Build({
                 {player.name}
               </option>
             ))}
-          </select>
-          <select
+          </Select>
+          <Select
             className="input"
             value={pairKind}
-            aria-label="Pair rule relationship"
+            label="Pair rule relationship"
             onChange={(event) =>
               setPairKind(event.target.value === 'apart' ? 'apart' : 'together')
             }
           >
             <option value="together">with</option>
             <option value="apart">apart from</option>
-          </select>
-          <select
+          </Select>
+          <Select
             className="input"
             value={pairB}
-            aria-label="Second player for the pair rule"
+            label="Second player for the pair rule"
             onChange={(event) => setPairB(event.target.value)}
           >
             <option value="">Player…</option>
@@ -684,7 +686,7 @@ export function Build({
                 {player.name}
               </option>
             ))}
-          </select>
+          </Select>
           <button type="button" className="quiet" onClick={addPairRule}>
             Add
           </button>

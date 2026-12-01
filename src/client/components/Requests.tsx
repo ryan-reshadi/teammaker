@@ -4,6 +4,7 @@ import type {
   InvitePlayer,
   InviteRef,
 } from '../../shared/types'
+import { Select } from './Select'
 
 /** A claim on a roster player, or a proposal for a new one. */
 export type Claim =
@@ -108,10 +109,10 @@ export function PlayerClaimForm({
       {mode === 'link' ? (
         <label className="field">
           <span>Your player</span>
-          <select
+          <Select
             className="input"
             value={playerId}
-            aria-label="Your player on the roster"
+            label="Your player on the roster"
             onChange={(event) => setPlayerId(event.target.value)}
           >
             <option value="">Choose your player…</option>
@@ -122,7 +123,7 @@ export function PlayerClaimForm({
                 {player.elo} elo
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       ) : (
         <>
