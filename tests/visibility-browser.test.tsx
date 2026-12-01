@@ -382,6 +382,92 @@ test('an owner opening their own group from Explore keeps edit access', async ()
   expect(roster.players.map((player) => player.name)).toContain('Editor')
 })
 
+test('the owner changes a group between public, open to view and private in settings', async () => {
+  const { groupId } = await newGroup('Switch me', 'public', [
+    { name: 'Ada', skill: 5 },
+  ])
+
+  await mount('/explore', OWNER)
+  await waitFor(
+    () =>
+      qa('button.gallery-card').some((entry) =>
+        (entry.textContent ?? '').includes('Switch me'),
+      ),
+    'the group card',
+  )
+  const card = qa('button.gallery-card').find((entry) =>
+    (entry.textContent ?? '').includes('Switch me'),
+  )
+  if (!card) throw new Error('No gallery card')
+  await click(card)
+  await waitForText('Back to Explore', 'the gallery exit')
+  await waitForText('Ada', 'the owner roster')
+
+  const openSettings = async () => {
+    await click(findButton('Settings'))
+    await waitForText('Who can see this group', 'the visibility section')
+  }
+
+  const settingsButton = (label: string): ButtonLike => {
+    const found = qa(
+      '[role="dialog"][aria-label="Group settings"] button',
+    ).find((entry) => norm(entry.textContent ?? '') === label)
+    if (!found) throw new Error(`No settings button “${label}”`)
+    return found as unknown as ButtonLike
+  }
+
+  const chooseVisibility = async (index: number) => {
+    const radios = qa('input[name="group-visibility"]')
+    if (radios.length !== 3)
+      throw new Error(`Expected three visibility choices, found ${radios.length}`)
+    await act(async () => {
+      ;(radios[index] as unknown as Clickable).click?.()
+    })
+  }
+
+  const saveSettings = async () => {
+    await click(settingsButton('Save'))
+    await waitFor(
+      () => !bodyText().includes('Who can see this group'),
+      'the settings dialog to close',
+    )
+  }
+
+  const stored = async () => {
+    const detail = await api(OWNER, `/api/groups/${groupId}`)
+    const body = await jsonOf<{ group: { visibility: string } }>(detail)
+    return body.group.visibility
+  }
+
+  // Public → private: the group leaves the gallery and the level sticks.
+  await openSettings()
+  await chooseVisibility(2)
+  await saveSettings()
+  expect(await stored()).toBe('private')
+  const gallery = await jsonOf<{ groups: { id: string }[] }>(
+    await api(OWNER, '/api/gallery'),
+  )
+  expect(gallery.groups.some((entry) => entry.id === groupId)).toBe(false)
+
+  // Private → open to view: the request switches appear and the level sticks.
+  await openSettings()
+  await chooseVisibility(1)
+  await waitFor(
+    () =>
+      qa('[role="dialog"][aria-label="Group settings"] input[type="checkbox"]')
+        .length === 2,
+    'the request switches',
+  )
+  await saveSettings()
+  expect(await stored()).toBe('transparent')
+
+  // Open to view → public again.
+  await openSettings()
+  await chooseVisibility(0)
+  await saveSettings()
+  expect(await stored()).toBe('public')
+})
+
 test('joining a public group creates a player at the group average', async () => {
   const { groupId } = await newGroup('Join me', 'public', [
     { name: 'Low', skill: 4 },

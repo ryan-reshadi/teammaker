@@ -580,7 +580,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (307 tests):
+`bun test` runs these suites (308 tests):
 
 - `tests/visibility.test.ts` — the visibility levels and read access: private
   stays 401/404, public and open answer signed in and signed out with no member
@@ -596,9 +596,10 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   pending, dismissed, disconnected, archived, private and other accounts do
   not; duplicate approved rows collapse and tags follow the group's own list.
 - `tests/visibility-browser.test.tsx` — the real app: browsing Explore signed
-  out, opening a card read-only, joining a public group with a created player
-  at the average, a transparent group with requests off, and `/me` opening its
-  group.
+  out, opening a card read-only, the owner switching a group between public,
+  open to view and private from its settings, joining a public group with a
+  created player at the average, a transparent group with requests off, and
+  `/me` opening its group.
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
   through, viewer refusal on every mutating route, player-claim requests (create and link, approval,
