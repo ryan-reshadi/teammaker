@@ -68,7 +68,6 @@ import {
   isGroupRole,
   isGroupVisibility,
   listGroups,
-  loadGroupAccess,
   loadGroupDetail,
   loadTags,
   newInviteToken,
@@ -1484,10 +1483,9 @@ export function createApp(
           elo: row.elo,
           // The group's own tag ids decide what is valid here; a tag deleted
           // since the player was tagged simply is not shown.
-          tags: parseTags(row.tags, [...byId!.keys()]).flatMap((id) => {
-            const label = byId!.get(id)
-            return label ? [label] : []
-          }),
+          tags: parseTags(row.tags, [...byId.keys()]).flatMap(
+            (id) => byId.get(id) ?? [],
+          ),
         },
       })
     }
@@ -2032,9 +2030,8 @@ export function createApp(
       const detail = await loadGroupDetail(db, groupId, user.sub)
       return c.json({ group: detail, role: c.get('role'), joined: false })
     }
-    const access = await loadGroupAccess(db, groupId)
-    if (!access || access.deleted)
-      return c.json({ error: 'Group not found.' }, 404)
+    // The guard already resolved this group and refused a private one.
+    const access = c.get('access')!
     if (access.visibility !== 'public')
       return c.json(
         { error: 'This group is open to view, not to join.' },
@@ -2055,22 +2052,9 @@ export function createApp(
     )
       return c.json({ error: 'Choose one way to join.' }, 400)
 
-    const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
-    const accountEmail =
-      typeof user.email === 'string' && user.email.trim() ? user.email : null
-    const email = accountEmail ? readEmail(accountEmail) : readEmail(record.email)
-    if (!email)
-      return c.json(
-        {
-          error: accountEmail
-            ? 'Your account email cannot be used for this join.'
-            : 'Enter the email to connect before joining.',
-        },
-        400,
-      )
-
     let draft: Draft | null = null
     if (record.player !== undefined) {
+      const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
       const entry = record.player
       if (!entry || typeof entry !== 'object' || Array.isArray(entry))
         return c.json({ error: 'That player could not be read.' }, 400)
@@ -2120,6 +2104,22 @@ export function createApp(
     let requestId: string | null = null
 
     if (draft) {
+      const accountEmail =
+        typeof user.email === 'string' && user.email.trim() ? user.email : null
+      const supplied =
+        typeof record.email === 'string' ? record.email.trim() : ''
+      const email = readEmail(accountEmail ?? record.email)
+      if (!email)
+        return c.json(
+          {
+            error: accountEmail
+              ? 'Your account email cannot be used for this join.'
+              : supplied
+                ? 'That does not look like an email address.'
+                : 'Enter the email to connect your player.',
+          },
+          400,
+        )
       const average = await db
         .prepare(
           'SELECT AVG(elo) AS average FROM players WHERE group_id = ? AND deleted_at IS NULL',
@@ -2263,9 +2263,7 @@ export function createApp(
     // group and its request are visible to the person who asked.
     const visitor = c.get('visitor')
     if (visitor) {
-      const access = await loadGroupAccess(db, groupId)
-      if (!access || access.deleted)
-        return c.json({ error: 'Group not found.' }, 404)
+      const access = c.get('access')!
       if (access.visibility !== 'transparent')
         return c.json({ error: 'Join this group to ask for a player.' }, 403)
       const allowed =

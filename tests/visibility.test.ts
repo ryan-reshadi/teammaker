@@ -332,6 +332,10 @@ test('joining a public group is immediate and the player starts at the average',
     ).status,
   ).toBe(403)
 
+  // A bare join needs no email: the viewer seat is the whole write.
+  const bare = await call(base(id, '/join'), 'join-eli', 'POST', {})
+  expect(bare.status).toBe(201)
+
   // A self-created player joins at (4 + 8) / 2 * 100 = 600 elo.
   const created = await call(
     base(id, '/join'),

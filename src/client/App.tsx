@@ -999,14 +999,17 @@ export function App() {
     [activeId, groupBase, loadRequests, reloadGroup, activeGroup, refreshGroups],
   )
 
-  /** Joining a public group: the group list and the open detail both refresh. */
+  /** Joining a public group: the account is a member from here on. */
   const finishJoinGroup = useCallback(async () => {
     setDialog(null)
     if (!activeId) return
+    // Drop the gallery's read-only seat: the group now opens with its own store
+    // and the ordinary switcher, and the reload effect fetches member data.
+    setOpenedGroupId(null)
+    writeActiveGroupId(activeId)
     await refreshGroups(activeId)
-    await reloadGroup()
     setNonce((value) => value + 1)
-  }, [activeId, refreshGroups, reloadGroup])
+  }, [activeId, refreshGroups])
 
   const approveRequest = useCallback(
     async (id: string) => {
@@ -1447,292 +1450,292 @@ export function App() {
           <Gallery onOpen={openGalleryGroup} />
         ) : (
           <>
-        <div className="intro">
-          <h1>Balanced teams, every round.</h1>
-          <p>
-            Shared groups keep the roster, ratings and match history in sync.
-            Anyone with the link can build teams; only editors change elo.
-            <br />
-            Who is sitting out and the teams you generate stay on your device.
-          </p>
-        </div>
+            <div className="intro">
+              <h1>Balanced teams, every round.</h1>
+              <p>
+                Shared groups keep the roster, ratings and match history in sync.
+                Anyone with the link can build teams; only editors change elo.
+                <br />
+                Who is sitting out and the teams you generate stay on your device.
+              </p>
+            </div>
 
-        {guestAccess && (
-          <p className="notice">
-            You are viewing “{activeGroup?.name ?? guestAccess.name}” as a guest.
-            The roster, ratings and team builder work here; sign in to change
-            ratings or keep anything in sync.
-          </p>
-        )}
-        {activeGroup?.visitor && (
-          <div className="notice import">
-            <span>
-              {activeGroup.visibility === 'public'
-                ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; joining and changes need an account.`
-                : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; changes need an editor.`}
-            </span>
-            {activeGroup.visibility === 'public' ? (
-              session.user ? (
+            {guestAccess && (
+              <p className="notice">
+                You are viewing “{activeGroup?.name ?? guestAccess.name}” as a guest.
+                The roster, ratings and team builder work here; sign in to change
+                ratings or keep anything in sync.
+              </p>
+            )}
+            {activeGroup?.visitor && (
+              <div className="notice import">
+                <span>
+                  {activeGroup.visibility === 'public'
+                    ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; ${session.user ? 'join to keep it in your list, and edits need an editor.' : 'sign in to join, and edits need an editor.'}`
+                    : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; edits need an editor.`}
+                </span>
+                {activeGroup.visibility === 'public' ? (
+                  session.user ? (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => setDialog('join')}
+                    >
+                      Join group
+                    </button>
+                  ) : (
+                    exploreSignIn && (
+                      <a className="quiet link-button" href={exploreSignIn}>
+                        Sign in to join
+                      </a>
+                    )
+                  )
+                ) : session.user ? (
+                  activeGroup.allowCreateRequests ||
+                  activeGroup.allowRepresentRequests ? (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => setDialog('connect')}
+                    >
+                      Request a player
+                    </button>
+                  ) : (
+                    <span className="hint">
+                      Requests are off — ask the owner for an invite link.
+                    </span>
+                  )
+                ) : (
+                  exploreSignIn && (
+                    <a className="quiet link-button" href={exploreSignIn}>
+                      Sign in to request
+                    </a>
+                  )
+                )}
+              </div>
+            )}
+            {signIn && !session.user && !guestAccess && !activeGroup?.visitor && (
+              <p className="notice">
+                You are working in a device-only group.{' '}
+                <a href={signIn}>Sign in</a> to create shared groups and sync across
+                devices.
+              </p>
+            )}
+            {offline && (
+              <p className="notice">
+                Could not reach the workspace server, so this roster is saved in
+                this browser only.
+              </p>
+            )}
+            {session.mode === 'setup' &&
+              session.database === false &&
+              !activeGroup?.visitor &&
+              !error &&
+              !offline && (
+                <p className="notice">
+                  This deployment has no database configured, so this roster is
+                  saved in this browser only.
+                </p>
+              )}
+            {session.mode === 'setup' &&
+              session.database &&
+              !activeGroup?.visitor &&
+              !error &&
+              !offline && (
+              <p className="notice">
+                Sign-in is not configured on this deployment, so this roster is
+                saved in this browser only.
+              </p>
+            )}
+            {session.mode === 'local' && !activeGroup?.visitor && (
+              <p className="notice">
+                Local preview: everything works here. Published projects use your
+                Google account.
+              </p>
+            )}
+
+            {remote && !activeGroup && ready && groups.length === 0 && (
+              <section className="panel empty-group">
+                <h2>Create your first group</h2>
+                <p>
+                  A group is one roster with its own elo history and skill tags. Make
+                  one per game or friend circle, then share a viewer or editor link.
+                </p>
                 <button
                   type="button"
-                  className="primary"
-                  onClick={() => setDialog('join')}
+                  className="primary new-group-button"
+                  onClick={() => setDialog('new')}
                 >
-                  Join group
+                  <span className="new-group-mark" aria-hidden="true">
+                    +
+                  </span>
+                  New group
                 </button>
-              ) : (
-                exploreSignIn && (
-                  <a className="quiet link-button" href={exploreSignIn}>
-                    Sign in to join
-                  </a>
-                )
-              )
-            ) : session.user ? (
-              activeGroup.allowCreateRequests ||
-              activeGroup.allowRepresentRequests ? (
+              </section>
+            )}
+
+            {remote && !activeGroup && groups.length > 0 && (
+              <p className="empty-state">Open a group to get started.</p>
+            )}
+
+            {importable.length > 0 && activeGroup && (
+              <div className="notice import">
+                <span>
+                  This device has {importable.length} saved{' '}
+                  {importable.length === 1 ? 'player' : 'players'}.
+                </span>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => void importRoster()}
+                >
+                  Import into “{activeGroup.name}”
+                </button>
+              </div>
+            )}
+            {activeGroup && myRequest && (
+              <div className="notice import">
+                <span>
+                  {myRequest.kind === 'create' ? (
+                    <>Your request to add “{myRequest.name}” is waiting for an editor.</>
+                  ) : (
+                    <>
+                      Your request to connect to
+                      {myRequest.playerName
+                        ? ` “${myRequest.playerName}”`
+                        : ' your player'}{' '}
+                      is waiting for an editor.
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() =>
+                    void dismissRequest(myRequest.id).catch((problemValue) =>
+                      setError(message(problemValue)),
+                    )
+                  }
+                >
+                  Cancel request
+                </button>
+              </div>
+            )}
+            {remote && activeGroup && !activeGroup.visitor && !connectedToMe && !myRequest && (
+              <div className="notice import">
+                <span>
+                  {myEmail
+                    ? `No player is connected to ${myEmail} in this group.`
+                    : 'No player is connected to your account yet.'}
+                </span>
                 <button
                   type="button"
                   className="quiet"
                   onClick={() => setDialog('connect')}
                 >
-                  Request a player
+                  Connect a player
                 </button>
-              ) : (
-                <span className="hint">
-                  Requests are off — ask the owner for an invite link.
-                </span>
-              )
-            ) : (
-              exploreSignIn && (
-                <a className="quiet link-button" href={exploreSignIn}>
-                  Sign in to request
-                </a>
-              )
+              </div>
             )}
-          </div>
-        )}
-        {signIn && !session.user && !guestAccess && !activeGroup?.visitor && (
-          <p className="notice">
-            You are working in a device-only group.{' '}
-            <a href={signIn}>Sign in</a> to create shared groups and sync across
-            devices.
-          </p>
-        )}
-        {offline && (
-          <p className="notice">
-            Could not reach the workspace server, so this roster is saved in
-            this browser only.
-          </p>
-        )}
-        {session.mode === 'setup' &&
-          session.database === false &&
-          !activeGroup?.visitor &&
-          !error &&
-          !offline && (
-            <p className="notice">
-              This deployment has no database configured, so this roster is
-              saved in this browser only.
-            </p>
-          )}
-        {session.mode === 'setup' &&
-          session.database &&
-          !activeGroup?.visitor &&
-          !error &&
-          !offline && (
-          <p className="notice">
-            Sign-in is not configured on this deployment, so this roster is
-            saved in this browser only.
-          </p>
-        )}
-        {session.mode === 'local' && !activeGroup?.visitor && (
-          <p className="notice">
-            Local preview: everything works here. Published projects use your
-            Google account.
-          </p>
-        )}
+            {error && (
+              <p role="alert" className="error">
+                {error}
+              </p>
+            )}
 
-        {remote && !activeGroup && ready && groups.length === 0 && (
-          <section className="panel empty-group">
-            <h2>Create your first group</h2>
-            <p>
-              A group is one roster with its own elo history and skill tags. Make
-              one per game or friend circle, then share a viewer or editor link.
-            </p>
-            <button
-              type="button"
-              className="primary new-group-button"
-              onClick={() => setDialog('new')}
-            >
-              <span className="new-group-mark" aria-hidden="true">
-                +
-              </span>
-              New group
-            </button>
-          </section>
-        )}
+            {showWorkspace && activeGroup && (
+              <div className="columns">
+                <div className="column">
+                  <Roster
+                    players={players}
+                    events={events}
+                    kFactor={kFactor}
+                    tags={activeGroup.tags}
+                    sitOutIds={sitOuts}
+                    collapsedIds={collapsed}
+                    onToggleCollapse={toggleCollapse}
+                    onCollapseAll={() =>
+                      setAllCollapsed(
+                        players.length > 0 ? players.map((player) => player.id) : [],
+                      )
+                    }
+                    onExpandAll={() => setAllCollapsed([])}
+                    onOpenFullRoster={() => setFullRoster(true)}
+                    assignable={builderMode === 'custom'}
+                    assignedTeam={
+                      builderMode === 'custom'
+                        ? (id) => teamOfPlayer(customTeams, id)
+                        : undefined
+                    }
+                    teamCount={teamCount}
+                    onAssignPlayer={placeCustomPlayer}
+                    onStartDrag={
+                      builderMode === 'custom'
+                        ? (event, player) => drag.start(event, player.id, player.name)
+                        : undefined
+                    }
+                    dropActive={
+                      builderMode === 'custom' && drag.target?.kind === 'roster'
+                    }
+                    suggestions={suggestions}
+                    canEdit={canEdit}
+                    onAdd={addPlayers}
+                    onUpdate={updatePlayer}
+                    onRemove={removePlayer}
+                    onToggleSit={toggleSit}
+                    onConnectEmail={connectEmail}
+                    onDisconnectEmail={disconnectEmail}
+                    onOpenProfile={server ? setProfileFor : undefined}
+                    connectedIds={myPlayers.map((player) => player.id)}
+                  />
+                </div>
+                <div className="column">
+                  <Build
+                    players={players}
+                    tags={activeGroup.tags}
+                    sitOutIds={sitOuts}
+                    customTeams={customTeams}
+                    builderMode={builderMode}
+                    onBuilderMode={chooseBuilderMode}
+                    onGenerateBalanced={startBalanced}
+                    onClearCustom={clearCustomTeams}
+                    onAssignPlayer={placeCustomPlayer}
+                    dropTarget={builderMode === 'custom' ? drag.target : null}
+                    teamCount={teamCount}
+                    tolerance={tolerance}
+                    onTeamCount={setTeamCount}
+                    onTolerance={setTolerance}
+                    suggestions={suggestions}
+                    benchNote={benchNote}
+                    onSitOut={applySitOuts}
+                    onSaveRound={saveRound}
+                    saved={saved}
+                  />
+                  <History rounds={rounds} onRemove={removeRound} />
+                </div>
+              </div>
+            )}
 
-        {remote && !activeGroup && groups.length > 0 && (
-          <p className="empty-state">Open a group to get started.</p>
-        )}
-
-        {importable.length > 0 && activeGroup && (
-          <div className="notice import">
-            <span>
-              This device has {importable.length} saved{' '}
-              {importable.length === 1 ? 'player' : 'players'}.
-            </span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => void importRoster()}
-            >
-              Import into “{activeGroup.name}”
-            </button>
-          </div>
-        )}
-        {activeGroup && myRequest && (
-          <div className="notice import">
-            <span>
-              {myRequest.kind === 'create' ? (
-                <>Your request to add “{myRequest.name}” is waiting for an editor.</>
-              ) : (
-                <>
-                  Your request to connect to
-                  {myRequest.playerName
-                    ? ` “${myRequest.playerName}”`
-                    : ' your player'}{' '}
-                  is waiting for an editor.
-                </>
-              )}
-            </span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() =>
-                void dismissRequest(myRequest.id).catch((problemValue) =>
-                  setError(message(problemValue)),
-                )
-              }
-            >
-              Cancel request
-            </button>
-          </div>
-        )}
-        {remote && activeGroup && !activeGroup.visitor && !connectedToMe && !myRequest && (
-          <div className="notice import">
-            <span>
-              {myEmail
-                ? `No player is connected to ${myEmail} in this group.`
-                : 'No player is connected to your account yet.'}
-            </span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => setDialog('connect')}
-            >
-              Connect a player
-            </button>
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-
-        {showWorkspace && activeGroup && (
-          <div className="columns">
-            <div className="column">
-              <Roster
+            {showWorkspace && (
+              <Matches
                 players={players}
                 events={events}
                 kFactor={kFactor}
-                tags={activeGroup.tags}
-                sitOutIds={sitOuts}
-                collapsedIds={collapsed}
-                onToggleCollapse={toggleCollapse}
-                onCollapseAll={() =>
-                  setAllCollapsed(
-                    players.length > 0 ? players.map((player) => player.id) : [],
-                  )
-                }
-                onExpandAll={() => setAllCollapsed([])}
-                onOpenFullRoster={() => setFullRoster(true)}
-                assignable={builderMode === 'custom'}
-                assignedTeam={
-                  builderMode === 'custom'
-                    ? (id) => teamOfPlayer(customTeams, id)
-                    : undefined
-                }
-                teamCount={teamCount}
-                onAssignPlayer={placeCustomPlayer}
-                onStartDrag={
-                  builderMode === 'custom'
-                    ? (event, player) => drag.start(event, player.id, player.name)
-                    : undefined
-                }
-                dropActive={
-                  builderMode === 'custom' && drag.target?.kind === 'roster'
-                }
-                suggestions={suggestions}
+                squashed={squashed}
+                remote={server}
                 canEdit={canEdit}
-                onAdd={addPlayers}
-                onUpdate={updatePlayer}
-                onRemove={removePlayer}
-                onToggleSit={toggleSit}
-                onConnectEmail={connectEmail}
-                onDisconnectEmail={disconnectEmail}
-                onOpenProfile={server ? setProfileFor : undefined}
-                connectedIds={myPlayers.map((player) => player.id)}
+                onSave={saveMatch}
+                onDelete={removeMatch}
+                onMove={moveMatch}
+                onKFactor={changeKFactor}
+                onRefresh={refreshMatches}
+                onScan={(file, onProgress, signal) =>
+                  store
+                    ? store.scanRivals(file, onProgress, signal)
+                    : Promise.reject(new Error('Sign in to import screenshots.'))
+                }
               />
-            </div>
-            <div className="column">
-              <Build
-                players={players}
-                tags={activeGroup.tags}
-                sitOutIds={sitOuts}
-                customTeams={customTeams}
-                builderMode={builderMode}
-                onBuilderMode={chooseBuilderMode}
-                onGenerateBalanced={startBalanced}
-                onClearCustom={clearCustomTeams}
-                onAssignPlayer={placeCustomPlayer}
-                dropTarget={builderMode === 'custom' ? drag.target : null}
-                teamCount={teamCount}
-                tolerance={tolerance}
-                onTeamCount={setTeamCount}
-                onTolerance={setTolerance}
-                suggestions={suggestions}
-                benchNote={benchNote}
-                onSitOut={applySitOuts}
-                onSaveRound={saveRound}
-                saved={saved}
-              />
-              <History rounds={rounds} onRemove={removeRound} />
-            </div>
-          </div>
-        )}
-
-        {showWorkspace && (
-          <Matches
-            players={players}
-            events={events}
-            kFactor={kFactor}
-            squashed={squashed}
-            remote={server}
-            canEdit={canEdit}
-            onSave={saveMatch}
-            onDelete={removeMatch}
-            onMove={moveMatch}
-            onKFactor={changeKFactor}
-            onRefresh={refreshMatches}
-            onScan={(file, onProgress, signal) =>
-              store
-                ? store.scanRivals(file, onProgress, signal)
-                : Promise.reject(new Error('Sign in to import screenshots.'))
-            }
-          />
-        )}
+            )}
           </>
         )}
       </main>

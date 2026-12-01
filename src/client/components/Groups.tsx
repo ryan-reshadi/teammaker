@@ -852,9 +852,6 @@ export function JoinPanel({
   )
 }
 
-/** The same shape the server checks before attaching an email to a player. */
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
 /**
  * Joining a public group: the account becomes a viewer at once and may bring
  * its own player (which appears on the roster immediately, at the group
@@ -883,11 +880,11 @@ export function JoinGroupDialog({
 
   const account = accountEmail?.trim() ?? ''
   const typedEmail = email.trim().toLowerCase()
-  const emailReady = Boolean(account) || EMAIL_SHAPE.test(typedEmail)
+  // The server is the authority on the address; the form only needs one typed.
   const ready =
     mode === 'create' &&
     Boolean(name.trim() && username.trim()) &&
-    emailReady
+    Boolean(account || typedEmail)
 
   const joinPath = `/api/groups/${encodeURIComponent(group.id)}/join`
 

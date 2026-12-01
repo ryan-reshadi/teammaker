@@ -54,8 +54,6 @@ export const isGroupVisibility = (value: unknown): value is GroupVisibility =>
  * never a silent link seat.
  */
 export type GroupAccess = {
-  id: string
-  ownerSub: string
   visibility: GroupVisibility
   allowCreateRequests: boolean
   allowRepresentRequests: boolean
@@ -68,14 +66,12 @@ export async function loadGroupAccess(
 ): Promise<GroupAccess | null> {
   const row = await db
     .prepare(
-      `SELECT id, owner_sub, visibility, allow_create_requests,
-              allow_represent_requests, deleted_at
+      `SELECT visibility, allow_create_requests, allow_represent_requests,
+              deleted_at
        FROM groups WHERE id = ?`,
     )
     .bind(groupId)
     .first<{
-      id: string
-      owner_sub: string
       visibility: string
       allow_create_requests: number
       allow_represent_requests: number
@@ -83,8 +79,6 @@ export async function loadGroupAccess(
     }>()
   if (!row) return null
   return {
-    id: row.id,
-    ownerSub: row.owner_sub,
     visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
     allowCreateRequests: row.allow_create_requests !== 0,
     allowRepresentRequests: row.allow_represent_requests !== 0,
@@ -259,65 +253,49 @@ export async function loadGroupDetail(
   if (!row) return null
   const role = roleOverride ?? (row.owner_sub === sub ? 'owner' : row.role)
   if (!isGroupRole(role)) return null
-  // Account emails are personal, so only the owner's share view receives them.
-  const shareEmails = role === 'owner'
-
-  if (visitor)
-    return {
-      id: row.id,
-      name: row.name,
-      role,
-      kFactor: isKFactor(row.k_factor) ? row.k_factor : DEFAULT_K_FACTOR,
-      rev: row.rev,
-      playerCount: row.player_count ?? 0,
-      memberCount: row.member_count ?? 1,
-      updatedAt: row.updated_at,
-      ownerName: cleanText(row.owner_name || '') || 'Owner',
-      tags: await loadTags(db, groupId),
-      members: [],
-      visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
-      allowCreateRequests: row.allow_create_requests !== 0,
-      allowRepresentRequests: row.allow_represent_requests !== 0,
-      visitor: true,
-      averageElo: row.average_elo ?? null,
-    }
-
-  const members = await db
-    .prepare(
-      `SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
-              i.id AS invite_id, i.role AS invite_role,
-              i.created_at AS invite_created_at, i.token AS invite_token,
-              i.revoked_at AS invite_revoked_at
-       FROM group_members m
-       LEFT JOIN group_invites i ON i.id = m.invite_id
-       WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`,
+  // A visitor reads no membership row: names and account emails are
+  // membership data, so the list stays empty while the count does not.
+  const list: GroupMember[] = []
+  if (!visitor) {
+    // Account emails are personal, so only the owner's share view receives them.
+    const shareEmails = role === 'owner'
+    const members = await db
+      .prepare(
+        `SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
+                i.id AS invite_id, i.role AS invite_role,
+                i.created_at AS invite_created_at, i.token AS invite_token,
+                i.revoked_at AS invite_revoked_at
+         FROM group_members m
+         LEFT JOIN group_invites i ON i.id = m.invite_id
+         WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`,
+      )
+      .bind(groupId)
+      .all<MemberRow>()
+    list.push(
+      {
+        id: row.owner_sub,
+        name: cleanText(row.owner_name || '') || 'Owner',
+        ...(shareEmails ? { email: row.owner_email || undefined } : {}),
+        role: 'owner',
+        isYou: row.owner_sub === sub,
+        joinedAt: row.created_at,
+      },
+      ...members.results.map((member): GroupMember => {
+        const invite = inviteRef(member, role === 'owner' ? origin : undefined)
+        return {
+          id: member.user_sub,
+          name: cleanText(member.display_name || '') || 'Member',
+          ...(shareEmails ? { email: member.email || undefined } : {}),
+          role: member.role === 'editor' ? 'editor' : 'viewer',
+          isYou: member.user_sub === sub,
+          joinedAt: member.created_at,
+          // Which link brought someone in is share-menu information: the owner
+          // gets the link; editors see the role and date, viewers neither.
+          ...(role !== 'viewer' && invite ? { joinedVia: invite } : {}),
+        }
+      }),
     )
-    .bind(groupId)
-    .all<MemberRow>()
-  const list: GroupMember[] = [
-    {
-      id: row.owner_sub,
-      name: cleanText(row.owner_name || '') || 'Owner',
-      ...(shareEmails ? { email: row.owner_email || undefined } : {}),
-      role: 'owner',
-      isYou: row.owner_sub === sub,
-      joinedAt: row.created_at,
-    },
-    ...members.results.map((member): GroupMember => {
-      const invite = inviteRef(member, role === 'owner' ? origin : undefined)
-      return {
-        id: member.user_sub,
-        name: cleanText(member.display_name || '') || 'Member',
-        ...(shareEmails ? { email: member.email || undefined } : {}),
-        role: member.role === 'editor' ? 'editor' : 'viewer',
-        isYou: member.user_sub === sub,
-        joinedAt: member.created_at,
-        // Which link brought someone in is share-menu information: the owner
-        // gets the link; editors see the role and date, viewers neither.
-        ...(role !== 'viewer' && invite ? { joinedVia: invite } : {}),
-      }
-    }),
-  ]
+  }
 
   return {
     id: row.id,
@@ -326,7 +304,7 @@ export async function loadGroupDetail(
     kFactor: isKFactor(row.k_factor) ? row.k_factor : DEFAULT_K_FACTOR,
     rev: row.rev,
     playerCount: row.player_count ?? 0,
-    memberCount: list.length,
+    memberCount: visitor ? (row.member_count ?? 1) : list.length,
     updatedAt: row.updated_at,
     ownerName: cleanText(row.owner_name || '') || 'Owner',
     tags: await loadTags(db, groupId),
@@ -334,7 +312,7 @@ export async function loadGroupDetail(
     visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
     allowCreateRequests: row.allow_create_requests !== 0,
     allowRepresentRequests: row.allow_represent_requests !== 0,
-    visitor: false,
+    visitor,
     averageElo: row.average_elo ?? null,
   }
 }

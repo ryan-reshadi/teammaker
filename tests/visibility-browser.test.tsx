@@ -381,6 +381,9 @@ test('joining a public group creates a player at the group average', async () =>
     () => !bodyText().includes('Join group'),
     'the visitor banner to go away',
   )
+  // The account is a member now, so the gallery's read-only header is gone.
+  expect(bodyText()).not.toContain('Back to Explore')
+  expect(bodyText()).toContain('View only')
   const roster = await api(joiner, `/api/groups/${groupId}/players`)
   const body = await jsonOf<{ players: { name: string; elo: number }[] }>(roster)
   expect(body.players.find((player) => player.name === 'Newcomer')?.elo).toBe(600)

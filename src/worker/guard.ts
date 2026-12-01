@@ -4,7 +4,7 @@ import type { MiddlewareHandler } from 'hono'
 import type { GroupRole } from '../shared/types'
 import { appOrigin, type Env } from './auth'
 import { ensureSchema, type Database } from './db'
-import { loadGroupAccess, roleFor } from './groups'
+import { loadGroupAccess, roleFor, type GroupAccess } from './groups'
 
 export type AppContext = {
   Bindings: Env
@@ -19,6 +19,8 @@ export type AppContext = {
     visitor: boolean
     /** No account at all: an anonymous reader of a listed group. */
     anonymous: boolean
+    /** The row this request's guard resolved, for routes that need it again. */
+    access: GroupAccess | null
   }
 }
 
@@ -111,15 +113,12 @@ export function groupGuard(
     const db = c.env.DB
     const groupId = c.req.param('groupId')
     const access = groupId ? await loadGroupAccess(db, groupId) : null
+    const live = access && !access.deleted ? access : null
     // A listed group is readable without a membership row, and without an
     // account at all. A deleted group is never listed.
-    const listed = Boolean(
-      access && !access.deleted && access.visibility !== 'private',
-    )
+    const listed = Boolean(live && live.visibility !== 'private')
     const memberRole =
-      user && groupId && access && !access.deleted
-        ? await roleFor(db, groupId, user.sub)
-        : null
+      user && groupId && live ? await roleFor(db, groupId, user.sub) : null
     const guest =
       !user && groupId && resolveGuest
         ? await resolveGuest(c.req.raw, db, groupId)
@@ -168,6 +167,7 @@ export function groupGuard(
     // holder. Neither owns a membership row.
     c.set('visitor', !memberRole && !guest)
     c.set('anonymous', !user)
+    c.set('access', access)
     await next()
   }
 }
