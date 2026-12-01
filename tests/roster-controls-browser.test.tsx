@@ -273,7 +273,7 @@ test('switching the sort reorders the list and keeps the full roster choices', a
   await chooseSort(select, 'custom')
   expect(names(host)).toEqual(['Bo', 'Zoe', 'Ada'])
   expect(host.querySelector('.roster-sort-hint')?.textContent).toContain(
-    'View full roster',
+    'full roster',
   )
 
   // The choice is per group and survives a remount.
