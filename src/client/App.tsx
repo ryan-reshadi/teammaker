@@ -45,6 +45,7 @@ import { DropDock } from './components/DropDock'
 import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
+import { MePage } from './components/Me'
 import { PlayerProfile } from './components/Profile'
 import { ConnectDialog, RequestsDialog, type ClaimPayload } from './components/Requests'
 import { Roster } from './components/Roster'
@@ -140,6 +141,9 @@ function readProfileRoute(): ProfileRoute | null {
 const profilePath = (route: ProfileRoute) =>
   `/player/${encodeURIComponent(route.groupId)}/${encodeURIComponent(route.playerId)}`
 
+/** The account's own page lives at `/me`, with or without its trailing slash. */
+const readMeRoute = () => /^\/me\/?$/.test(window.location.pathname)
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [groups, setGroups] = useState<GroupSummary[]>([])
@@ -182,6 +186,8 @@ export function App() {
   const [profileRoute, setProfileRoute] = useState<ProfileRoute | null>(
     readProfileRoute,
   )
+  /** The account page at `/me`, opened over the group like a profile. */
+  const [meOpen, setMeOpen] = useState(readMeRoute)
   /** A second exit before the traversal lands must not walk past the roster. */
   const leavingProfile = useRef(false)
   const bannerNode = useRef<HTMLElement | null>(null)
@@ -304,6 +310,7 @@ export function App() {
       const next = readProfileRoute()
       if (next) leavingProfile.current = false
       setProfileRoute(next)
+      setMeOpen(readMeRoute())
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -311,13 +318,13 @@ export function App() {
 
   // The roster stays put behind the full-screen view.
   useEffect(() => {
-    if (!profileRoute) return
+    if (!profileRoute && !meOpen) return
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = previous
     }
-  }, [profileRoute])
+  }, [profileRoute, meOpen])
 
   // A profile link, or Forward into one, opens its group behind it.
   useEffect(() => {
@@ -327,16 +334,17 @@ export function App() {
     setActiveId(profileRoute.groupId)
   }, [profileRoute, activeId, groups])
 
-  // Leaving the view hands focus back to the page it returned to.
-  const hadProfileRoute = useRef(Boolean(profileRoute))
+  // Leaving a full-screen view hands focus back to the page it returned to.
+  const hadFullscreen = useRef(Boolean(profileRoute) || meOpen)
   useEffect(() => {
-    const had = hadProfileRoute.current
-    hadProfileRoute.current = Boolean(profileRoute)
-    if (had && !profileRoute)
+    const had = hadFullscreen.current
+    const open = Boolean(profileRoute) || meOpen
+    hadFullscreen.current = open
+    if (had && !open)
       window.requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('main')?.focus()
       })
-  }, [profileRoute])
+  }, [profileRoute, meOpen])
 
   /** The match log arrives whole: every response carries all three fields. */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
@@ -1106,6 +1114,23 @@ export function App() {
     setProfileRoute(null)
   }, [])
 
+  /** The account page opens from the menu and is shareable at `/me`. */
+  const openMe = useCallback(() => {
+    if (!readMeRoute()) window.history.pushState({ meEntry: true }, '', '/me')
+    setMeOpen(true)
+  }, [])
+
+  const closeMe = useCallback(() => {
+    // Opened from the menu: Back restores the group exactly as it was.
+    if (window.history.state?.meEntry) {
+      window.history.back()
+      return
+    }
+    // Opened from a shared link: there is no app entry behind it.
+    window.history.replaceState({}, '', '/')
+    setMeOpen(false)
+  }, [])
+
   const bench = useMemo(
     () => sitOutCounts(events, rounds, players),
     [events, rounds, players],
@@ -1634,6 +1659,21 @@ export function App() {
           isYou={myPlayerIds.includes(profileRoute.playerId)}
           onClose={closeFullscreen}
           onOpenPlayer={openFullscreenPlayer}
+        />
+      )}
+      {meOpen && session && (
+        <MePage
+          session={session}
+          groups={groups}
+          onClose={closeMe}
+          onOpenGroup={(groupId) => {
+            writeActiveGroupId(groupId)
+            setActiveId(groupId)
+            setGroup(null)
+            setNonce((value) => value + 1)
+            window.history.replaceState({}, '', '/')
+            setMeOpen(false)
+          }}
         />
       )}
     </div>

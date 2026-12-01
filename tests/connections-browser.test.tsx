@@ -1512,3 +1512,36 @@ test('an invite opens read-only to a guest with no account and no player chosen'
   )
   expect(roster.players).toMatchObject([{ name: 'Ada', elo: 500 }])
 })
+
+test('the account page lists the groups the account belongs to', async () => {
+  const { groupId } = await newGroup('Account page group', [
+    { name: 'Ada', skill: 5 },
+  ])
+
+  // `/me` is account-level: it names the groups, with this account's role.
+  await mount('/me', OWNER)
+  await waitForText('Account page group', 'the account page group row')
+  expect(bodyText()).toContain('This page is private to your account.')
+  const row = qa('.me-group').find((entry) =>
+    (entry.textContent ?? '').includes('Account page group'),
+  )
+  expect(row).toBeTruthy()
+  expect(norm(row!.textContent ?? '')).toContain('Owner')
+
+  // A row opens that group over the roster and remembers it for next time.
+  await click(row)
+  await waitFor(
+    () => q('.me-fullscreen') === null,
+    'the account page to close over the roster',
+  )
+  expect(win.localStorage.getItem(ACTIVE_GROUP_KEY)).toBe(groupId)
+
+  // Signed out, the same address asks for a sign-in instead of listing groups.
+  await unmount()
+  await mount('/me', null)
+  await waitForText(
+    'Sign in to see the groups your account belongs to.',
+    'the signed-out account page',
+  )
+  expect(qa('.me-group')).toHaveLength(0)
+})

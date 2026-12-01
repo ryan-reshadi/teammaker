@@ -2957,6 +2957,108 @@ button.generate {
   gap: 14px;
 }
 
+/* ── account page ─────────────────────────────────────── */
+
+.me-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--paper);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.me-page {
+  width: min(760px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0 20px 40px;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+
+.me-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin: 0 -20px;
+  padding: 12px 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.me-topbar-id {
+  display: grid;
+  gap: 1px;
+  margin-left: auto;
+  text-align: right;
+}
+
+.me-topbar-id strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.me-identity {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.me-intro {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.me-groups {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.me-group {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 14px 16px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.me-group:hover,
+.me-group:focus-visible {
+  border-color: var(--accent);
+}
+
+.me-group-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.me-group-meta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.me-signin {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
 /* The way out of the view stays on screen however far it scrolls. */
 .profile-topbar {
   position: sticky;

@@ -153,6 +153,11 @@ incomplete sign-in configuration.
   where **Copy link** copies that address and **Back to roster**, Escape and
   the browser's back button return to the group. A link opened signed out
   asks you to sign in and then reopens it.
+- **Your account page** — `/me` is the account-level page: every group your
+  account belongs to, with your role, roster size, member count and last
+  update, and a row that opens that group. It is private to your account and
+  separate from the roster player profile. Opened signed out, it asks you to
+  sign in and then returns to the page.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced, and each
   card shows the spread under the current size weighting, so an older snapshot
