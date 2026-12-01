@@ -6,6 +6,7 @@
   "include": [
     "tests/optimize-browser.test.tsx",
     "tests/customTeams-browser.test.tsx",
+    "tests/roster-controls-browser.test.tsx",
     "tests/rivals-browser.test.tsx",
     "tests/sharing-browser.test.tsx",
     "tests/connections-browser.test.tsx",

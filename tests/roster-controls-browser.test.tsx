@@ -1,0 +1,287 @@
+import { afterAll, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
+import type { ReactElement } from 'react'
+import type { GroupTag, Player } from '../src/shared/types'
+
+/**
+ * The sidebar roster's find, tag and sort controls in a DOM. The pure helpers
+ * are covered in rosterView.test.ts; this file drives the real component so the
+ * wiring is covered too: what each control changes, what Escape clears, and
+ * what a sort saves without touching the full roster's choices.
+ */
+
+const win = new Window({ url: 'http://roster-controls.test/' })
+Object.assign(
+  globalThis,
+  {
+    window: win,
+    document: win.document,
+    localStorage: win.localStorage,
+    navigator: win.navigator,
+    Node: win.Node,
+    Element: win.Element,
+    HTMLElement: win.HTMLElement,
+    HTMLInputElement: win.HTMLInputElement,
+    HTMLSelectElement: win.HTMLSelectElement,
+    Event: win.Event,
+    MouseEvent: win.MouseEvent,
+    KeyboardEvent: win.KeyboardEvent,
+    SVGElement: win.SVGElement,
+    getComputedStyle: win.getComputedStyle.bind(win),
+    requestAnimationFrame: (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+  } as unknown as Record<string, unknown>,
+)
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true
+
+const React = await import('react')
+const { act } = React
+const { createRoot } = await import('react-dom/client')
+const { Roster } = await import('../src/client/components/Roster')
+
+afterAll(() => {
+  win.close()
+})
+
+const VIEW_KEY = 'teammaker.rosterView.v1'
+
+const player = (id: string, name: string, elo: number, tags: string[] = []): Player => ({
+  id,
+  name,
+  elo,
+  skill: Math.round(elo / 100),
+  tags,
+  createdAt: 0,
+  updatedAt: 0,
+})
+
+const tags: GroupTag[] = [
+  { id: 'tank', label: 'Tank', short: 'Ta', sort: 0 },
+  { id: 'heal', label: 'Healer', short: 'He', sort: 1 },
+]
+
+/** Incoming order is deliberately not rank order, so a sort has to do work. */
+const players: Player[] = [
+  player('b', 'Bo', 500),
+  player('z', 'Zoe', 900, ['tank']),
+  player('a', 'Ada', 700, ['heal']),
+]
+
+const mountRoster = async (groupId: string) => {
+  const node = win.document.createElement('div')
+  win.document.body.append(node)
+  const host = node as unknown as HTMLElement
+  const root = createRoot(host)
+  const element: ReactElement = React.createElement(Roster, {
+    groupId,
+    viewRevision: 0,
+    players,
+    events: [],
+    kFactor: 32,
+    tags,
+    sitOutIds: [],
+    collapsedIds: [],
+    onToggleCollapse: () => {},
+    onCollapseAll: () => {},
+    onExpandAll: () => {},
+    onOpenFullRoster: () => {},
+    suggestions: [],
+    canEdit: true,
+    onAdd: async () => {},
+    onUpdate: async () => {},
+    onRemove: async () => {},
+    onToggleSit: () => {},
+    onConnectEmail: async () => true,
+    onDisconnectEmail: async () => {},
+  })
+  await act(async () => {
+    root.render(element)
+  })
+  return { host, root }
+}
+
+const unmount = async (root: ReturnType<typeof createRoot>, host: HTMLElement) => {
+  await act(async () => {
+    root.unmount()
+  })
+  host.remove()
+}
+
+/** Rendered player names, in the order the rows appear. */
+const names = (host: HTMLElement) =>
+  Array.from(host.querySelectorAll('.player-row .player-name-text')).map(
+    (node) => node.textContent,
+  )
+
+/**
+ * Set a controlled field the way a keystroke does: the prototype setter skips
+ * React's value tracker, so the following event reads as a real change.
+ */
+const setNativeValue = (
+  node: HTMLInputElement | HTMLSelectElement,
+  value: string,
+) => {
+  const proto =
+    node instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(node, value)
+}
+
+const typeInto = async (input: HTMLInputElement, value: string) => {
+  await act(async () => {
+    setNativeValue(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const chooseSort = async (select: HTMLSelectElement, value: string) => {
+  await act(async () => {
+    setNativeValue(select, value)
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+const pressEscape = async (node: HTMLElement) => {
+  await act(async () => {
+    node.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    )
+  })
+}
+
+const click = async (node: Element) => {
+  await act(async () => {
+    ;(node as HTMLElement).click()
+  })
+}
+
+const findButton = (host: HTMLElement, label: string, scope = '') =>
+  Array.from(host.querySelectorAll(`${scope} button`)).find(
+    (button) => button.textContent === label,
+  )
+
+test('the find field narrows the roster and Escape restores it', async () => {
+  win.localStorage.clear()
+  const { host, root } = await mountRoster('filter-query')
+  expect(names(host)).toEqual(['Zoe', 'Ada', 'Bo'])
+
+  const input = host.querySelector(
+    '.roster-filter-input',
+  ) as unknown as HTMLInputElement
+
+  // A name matches in any case, and the count reports the narrowing.
+  await typeInto(input, 'AD')
+  expect(names(host)).toEqual(['Ada'])
+  expect(host.querySelector('.roster-filter-status')?.textContent).toContain(
+    'Showing',
+  )
+  expect(host.querySelector('.roster-filter-status')?.textContent).toContain(
+    'of 3',
+  )
+
+  // A tag label is part of the same haystack.
+  await typeInto(input, 'tank')
+  expect(names(host)).toEqual(['Zoe'])
+
+  // A word nobody carries says so instead of showing an empty list.
+  await typeInto(input, 'nobody')
+  expect(names(host)).toEqual([])
+  expect(host.querySelector('.roster-no-matches')?.textContent).toContain(
+    'No players match',
+  )
+
+  // Escape clears the field, the list and the count in one go.
+  await pressEscape(input)
+  expect(input.value).toBe('')
+  expect(names(host)).toEqual(['Zoe', 'Ada', 'Bo'])
+  expect(host.querySelector('.roster-filter-status')).toBeNull()
+  expect(host.querySelector('.roster-no-matches')).toBeNull()
+
+  await unmount(root, host)
+})
+
+test('tag chips narrow the roster, stack together and clear', async () => {
+  win.localStorage.clear()
+  const { host, root } = await mountRoster('filter-tags')
+  const chips = Array.from(host.querySelectorAll('.roster-filter-chips button'))
+  expect(chips.map((chip) => chip.textContent)).toEqual(['Tank', 'Healer'])
+
+  await click(chips[0]!)
+  expect(chips[0]!.getAttribute('aria-pressed')).toBe('true')
+  expect(names(host)).toEqual(['Zoe'])
+  expect(host.querySelector('.roster-filter-status')?.textContent).toContain(
+    'Showing',
+  )
+
+  // Two tags show both mains, not the intersection of the two.
+  await click(chips[1]!)
+  expect(chips[1]!.getAttribute('aria-pressed')).toBe('true')
+  expect(names(host)).toEqual(['Zoe', 'Ada'])
+
+  const clear = findButton(host, 'Clear filters', '.roster-filter-status')
+  expect(clear).toBeDefined()
+  await click(clear!)
+  expect(names(host)).toEqual(['Zoe', 'Ada', 'Bo'])
+  expect(chips.map((chip) => chip.getAttribute('aria-pressed'))).toEqual([
+    'false',
+    'false',
+  ])
+  expect(host.querySelector('.roster-filter-status')).toBeNull()
+
+  await unmount(root, host)
+})
+
+test('switching the sort reorders the list and keeps the full roster choices', async () => {
+  win.localStorage.clear()
+  // The full roster's grid choices for this group must survive a sidebar sort.
+  win.localStorage.setItem(
+    VIEW_KEY,
+    JSON.stringify({
+      'sort-switch': {
+        fields: ['rank', 'tags'],
+        density: 'compact',
+        sort: 'rank',
+        order: [],
+      },
+    }),
+  )
+  const { host, root } = await mountRoster('sort-switch')
+  const select = host.querySelector(
+    '.roster-sort-select',
+  ) as unknown as HTMLSelectElement
+  expect(select.value).toBe('rank')
+  expect(names(host)).toEqual(['Zoe', 'Ada', 'Bo'])
+
+  await chooseSort(select, 'name')
+  expect(select.value).toBe('name')
+  expect(names(host)).toEqual(['Ada', 'Bo', 'Zoe'])
+
+  // Only sort and order are written; fields and density stay as they were.
+  const stored = JSON.parse(win.localStorage.getItem(VIEW_KEY) ?? '{}')[
+    'sort-switch'
+  ]
+  expect(stored).toMatchObject({
+    fields: ['rank', 'tags'],
+    density: 'compact',
+    sort: 'name',
+  })
+
+  // Custom order says where it is arranged and falls back to roster order.
+  await chooseSort(select, 'custom')
+  expect(names(host)).toEqual(['Bo', 'Zoe', 'Ada'])
+  expect(host.querySelector('.roster-sort-hint')?.textContent).toContain(
+    'View full roster',
+  )
+
+  // The choice is per group and survives a remount.
+  await unmount(root, host)
+  const remount = await mountRoster('sort-switch')
+  const again = remount.host.querySelector(
+    '.roster-sort-select',
+  ) as unknown as HTMLSelectElement
+  expect(again.value).toBe('custom')
+  await unmount(remount.root, remount.host)
+})

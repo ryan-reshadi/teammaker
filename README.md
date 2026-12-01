@@ -641,6 +641,10 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/customTeams-browser.test.tsx` — the real custom-team components in a
   DOM: a saved round records unassigned players on the bench, and the phone drop
   dock offers every team and the bench while highlighting the drop target.
+- `tests/roster-controls-browser.test.tsx` — the real sidebar roster in a DOM:
+  the find field narrowing by name and tag label and clearing on Escape, tag
+  chips stacking and clearing, and a sort reordering the rows while saving only
+  the group's sort and order.
 - `tests/rosterView.test.ts` — full-roster field/density/sort preferences, the
   sidebar's word, tag and sit-out filters, custom-order reconciliation and the
   rank, elo, name and custom orderings.
