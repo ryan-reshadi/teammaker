@@ -4156,22 +4156,39 @@ button.generate {
   overflow-y: auto;
 }
 
+/* Rows are edited in place and nothing is written until the footer's one
+   save, so each row carries its own change: an edited row warms, a saved one
+   sits still. Rows settle in when the dialog opens and a tag is added. */
 .tag-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: grid;
-  gap: 6px;
+  gap: 10px;
 }
 
 .tag-list li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  animation: reveal var(--dur-2) var(--ease-out) backwards;
 }
 
 .tag-list .input {
   flex: 1;
+  transition:
+    border-color var(--dur-1) var(--ease-soft),
+    background-color var(--dur-1) var(--ease-soft);
+}
+
+.tag-list li[data-dirty='true'] .input {
+  border-color: #b7c4ae;
+  background: #fffdf6;
+}
+
+/* Deleting is the row's only control, so it gets the pill's 30px target
+   instead of the 24px icon square the denser lists use. */
+.tag-list .icon-button {
+  width: 30px;
+  height: 30px;
+  font-size: 18px;
 }
 
 .tag-short {
@@ -4182,14 +4199,27 @@ button.generate {
 
 .tag-add {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  padding-top: 8px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 
 .tag-add .input:first-child {
   flex: 1;
+}
+
+/* Adding is the list's own action, so it stays a secondary pill and the
+   footer keeps the dialog's one filled button. */
+.tag-add-button {
+  flex: none;
+  min-height: 40px;
+  padding-inline: 14px;
+}
+
+.tag-dialog-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .join-page {

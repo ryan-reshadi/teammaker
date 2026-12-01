@@ -566,9 +566,18 @@ export function TagsDialog({
   const [short, setShort] = useState('')
   const [drafts, setDrafts] = useState<Record<string, { label: string; short: string }>>({})
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const draftFor = (tag: GroupTag) =>
     drafts[tag.id] ?? { label: tag.label, short: tag.short }
+
+  const isDirty = (tag: GroupTag) => {
+    const draft = drafts[tag.id]
+    return (
+      draft !== undefined &&
+      (draft.label !== tag.label || draft.short !== tag.short)
+    )
+  }
 
   const update = (tag: GroupTag, patch: Partial<{ label: string; short: string }>) =>
     setDrafts((previous) => ({
@@ -580,9 +589,34 @@ export function TagsDialog({
     setError('')
     try {
       await action()
+      return true
     } catch (problemValue) {
       setError(problem(problemValue))
+      return false
     }
+  }
+
+  /*
+   * The editor writes once, not once per tag: every changed row is renamed in
+   * order and the dialog closes only after all of them landed. A label that
+   * was emptied is refused here rather than at the server, so the message
+   * names the row the reader can still see.
+   */
+  const saveAndClose = async () => {
+    const changed = tags.filter(isDirty)
+    if (changed.some((tag) => !draftFor(tag).label.trim())) {
+      setError('Every tag needs a label.')
+      return
+    }
+    setSaving(true)
+    const saved = await run(async () => {
+      for (const tag of changed) {
+        const draft = draftFor(tag)
+        await onRename(tag.id, draft.label.trim(), draft.short.trim())
+      }
+    })
+    setSaving(false)
+    if (saved) onClose()
   }
 
   return (
@@ -592,10 +626,11 @@ export function TagsDialog({
         <p className="hint">
           Tags belong to this group. The team builder prefers splits that spread
           tags every team can have; deleting a tag removes it from its players.
+          Renames are saved together when you close.
         </p>
         <ul className="tag-list">
           {tags.map((tag) => (
-            <li key={tag.id}>
+            <li key={tag.id} data-dirty={isDirty(tag)}>
               <input
                 className="input"
                 maxLength={24}
@@ -610,23 +645,6 @@ export function TagsDialog({
                 value={draftFor(tag).short}
                 onChange={(event) => update(tag, { short: event.target.value })}
               />
-              <button
-                type="button"
-                className="quiet"
-                disabled={!draftFor(tag).label.trim()}
-                onClick={() =>
-                  void run(async () => {
-                    await onRename(tag.id, draftFor(tag).label.trim(), draftFor(tag).short.trim())
-                    setDrafts((previous) => {
-                      const next = { ...previous }
-                      delete next[tag.id]
-                      return next
-                    })
-                  })
-                }
-              >
-                Save
-              </button>
               <button
                 type="button"
                 className="icon-button"
@@ -670,14 +688,23 @@ export function TagsDialog({
             value={short}
             onChange={(event) => setShort(event.target.value)}
           />
-          <button className="primary" disabled={!label.trim()}>
+          <button
+            className="tool-button tool-button--solid tag-add-button"
+            disabled={!label.trim()}
+          >
             Add tag
           </button>
         </form>
         {error && <p role="alert" className="error">{error}</p>}
-        <div className="dialog-actions">
-          <button type="button" className="quiet" onClick={onClose}>
-            Done
+        <div className="dialog-actions tag-dialog-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={saving}
+            aria-busy={saving || undefined}
+            onClick={() => void saveAndClose()}
+          >
+            Save &amp; close
           </button>
         </div>
       </div>
