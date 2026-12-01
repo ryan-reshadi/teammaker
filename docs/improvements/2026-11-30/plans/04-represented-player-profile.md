@@ -1,6 +1,6 @@
 # Represented-player profile at `/me`
 
-**Status:** proposed · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
+**Status:** shipped in `10ff1a3` · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
 
 ## Problem
 
@@ -112,8 +112,9 @@ you represent across groups, or which public groups you are part of.
     row for the same player returns one;
   - signed out → 401;
   - tags are filtered to the group's current tag list.
-- `tests/me-profile-browser.test.tsx` (new) — the page opens from the header,
-  shows the row, follows the link to the player profile, and Back returns.
+- The browser journeys live in `tests/visibility-browser.test.tsx` alongside
+  the gallery and join flows: the page opens from the header, shows the row,
+  opens its group, and a signed-out `/me` asks for a sign-in.
 
 ## Risks and rollback
 
@@ -131,7 +132,8 @@ you represent across groups, or which public groups you are part of.
 
 ## Verification
 
-- `bun test tests/me-profile.test.ts` and the browser suite.
+- `bun test tests/me-profile.test.ts` and
+  `bun test tests/visibility-browser.test.tsx`.
 - `bun run typecheck`, then `bun test`.
 - Manual: sign in as an account with an approved claim in a public group and
   one in a private group; `/me` shows only the public row, and opening it lands

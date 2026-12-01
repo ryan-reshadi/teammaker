@@ -1,6 +1,6 @@
 # Visibility model and read access
 
-**Status:** proposed · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
+**Status:** shipped in `0adf4d6` · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
 
 ## Problem
 
@@ -15,10 +15,10 @@ look and build" or "anyone may look and join", and no record of that choice.
   (`groups.visibility`, default `private`).
 - Private keeps every current behaviour, including the 404 for non-members and
   the invite-link guest seat.
-- Transparent and public groups are readable by any signed-in account:
-  `GET /api/groups/:id`, `/players`, `/matches`, `/rev`, `/settings`,
-  `/player-requests` (own rows only) and `/players/:pid/profile` answer without
-  a `group_members` row. Every read the roster, solver and profile views need
+- Transparent and public groups are readable by any signed-in account **and by
+  a signed-out visitor** (decided while building): `GET /api/groups/:id`,
+  `/players`, `/matches`, `/rev`, `/settings`, `/player-requests` (own rows
+  only) and `/players/:pid/profile` answer without a `group_members` row. Every read the roster, solver and profile views need
   works; every write still answers 403.
 - A non-member reader is marked in the response (`visitor: true`) and never
   appears in the member list, `memberCount`, or the share panel. The member

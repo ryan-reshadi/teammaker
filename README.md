@@ -2,9 +2,9 @@
 
 Balanced teams from an elo-rated roster — now a shared team tracker. Each
 **group** is one roster with its own elo history and its own skill tags: make
-one per game or friend circle, invite people with a link, and choose who can
-edit. Editors record matches and change ratings; viewers read everything and
-build teams on their own device. Who is sitting out, the teams you generate and
+one per game or friend circle, invite people with a link, or list it in the
+public gallery, and choose who can edit. Editors record matches and change
+ratings; viewers read everything and build teams on their own device. Who is sitting out, the teams you generate and
 the custom teams you build never leave your browser.
 
 A single-page React app served by a Hono Worker on Freebuff Sites, with a D1
@@ -33,6 +33,20 @@ incomplete sign-in configuration.
   Each group has its own players, elos, match log, K and tags. Groups you own
   and groups shared with you appear in one list; the chip beside the switcher
   says whether you are the owner, can edit, or are view-only.
+- **Visibility** — the owner sets who can see a group. **Public** groups are
+  listed in Explore and anyone can join them; **Open to view** groups are
+  listed, readable and usable for building, but joining needs an invite; the
+  two owner switches decide whether visitors may ask for a new player, an
+  existing one, or neither (invite links only). **Private** groups are
+  reachable only through an invite link. Existing groups stay private, and an
+  owner can change the level at any time in **Group settings**.
+- **Gallery** — **Explore** lists every public and open group, newest activity
+  first, with the owner, player and member counts and tag labels. The search
+  box matches group names, owner names, tag labels and player names. No account
+  is needed to browse or to open a listed group: the roster, profiles, balanced
+  and custom builders and profiles all work read-only, and every edit stays
+  refused. A public group offers **Join group**; an open one offers a player
+  request when its owner allows it.
 - **Sharing** — the owner opens **Share** and creates a viewer or editor invite
   link. Anyone signed in who opens the link joins with that role; a visitor
   without an account can **Continue as guest** instead, which opens the group
@@ -153,11 +167,14 @@ incomplete sign-in configuration.
   where **Copy link** copies that address and **Back to roster**, Escape and
   the browser's back button return to the group. A link opened signed out
   asks you to sign in and then reopens it.
-- **Your account page** — `/me` is the account-level page: every group your
-  account belongs to, with your role, roster size, member count and last
-  update, and a row that opens that group. It is private to your account and
-  separate from the roster player profile. Opened signed out, it asks you to
-  sign in and then returns to the page.
+- **Your players** — **Your profile** in the account menu opens `/me`, which
+  lists every public or open group where an approved claim still connects your
+  account to a live player, naming that player and their username, elo and
+  tags. Each row opens its group. Private groups, pending claims and a
+  disconnected email stay off the page; groups you own or edit without holding
+  a player are not listed. It is private to your account and separate from the
+  roster player profile. Opened signed out, it asks you to sign in and then
+  returns to the page.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced, and each
   card shows the spread under the current size weighting, so an older snapshot
@@ -184,6 +201,15 @@ incomplete sign-in configuration.
 | Rename group, change K | yes | yes | — |
 | Invite links, member roles, remove members, delete group | yes | — | — |
 | Sit-outs, generated and custom teams, saved rounds (this device) | yes | yes | yes |
+
+Public joining is a viewer seat: a signed-in visitor joins a public group with
+one click and may add their own player (at the rounded average of the live
+roster, 500 when it is empty) with no approval, because it is a new record. A
+claim on an *existing* player is still a request an owner or editor applies, so
+nobody can take over someone else's history. A visitor to an open group files
+a request only when the owner left that kind of request on; filing it grants
+the viewer seat at once. A non-member never receives the member list or account
+emails, and every write answers 403.
 
 Which invite link a member or a request came through is share-menu information:
 the owner is handed the link again, an editor sees which role and when, and a viewer never does. The server is the authority. Every `/api/groups/:id/*` route resolves membership
@@ -357,8 +383,9 @@ any more.
 
 ```sql
 groups(id TEXT PRIMARY KEY, owner_sub TEXT, owner_name TEXT, name TEXT,
-       k_factor INTEGER, rev INTEGER, created_at INTEGER, updated_at INTEGER,
-       deleted_at INTEGER)
+       k_factor INTEGER, visibility TEXT, allow_create_requests INTEGER,
+       allow_represent_requests INTEGER,
+       rev INTEGER, created_at INTEGER, updated_at INTEGER, deleted_at INTEGER)
 
 group_members(group_id TEXT, user_sub TEXT, role TEXT, display_name TEXT,
               email TEXT, invite_id TEXT, created_at INTEGER, updated_at INTEGER,
@@ -454,6 +481,11 @@ the invite cookie and refuses every write.
 | Sharing | — | invite links with owner/editor/viewer |
 | Survives reload | yes, on this browser | yes, on any device |
 
+A **listed group** is a fourth way in: a public or open group answers its read
+routes for any signed-in account or signed-out visitor, with the same read-only
+contract as a guest seat. Opening one from Explore never writes the device's
+active group, and a group that stops being listed returns the tab to Explore.
+
 **Continue as guest** on an invite is a third mode: no account, no membership,
 no player chosen. The invite token rides in an HttpOnly, `SameSite=Lax` cookie
 and the group's read routes answer exactly as they would for a viewer — the
@@ -504,10 +536,13 @@ accounts, the same menu lists them so one can be chosen again.
 | POST | `/api/accounts/switch` | form `{ sub }`; signs in a remembered account, same-origin, 30/min |
 | POST | `/api/accounts/forget` | form `{ sub }`; removes a remembered account |
 | GET | `/api/health` | liveness and schema state |
+| GET | `/api/gallery` | public and open groups, `?q=` and `?offset=`; no account needed, 60/min |
+| GET | `/api/me/profile` | the public/open groups where your approved claim holds a player |
 | GET | `/api/groups` | groups you own or belong to, with your role |
-| POST | `/api/groups` | `{ name }`; 25 owned groups per account |
+| POST | `/api/groups` | `{ name, visibility? }`; 25 owned groups per account |
 | GET | `/api/groups/:id` | group, tags, members and your role; members carry the link they joined through for owners and editors |
-| PATCH | `/api/groups/:id` | `{ name?, kFactor? }`; editor |
+| PATCH | `/api/groups/:id` | `{ name?, kFactor?, visibility?, allowCreateRequests?, allowRepresentRequests? }`; name and K by an editor, visibility and the switches by the owner |
+| POST | `/api/groups/:id/join` | `{ player?, claim?, note?, email? }`; a public group's one-click viewer join, optionally with a new player or a claim |
 | DELETE | `/api/groups/:id` | archives the group; owner |
 | GET | `/api/groups/:id/rev` | revision for the live poll |
 | GET | `/api/groups/:id/players` | oldest first |
@@ -525,7 +560,7 @@ accounts, the same menu lists them so one can be chosen again.
 | PATCH/DELETE | `/api/groups/:id/tags/:tagId` | rename/reorder, or delete and strip |
 | POST/GET | `/api/groups/:id/invites` | owner creates `{ role }` → link; lists active links with their `url` for the owner |
 | DELETE | `/api/groups/:id/invites/:inviteId` | revoke; owner |
-| GET | `/api/groups/:id/members` | people with access |
+| GET | `/api/groups/:id/members` | people with access; members only |
 | PATCH/DELETE | `/api/groups/:id/members/:userId` | role or removal; owner |
 | GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own, plus the players their approved claim holds; each claim names the invite link it arrived with |
 | POST | `/api/groups/:id/player-requests` | `{ claim, note? }`; any member, viewers included |
@@ -538,14 +573,32 @@ accounts, the same menu lists them so one can be chosen again.
 | POST | `/api/invites/:token/guest` | read-only guest seat: sets an HttpOnly cookie so the link's group answers reads without an account |
 | GET | `/api/groups/:id/rounds` | legacy snapshots for one-time import |
 
-Data routes answer 401 when signed out, 404 for a group you cannot see, 403 for
+Data routes answer 401 when signed out (unless the group is listed or the
+visitor holds an invite seat), 404 for a private group you cannot see, 403 for
 a write your role does not allow (or a foreign origin), 400 for invalid input,
 413 above 64 KB and 503 when no database is bound.
 
 ## Tests
 
-`bun test` runs these suites (275 tests):
+`bun test` runs these suites (306 tests):
 
+- `tests/visibility.test.ts` — the visibility levels and read access: private
+  stays 401/404, public and open answer signed in and signed out with no member
+  list or emails, visitors cannot write, only the owner changes visibility,
+  public joining (including a player at the group average and the empty-roster
+  500), a pending existing-player claim, the transparent request switches and
+  the membership an approval materialises.
+- `tests/gallery.test.ts` — only live public and open groups are listed, search
+  covers names, owners, tags and players with literal `%`/`_`, paging is stable,
+  the payload carries nothing sensitive, and the endpoint is open and
+  rate-limited.
+- `tests/me-profile.test.ts` — approved claims appear with their player, while
+  pending, dismissed, disconnected, archived, private and other accounts do
+  not; duplicate approved rows collapse and tags follow the group's own list.
+- `tests/visibility-browser.test.tsx` — the real app: browsing Explore signed
+  out, opening a card read-only, joining a public group with a created player
+  at the average, a transparent group with requests off, and `/me` opening its
+  group.
 - `tests/groups.test.ts` — group CRUD, invite join/preview/revoke and copying an
   active link again (owner only), the invite link a request and a member came
   through, viewer refusal on every mutating route, player-claim requests (create and link, approval,

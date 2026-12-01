@@ -1,6 +1,6 @@
 # Public joining and representation requests
 
-**Status:** proposed · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
+**Status:** shipped in `8e9fce9` · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
 
 ## Problem
 

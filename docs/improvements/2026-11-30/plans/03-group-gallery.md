@@ -1,6 +1,6 @@
 # Group gallery at `/explore`
 
-**Status:** proposed · **Severity:** S2 · **Confidence:** confirmed · **Effort:** M
+**Status:** shipped in `aa310cb` · **Severity:** S2 · **Confidence:** confirmed · **Effort:** M
 
 ## Problem
 

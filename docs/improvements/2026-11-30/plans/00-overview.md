@@ -1,6 +1,6 @@
 # Group visibility, gallery and user profiles — overview
 
-**Status:** proposed · **Decided by the user:** 2026-11-30
+**Status:** shipped · **Decided by the user:** 2026-11-30 · **Implemented:** 2026-12-01
 
 This is one feature set in four plans. Read this page first; each plan carries
 its own problem, approach, changes, risks and verification.
@@ -27,7 +27,7 @@ reachable only through a link. Decided by the user on 2026-11-30.
 | Reads roster, tags, log, profiles, live rev | yes | yes | no |
 | Uses balanced, custom and optimize builders | yes (client-side) | yes (client-side) | n/a |
 | Joins from the group page | yes, one click, as viewer | no | no |
-| Creates their own player on joining | yes, immediately, with chosen elo and tags | no | no |
+| Creates their own player | yes, immediately, at the rounded average elo (500 when empty) | only as a request | no |
 | Files "connect me to a player" request | an existing player still needs editor approval | yes when the owner toggle is on; the request grants viewer access | only after an invite link is accepted; toggle applies |
 | Edits roster, tags, matches, K | owner/editor only | owner/editor only | owner/editor only |
 | Sees member list and account emails | members only | members only | members only |
@@ -51,13 +51,20 @@ reachable only through a link. Decided by the user on 2026-11-30.
 4. **The profile is represented players only.** Signed in, at `/me`, listing
    the public and transparent groups where an approved claim holds a live
    player, plus which player. No owned-group list, no public URL.
+5. **Two switches on a transparent group.** Owner decides separately whether
+   visitors may request a new player and whether they may claim an existing
+   one; both off leaves invite links as the only way in. A public group always
+   allows both.
+6. **A public self-created player uses the average.** Name, a required
+   username and tags, at the rounded average of the group's live players (500
+   when the roster is empty); editors still control the roster afterwards.
 
 ## Assumptions worth checking before implementation
 
-- **Explore is browsable signed out; opening a group needs an account.** The
-  gallery route is unauthenticated (names, counts, tags only, rate-limited), so
-  the feature can be discovered. Opening a card calls the group route, which
-  still answers 401 when signed out. Keeps one rule for who may read a roster.
+- **Explore is browsable signed out; so is every listed group.** The gallery
+  route is unauthenticated (names, counts, tags only, rate-limited), and a
+  public or transparent group answers its reads for an anonymous visitor, as
+  decided while building. Private groups still need a session or a guest seat.
 - **Private means no existence leak.** A non-member of a private group still
   gets 404 from `/api/groups/:id`, exactly as today, whether or not a link
   exists.
