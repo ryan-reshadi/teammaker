@@ -30,6 +30,7 @@ export function PlayerClaimForm({
   submitLabel,
   busy,
   onSubmit,
+  allowCreate = true,
 }: {
   players: InvitePlayer[]
   /** The signed-in account's email; when empty the visitor types one. */
@@ -37,9 +38,11 @@ export function PlayerClaimForm({
   submitLabel: string
   busy: boolean
   onSubmit: (payload: ClaimPayload) => void
+  /** Joining a public group creates its player in a separate step. */
+  allowCreate?: boolean
 }) {
   const [mode, setMode] = useState<'link' | 'create'>(
-    players.length > 0 ? 'link' : 'create',
+    allowCreate && players.length === 0 ? 'create' : 'link',
   )
   const [playerId, setPlayerId] = useState('')
   const [name, setName] = useState('')
@@ -89,15 +92,17 @@ export function PlayerClaimForm({
             I'm already on the roster
           </label>
         )}
-        <label className="claim-mode">
-          <input
-            type="radio"
-            name="claim-mode"
-            checked={mode === 'create'}
-            onChange={() => setMode('create')}
-          />
-          I'm new here
-        </label>
+        {allowCreate && (
+          <label className="claim-mode">
+            <input
+              type="radio"
+              name="claim-mode"
+              checked={mode === 'create'}
+              onChange={() => setMode('create')}
+            />
+            I'm new here
+          </label>
+        )}
       </div>
 
       {mode === 'link' ? (

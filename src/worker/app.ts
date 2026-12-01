@@ -62,11 +62,13 @@ import {
   isGroupRole,
   isGroupVisibility,
   listGroups,
+  loadGroupAccess,
   loadGroupDetail,
   loadTags,
   newInviteToken,
   readEmail,
   readGroupName,
+  viewerMemberStatement,
   readNote,
   readTagLabel,
   readTagShort,
@@ -81,6 +83,16 @@ import {
   type Authenticate,
   type GuestResolver,
 } from './guard'
+import {
+  ROSTER_LIMIT,
+  playerStatements,
+  type Draft,
+  readDrafts,
+  readName,
+  readSkill,
+  readTags,
+  readUsername,
+} from './players'
 import { foldProfileBaselines, loadPlayerProfile } from './profiles'
 import { DEV_SECURITY_HEADERS, SECURITY_HEADERS } from '../shared/security'
 import { cleanText } from '../shared/text'
@@ -95,8 +107,6 @@ import {
   sameAccounts,
 } from './session'
 
-const ROSTER_LIMIT = 200
-const MAX_BATCH = 50
 const MAX_LABEL = 60
 const MAX_REASON = 80
 /** Events a squash removes from the front and keeps at the back. */
@@ -106,44 +116,10 @@ const MATCH_ERROR =
 /** The refusal shared by every route that would append to a full log. */
 const LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`
 
-const readName = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null
-  const name = cleanText(value.trim())
-  return name.length >= 1 && name.length <= 40 ? name : null
-}
-
-const MAX_USERNAME = 32
-
-/** An optional handle: empty clears it, absent leaves it as it is. */
-const readUsername = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null
-  const username = cleanText(value.trim())
-  return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username)
-    ? username
-    : null
-}
-
-const readSkill = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10
-    ? value
-    : null
-
 const readElo = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 1000
     ? value
     : null
-
-/** Absent tags mean none; unknown ids are rejected rather than dropped. */
-const readTags = (
-  value: unknown,
-  allowed: readonly string[],
-): string[] | null => {
-  if (value === undefined) return []
-  if (!Array.isArray(value) || value.length > MAX_TAGS) return null
-  for (const item of value)
-    if (typeof item !== 'string' || !allowed.includes(item)) return null
-  return normalizeTags(value, allowed)
-}
 
 const readRole = (value: unknown): 'editor' | 'viewer' | null =>
   value === 'editor' || value === 'viewer' ? value : null
@@ -228,36 +204,6 @@ function readClaimDraft(
           : 'Enter the email to connect before sending the request.',
     }
   return { draft: { claim, note, email }, error: '' }
-}
-
-type Draft = { name: string; username: string; skill: number; tags: string[] }
-
-function readDrafts(body: unknown, allowedTags: readonly string[]): Draft[] | null {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
-  const record = body as Record<string, unknown>
-  const list = 'players' in record ? record.players : [record]
-  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BATCH)
-    return null
-  const drafts: Draft[] = []
-  for (const item of list) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
-    const entry = item as Record<string, unknown>
-    if (
-      Object.keys(entry).some(
-        (key) =>
-          key !== 'name' && key !== 'username' && key !== 'skill' && key !== 'tags',
-      )
-    )
-      return null
-    const name = readName(entry.name)
-    const username =
-      entry.username === undefined ? '' : readUsername(entry.username)
-    const skill = readSkill(entry.skill)
-    const tags = readTags(entry.tags, allowedTags)
-    if (!name || username === null || skill === null || !tags) return null
-    drafts.push({ name, username, skill, tags })
-  }
-  return drafts
 }
 
 function readMatchInput(value: unknown): MatchInput | null {
@@ -1899,6 +1845,175 @@ export function createApp(
     })
   })
 
+  /**
+   * Joining a public group: one click grants a viewer seat, and the same call
+   * may attach the joiner's own player (at the group average, no approval) or
+   * file a claim on an existing one (which still waits for an editor).
+   */
+  app.post('/api/groups/:groupId/join', async (c) => {
+    if (c.get('anonymous'))
+      return c.json({ error: 'Sign in to join a group.' }, 401)
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const user = c.get('user')
+    if (!c.get('visitor')) {
+      const detail = await loadGroupDetail(db, groupId, user.sub)
+      return c.json({ group: detail, role: c.get('role'), joined: false })
+    }
+    const access = await loadGroupAccess(db, groupId)
+    if (!access || access.deleted)
+      return c.json({ error: 'Group not found.' }, 404)
+    if (access.visibility !== 'public')
+      return c.json(
+        { error: 'This group is open to view, not to join.' },
+        403,
+      )
+
+    const body: unknown = await c.req.json().catch(() => null)
+    const record =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : null
+    if (!record) return c.json({ error: 'Nothing to join with.' }, 400)
+    if (
+      Object.keys(record).some(
+        (key) => !['player', 'claim', 'note', 'email'].includes(key),
+      ) ||
+      (record.player !== undefined && record.claim !== undefined)
+    )
+      return c.json({ error: 'Choose one way to join.' }, 400)
+
+    const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
+    const accountEmail =
+      typeof user.email === 'string' && user.email.trim() ? user.email : null
+    const email = accountEmail ? readEmail(accountEmail) : readEmail(record.email)
+    if (!email)
+      return c.json(
+        {
+          error: accountEmail
+            ? 'Your account email cannot be used for this join.'
+            : 'Enter the email to connect before joining.',
+        },
+        400,
+      )
+
+    let draft: Draft | null = null
+    if (record.player !== undefined) {
+      const entry = record.player
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+        return c.json({ error: 'That player could not be read.' }, 400)
+      const player = entry as Record<string, unknown>
+      if (
+        Object.keys(player).some(
+          (key) => key !== 'name' && key !== 'username' && key !== 'tags',
+        )
+      )
+        return c.json({ error: 'That player could not be read.' }, 400)
+      const name = readName(player.name)
+      const username = readUsername(player.username)
+      const tags = readTags(player.tags, allowed)
+      if (!name || !username || !tags)
+        return c.json(
+          {
+            error:
+              'Your player needs a display name, a username and known tags.',
+          },
+          400,
+        )
+      draft = { name, username, skill: 5, tags }
+    }
+
+    let claim: ClaimDraft | null = null
+    if (record.claim !== undefined) {
+      const parsed = readClaimDraft(
+        { claim: record.claim, note: record.note, email: record.email },
+        user,
+      )
+      if (!parsed.draft) return c.json({ error: parsed.error }, 400)
+      claim = parsed.draft
+    }
+
+    const members = await db
+      .prepare('SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?')
+      .bind(groupId)
+      .first<{ total: number }>()
+    if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+      return c.json({ error: 'That group is full.' }, 400)
+
+    const now = Date.now()
+    const statements: Statement[] = [
+      viewerMemberStatement(db, groupId, user, now),
+    ]
+    let player: Player | null = null
+    let requestId: string | null = null
+
+    if (draft) {
+      const average = await db
+        .prepare(
+          'SELECT AVG(elo) AS average FROM players WHERE group_id = ? AND deleted_at IS NULL',
+        )
+        .bind(groupId)
+        .first<{ average: number | null }>()
+      // The group's average at the time of joining; an empty roster seeds 500.
+      const seed =
+        average?.average == null ? 500 : Math.round(average.average)
+      const built = playerStatements(
+        db,
+        groupId,
+        user.sub,
+        [draft],
+        now,
+        () => seed,
+      )
+      player = built.players[0]!
+      statements.push(...built.statements)
+      statements.push(
+        linkEmailStatement(db, groupId, player.id, email, user.sub, now),
+        // An approved create claim is the same record an editor-made connection
+        // leaves, so "You" and the represented-player page read it unchanged.
+        db
+          .prepare(
+            `INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, decided_by_sub, decided_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'create', NULL, ?, ?, '', NULL, 'approved', ?, ?, ?, ?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            groupId,
+            user.sub,
+            cleanText(user.name ?? ''),
+            email,
+            player.name,
+            player.username ?? '',
+            user.sub,
+            now,
+            now,
+            now,
+          ),
+      )
+    } else if (claim) {
+      const filed = await filePlayerRequest(db, groupId, user, claim, now, null)
+      if (!filed.ok) return c.json({ error: filed.error }, filed.status)
+      if (filed.request) {
+        requestId = filed.request.id
+        statements.push(filed.request.statement)
+      }
+    }
+
+    statements.push(bumpRev(db, groupId, now))
+    await db.batch(statements)
+    const detail = await loadGroupDetail(db, groupId, user.sub)
+    return c.json(
+      {
+        group: detail,
+        role: 'viewer',
+        joined: true,
+        player,
+        request: requestId ? { id: requestId } : null,
+      },
+      201,
+    )
+  })
+
   // ---- player connections -------------------------------------------------
 
   /**
@@ -1971,6 +2086,26 @@ export function createApp(
     if (!parsed.draft) return c.json({ error: parsed.error }, 400)
     const db = c.get('db')
     const groupId = c.get('groupId')
+    // A non-member of a transparent group may ask for a player when the owner
+    // left that kind of request on. Filing it also grants a viewer seat, so the
+    // group and its request are visible to the person who asked.
+    const visitor = c.get('visitor')
+    if (visitor) {
+      const access = await loadGroupAccess(db, groupId)
+      if (!access || access.deleted)
+        return c.json({ error: 'Group not found.' }, 404)
+      if (access.visibility !== 'transparent')
+        return c.json({ error: 'Join this group to ask for a player.' }, 403)
+      const allowed =
+        parsed.draft.claim.kind === 'create'
+          ? access.allowCreateRequests
+          : access.allowRepresentRequests
+      if (!allowed)
+        return c.json(
+          { error: 'This group is not accepting player requests.' },
+          403,
+        )
+    }
     const now = Date.now()
     const filed = await filePlayerRequest(
       db,
@@ -1981,9 +2116,23 @@ export function createApp(
       null,
     )
     if (!filed.ok) return c.json({ error: filed.error }, filed.status)
-    if (!filed.request) return c.json({ request: null })
-    await db.batch([filed.request.statement, bumpRev(db, groupId, now)])
-    return c.json({ request: { id: filed.request.id } }, 201)
+    const membership = visitor
+      ? viewerMemberStatement(db, groupId, c.get('user'), now)
+      : null
+    if (!filed.request) {
+      if (!membership) return c.json({ request: null })
+      await db.batch([membership, bumpRev(db, groupId, now)])
+      return c.json({ request: null, role: 'viewer' }, 201)
+    }
+    await db.batch([
+      ...(membership ? [membership] : []),
+      filed.request.statement,
+      bumpRev(db, groupId, now),
+    ])
+    return c.json(
+      { request: { id: filed.request.id }, role: visitor ? 'viewer' : c.get('role') },
+      201,
+    )
   })
 
   app.post('/api/groups/:groupId/player-requests/:requestId/approve', async (c) => {
@@ -2029,7 +2178,18 @@ export function createApp(
         .run()
       return c.json({ error: applied.error }, applied.status)
     }
-    await db.batch([...applied.statements, bumpRev(db, groupId, now)])
+    await db.batch([
+      // An approval always materialises viewer access, even if the request was
+      // filed before joining existed or the membership was removed since.
+      viewerMemberStatement(
+        db,
+        groupId,
+        { sub: row.requester_sub, name: row.requester_name, email: row.email },
+        now,
+      ),
+      ...applied.statements,
+      bumpRev(db, groupId, now),
+    ])
     return c.json({ ok: true, playerId: applied.playerId })
   })
 
@@ -2151,39 +2311,14 @@ export function createApp(
       .first<{ total: number }>()
     if ((existing?.total ?? 0) + drafts.length > ROSTER_LIMIT)
       return c.json({ error: 'A roster holds up to 200 players.' }, 400)
-    const createdAt = Date.now()
-    const players: Player[] = drafts.map((draft, index) => ({
-      id: crypto.randomUUID(),
-      name: draft.name,
-      username: draft.username,
-      skill: draft.skill,
-      elo: clampElo(draft.skill * 100),
-      tags: draft.tags,
-      createdAt: createdAt + index,
-      updatedAt: createdAt + index,
-    }))
-    await db.batch([
-      ...players.map((player) =>
-        db
-          .prepare(
-            'INSERT INTO players (id, owner_sub, group_id, name, username, skill, elo, base_elo, tags, sitting_out, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)',
-          )
-          .bind(
-            player.id,
-            c.get('user').sub,
-            groupId,
-            player.name,
-            player.username ?? '',
-            player.skill,
-            player.elo,
-            player.elo,
-            JSON.stringify(player.tags),
-            player.createdAt,
-            player.updatedAt,
-          ),
-      ),
-      bumpRev(db, groupId),
-    ])
+    const { players, statements } = playerStatements(
+      db,
+      groupId,
+      c.get('user').sub,
+      drafts,
+      Date.now(),
+    )
+    await db.batch([...statements, bumpRev(db, groupId)])
     return c.json({ players }, 201)
   })
 

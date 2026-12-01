@@ -283,3 +283,242 @@ test('a deleted group is gone whatever its visibility', async () => {
   expect((await call(base(id), 'gone-stranger')).status).toBe(404)
   expect((await call(base(id))).status).toBe(401)
 })
+
+type JoinBody = {
+  role: string
+  joined: boolean
+  group: Detail
+  player: { id: string; name: string; elo: number; tags: string[] } | null
+  request: { id: string } | null
+}
+
+async function addPlayers(
+  id: string,
+  user: string,
+  players: { name: string; skill: number; tags?: string[] }[],
+) {
+  const response = await call(base(id, '/players'), user, 'POST', { players })
+  expect(response.status).toBe(201)
+  return ((await response.json()) as { players: { id: string; name: string }[] })
+    .players
+}
+
+test('joining a public group is immediate and the player starts at the average', async () => {
+  const id = await createGroup('join-owner', { visibility: 'public' })
+  const seeded = await addPlayers(id, 'join-owner', [
+    { name: 'Low', skill: 4 },
+    { name: 'High', skill: 8 },
+  ])
+
+  // No player: a viewer seat, and nothing else changes.
+  const plain = await call(base(id, '/join'), 'join-bob', 'POST', {}, 'bob@example.test')
+  expect(plain.status).toBe(201)
+  const plainBody = (await plain.json()) as JoinBody
+  expect(plainBody.role).toBe('viewer')
+  expect(plainBody.joined).toBe(true)
+  expect(plainBody.player).toBeNull()
+  expect(plainBody.group.visitor).toBe(false)
+  const bob = await detailOf(await call(base(id), 'join-bob'))
+  expect(bob.visitor).toBe(false)
+  expect(bob.role).toBe('viewer')
+
+  // A member viewer reads the roster but still cannot write.
+  expect((await call(base(id, '/players'), 'join-bob')).status).toBe(200)
+  expect(
+    (
+      await call(base(id, '/players'), 'join-bob', 'POST', {
+        players: [{ name: 'Sneaky', skill: 5 }],
+      })
+    ).status,
+  ).toBe(403)
+
+  // A self-created player joins at (4 + 8) / 2 * 100 = 600 elo.
+  const created = await call(
+    base(id, '/join'),
+    'join-cara',
+    'POST',
+    { player: { name: 'Cara', username: 'cara', tags: [] } },
+    'cara@example.test',
+  )
+  expect(created.status).toBe(201)
+  const body = (await created.json()) as JoinBody
+  expect(body.player?.elo).toBe(600)
+  expect(body.group.averageElo).toBe(600)
+
+  const roster = (await (
+    await call(base(id, '/players'), 'join-owner')
+  ).json()) as { players: { id: string; name: string; elo: number }[] }
+  expect(roster.players.find((player) => player.name === 'Cara')?.elo).toBe(600)
+
+  // The account holds that player through an approved claim.
+  const mine = (await (
+    await call(base(id, '/player-requests'), 'join-cara')
+  ).json()) as { playerIds: string[] }
+  expect(mine.playerIds).toEqual([body.player!.id])
+
+  // Claiming an existing player joins at once but waits for an editor.
+  const claimed = await call(
+    base(id, '/join'),
+    'join-dan',
+    'POST',
+    { claim: { kind: 'link', playerId: seeded[0]!.id } },
+    'dan@example.test',
+  )
+  expect(claimed.status).toBe(201)
+  const claimBody = (await claimed.json()) as JoinBody
+  expect(claimBody.request?.id).toBeTruthy()
+  const afterClaim = (await (
+    await call(base(id, '/players'), 'join-owner')
+  ).json()) as { players: { name: string; emails: string[] }[] }
+  expect(afterClaim.players.find((player) => player.name === 'Low')?.emails).toEqual(
+    [],
+  )
+  expect((await call(base(id), 'join-dan')).status).toBe(200)
+})
+
+test('an empty public roster seeds a created player at 500 elo', async () => {
+  const id = await createGroup('empty-owner', { visibility: 'public' })
+  const created = await call(
+    base(id, '/join'),
+    'empty-bob',
+    'POST',
+    { player: { name: 'Bob', username: 'bob' } },
+    'bob@example.test',
+  )
+  expect(created.status).toBe(201)
+  expect(((await created.json()) as JoinBody).player?.elo).toBe(500)
+})
+
+test('a transparent group is viewed, not joined, and requests follow its switches', async () => {
+  const id = await createGroup('tr-owner', { visibility: 'transparent' })
+  const seeded = await addPlayers(id, 'tr-owner', [{ name: 'Ada', skill: 5 }])
+
+  expect(
+    (await call(base(id, '/join'), 'tr-bob', 'POST', {})).status,
+  ).toBe(403)
+
+  // Both switches default on: a create request also grants a viewer seat.
+  const filed = await call(
+    base(id, '/player-requests'),
+    'tr-bob',
+    'POST',
+    {
+      claim: { kind: 'create', name: 'Bob', username: 'bob' },
+      email: 'bob@example.test',
+    },
+  )
+  expect(filed.status).toBe(201)
+  const bob = await detailOf(await call(base(id), 'tr-bob'))
+  expect(bob.visitor).toBe(false)
+  expect(bob.role).toBe('viewer')
+
+  // Look-alike claims are allowed while that switch is on, and refused after.
+  await setVisibility(id, 'tr-owner', { allowCreateRequests: false })
+  expect(
+    (
+      await call(base(id, '/player-requests'), 'tr-cara', 'POST', {
+        claim: { kind: 'create', name: 'Cara', username: 'cara' },
+        email: 'cara@example.test',
+      })
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await call(base(id, '/player-requests'), 'tr-cara', 'POST', {
+        claim: { kind: 'link', playerId: seeded[0]!.id },
+        email: 'cara@example.test',
+      })
+    ).status,
+  ).toBe(201)
+  expect((await call(base(id), 'tr-cara')).status).toBe(200)
+
+  await setVisibility(id, 'tr-owner', {
+    allowRepresentRequests: false,
+  })
+  expect(
+    (
+      await call(base(id, '/player-requests'), 'tr-dan', 'POST', {
+        claim: { kind: 'link', playerId: seeded[0]!.id },
+        email: 'dan@example.test',
+      })
+    ).status,
+  ).toBe(403)
+})
+
+test('approving a visitor request materialises viewer access once', async () => {
+  const id = await createGroup('approve-owner', { visibility: 'transparent' })
+  const [player] = await addPlayers(id, 'approve-owner', [
+    { name: 'Ada', skill: 5 },
+  ])
+  const filed = await call(
+    base(id, '/player-requests'),
+    'approve-dan',
+    'POST',
+    {
+      claim: { kind: 'link', playerId: player!.id },
+      email: 'dan@example.test',
+    },
+  )
+  expect(filed.status).toBe(201)
+  const requestId = ((await filed.json()) as { request: { id: string } }).request.id
+
+  // Removing the seat leaves them a listed-group visitor, then approval
+  // restores it without a second row.
+  expect(
+    (await call(base(id, `/members/approve-dan`), 'approve-owner', 'DELETE'))
+      .status,
+  ).toBe(200)
+  expect((await detailOf(await call(base(id), 'approve-dan'))).visitor).toBe(true)
+
+  const approved = await call(
+    base(id, `/player-requests/${requestId}/approve`),
+    'approve-owner',
+    'POST',
+  )
+  expect(approved.status).toBe(200)
+  const after = await detailOf(await call(base(id), 'approve-dan'))
+  expect(after.visitor).toBe(false)
+  const mine = (await (
+    await call(base(id, '/player-requests'), 'approve-dan')
+  ).json()) as { playerIds: string[] }
+  expect(mine.playerIds).toEqual([player!.id])
+
+  // Members may still file claims with both switches off; only a visitor waits
+  // on the settings.
+  await setVisibility(id, 'approve-owner', {
+    allowCreateRequests: false,
+    allowRepresentRequests: false,
+  })
+  expect(
+    (
+      await call(base(id, '/player-requests'), 'approve-dan', 'POST', {
+        claim: { kind: 'create', name: 'Dan again', username: 'dan' },
+        email: 'dan@example.test',
+      })
+    ).status,
+  ).toBe(201)
+})
+
+test('a private group refuses joining, requests and anonymous writes', async () => {
+  const id = await createGroup('private-join-owner')
+  expect(
+    (await call(base(id, '/join'), 'private-bob', 'POST', {})).status,
+  ).toBe(404)
+  expect(
+    (
+      await call(base(id, '/player-requests'), 'private-bob', 'POST', {
+        claim: { kind: 'create', name: 'Bob', username: 'bob' },
+        email: 'bob@example.test',
+      })
+    ).status,
+  ).toBe(404)
+
+  const publicId = await createGroup('anon-owner', { visibility: 'public' })
+  expect(
+    (await call(base(publicId, '/join'), undefined, 'POST', {})).status,
+  ).toBe(401)
+  expect(
+    (await call(base(publicId, '/players'), undefined, 'POST', { players: [] }))
+      .status,
+  ).toBe(401)
+})

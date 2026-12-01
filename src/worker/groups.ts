@@ -375,6 +375,32 @@ export async function listGroups(
   })
 }
 
+/**
+ * The membership row a self-service join or a visitor's player request writes.
+ * It is always a viewer row: joining never grants editing, and an existing
+ * member's role is left alone.
+ */
+export const viewerMemberStatement = (
+  db: Database,
+  groupId: string,
+  user: { sub: string; name?: string; email?: string },
+  at: number,
+): Statement =>
+  db
+    .prepare(
+      `INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at)
+       VALUES (?, ?, 'viewer', ?, ?, NULL, ?, ?)
+       ON CONFLICT(group_id, user_sub) DO NOTHING`,
+    )
+    .bind(
+      groupId,
+      user.sub,
+      cleanText(user.name ?? ''),
+      readEmail(user.email) ?? '',
+      at,
+      at,
+    )
+
 /** One statement that marks the group's data as changed for the live poll. */
 export const bumpRev = (
   db: Database,

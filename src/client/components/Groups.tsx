@@ -5,10 +5,12 @@ import type {
   GroupInvitePreview,
   GroupTag,
   GroupVisibility,
+  InvitePlayer,
   Session,
 } from '../../shared/types'
 import { signInHref } from '../../shared/auth'
 import { PlayerClaimForm, type ClaimPayload } from './Requests'
+import { RolePicker } from './RolePicker'
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -842,6 +844,207 @@ export function JoinPanel({
                 busy={busy}
                 onSubmit={(payload) => void accept(payload)}
               />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The same shape the server checks before attaching an email to a player. */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * Joining a public group: the account becomes a viewer at once and may bring
+ * its own player (which appears on the roster immediately, at the group
+ * average) or ask to be connected to one already there.
+ */
+export function JoinGroupDialog({
+  group,
+  players,
+  accountEmail,
+  onClose,
+  onJoined,
+}: {
+  group: GroupDetail
+  players: InvitePlayer[]
+  accountEmail?: string
+  onClose: () => void
+  onJoined: () => Promise<void>
+}) {
+  const [mode, setMode] = useState<'create' | 'link'>('create')
+  const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
+  const [tags, setTags] = useState<string[]>([])
+  const [email, setEmail] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const account = accountEmail?.trim() ?? ''
+  const typedEmail = email.trim().toLowerCase()
+  const emailReady = Boolean(account) || EMAIL_SHAPE.test(typedEmail)
+  const ready =
+    mode === 'create' &&
+    Boolean(name.trim() && username.trim()) &&
+    emailReady
+
+  const joinPath = `/api/groups/${encodeURIComponent(group.id)}/join`
+
+  const submitCreate = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!ready || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await api(
+        joinPath,
+        json('POST', {
+          player: {
+            name: name.trim(),
+            username: username.trim(),
+            tags,
+          },
+          ...(account ? {} : { email: typedEmail }),
+        }),
+      )
+      await onJoined()
+    } catch (problemValue) {
+      setError(problem(problemValue))
+      setBusy(false)
+    }
+  }
+
+  const submitClaim = async (payload: ClaimPayload) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api(joinPath, json('POST', payload))
+      await onJoined()
+    } catch (problemValue) {
+      setError(problem(problemValue))
+      setBusy(false)
+    }
+  }
+
+  const average =
+    group.averageElo === null
+      ? 'A new player joins at 500 elo while the roster is empty.'
+      : `A new player joins at the group average — ${group.averageElo} elo.`
+
+  return (
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Join group">
+      <div className="dialog">
+        <h2>Join “{group.name}”</h2>
+        <p className="hint">
+          You join as a viewer: the roster, team builders and profiles work
+          right away. Changes still need an editor.
+        </p>
+
+        <div className="claim-modes" role="radiogroup" aria-label="How to join">
+          <label className="claim-mode">
+            <input
+              type="radio"
+              name="join-mode"
+              checked={mode === 'create'}
+              onChange={() => setMode('create')}
+            />
+            Create my player
+          </label>
+          {players.length > 0 && (
+            <label className="claim-mode">
+              <input
+                type="radio"
+                name="join-mode"
+                checked={mode === 'link'}
+                onChange={() => setMode('link')}
+              />
+              I'm already on the roster
+            </label>
+          )}
+        </div>
+
+        {error && <p role="alert" className="error">{error}</p>}
+
+        {mode === 'create' ? (
+          <form className="claim-form" onSubmit={submitCreate}>
+            <label className="field">
+              <span>Display name</span>
+              <input
+                className="input"
+                autoFocus
+                maxLength={40}
+                placeholder="Name on the roster"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Username</span>
+              <input
+                className="input"
+                maxLength={32}
+                placeholder="Handle"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+            </label>
+            {group.tags.length > 0 && (
+              <div className="field">
+                <span>Skill tags</span>
+                <RolePicker
+                  tags={group.tags}
+                  value={tags}
+                  onChange={setTags}
+                  label="Your skill tags"
+                />
+              </div>
+            )}
+            <label className="field">
+              <span>Email to connect</span>
+              {account ? (
+                <span className="claim-email">{account}</span>
+              ) : (
+                <input
+                  className="input"
+                  type="email"
+                  maxLength={254}
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              )}
+              <span className="hint">
+                {average} The email connects the player to this account.
+              </span>
+            </label>
+            <div className="dialog-actions">
+              <button className="primary" disabled={!ready || busy}>
+                {busy ? 'Joining…' : 'Join and add my player'}
+              </button>
+              <button type="button" className="quiet" onClick={onClose}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p className="hint">
+              Pick the player you are. An editor reviews the connection before
+              your account holds that player; you join the group right away.
+            </p>
+            <PlayerClaimForm
+              players={players}
+              accountEmail={accountEmail}
+              submitLabel="Join and send request"
+              busy={busy}
+              allowCreate={false}
+              onSubmit={(payload) => void submitClaim(payload)}
+            />
+            <div className="dialog-actions">
+              <button type="button" className="quiet" onClick={onClose}>
+                Cancel
+              </button>
             </div>
           </>
         )}

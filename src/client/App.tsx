@@ -44,7 +44,14 @@ import {
 import { parseJoinToken } from './joinRoute'
 import { usePlayerDrag } from './playerDrag'
 import { DropDock } from './components/DropDock'
-import { GroupSettingsDialog, JoinPanel, NewGroupDialog, ShareDialog, TagsDialog } from './components/Groups'
+import {
+  GroupSettingsDialog,
+  JoinGroupDialog,
+  JoinPanel,
+  NewGroupDialog,
+  ShareDialog,
+  TagsDialog,
+} from './components/Groups'
 import { History } from './components/History'
 import { Matches } from './components/Matches'
 import { MePage } from './components/Me'
@@ -176,7 +183,7 @@ export function App() {
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [dialog, setDialog] = useState<
-    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect'
+    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect' | 'join'
   >(null)
   const [joinToken, setJoinToken] = useState<string | null>(initialJoinToken)
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
@@ -958,9 +965,21 @@ export function App() {
       await api(`${groupBase}/player-requests`, json('POST', payload))
       await loadRequests(activeId)
       await reloadGroup()
+      // Filing from a listed group also grants membership, so the group joins
+      // this account's list.
+      if (activeGroup?.visitor) await refreshGroups(activeId)
     },
-    [activeId, groupBase, loadRequests, reloadGroup],
+    [activeId, groupBase, loadRequests, reloadGroup, activeGroup, refreshGroups],
   )
+
+  /** Joining a public group: the group list and the open detail both refresh. */
+  const finishJoinGroup = useCallback(async () => {
+    setDialog(null)
+    if (!activeId) return
+    await refreshGroups(activeId)
+    await reloadGroup()
+    setNonce((value) => value + 1)
+  }, [activeId, refreshGroups, reloadGroup])
 
   const approveRequest = useCallback(
     async (id: string) => {
@@ -1362,11 +1381,51 @@ export function App() {
           </p>
         )}
         {activeGroup?.visitor && (
-          <p className="notice">
-            {activeGroup.visibility === 'public'
-              ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; joining and changes need an account.`
-              : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; changes need an editor.`}
-          </p>
+          <div className="notice import">
+            <span>
+              {activeGroup.visibility === 'public'
+                ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; joining and changes need an account.`
+                : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; changes need an editor.`}
+            </span>
+            {activeGroup.visibility === 'public' ? (
+              session.user ? (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => setDialog('join')}
+                >
+                  Join group
+                </button>
+              ) : (
+                signIn && (
+                  <a className="quiet link-button" href={signIn}>
+                    Sign in to join
+                  </a>
+                )
+              )
+            ) : session.user ? (
+              activeGroup.allowCreateRequests ||
+              activeGroup.allowRepresentRequests ? (
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => setDialog('connect')}
+                >
+                  Request a player
+                </button>
+              ) : (
+                <span className="hint">
+                  Requests are off — ask the owner for an invite link.
+                </span>
+              )
+            ) : (
+              signIn && (
+                <a className="quiet link-button" href={signIn}>
+                  Sign in to request
+                </a>
+              )
+            )}
+          </div>
         )}
         {signIn && !session.user && !guestAccess && (
           <p className="notice">
@@ -1614,6 +1673,20 @@ export function App() {
         <NewGroupDialog
           onClose={() => setDialog(null)}
           onCreate={createGroupAction}
+        />
+      )}
+      {dialog === 'join' && group && group.visibility === 'public' && (
+        <JoinGroupDialog
+          group={group}
+          players={players.map((player) => ({
+            id: player.id,
+            name: player.name,
+            username: player.username ?? '',
+            elo: player.elo,
+          }))}
+          accountEmail={session.user?.email}
+          onClose={() => setDialog(null)}
+          onJoined={finishJoinGroup}
         />
       )}
       {dialog === 'share' && group && role === 'owner' && (
