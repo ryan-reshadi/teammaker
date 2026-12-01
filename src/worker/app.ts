@@ -30,7 +30,12 @@ import {
 } from '../shared/elo'
 import { viewsFromOutcomes } from '../shared/profile'
 import { normalizeTags, ROLE_IDS } from '../shared/roles'
-import type { GroupPlayerRequest, GroupRole, Player } from '../shared/types'
+import type {
+  GroupPlayerRequest,
+  GroupRole,
+  Player,
+  RepresentedPlayer,
+} from '../shared/types'
 import { appOrigin, authMode, currentUser, isLocalPreview } from './auth'
 import {
   defaultGoogleDeps,
@@ -41,6 +46,7 @@ import {
   ensureSchema,
   mapPlayer,
   mapRound,
+  parseTags,
   REQUIRED_TABLES,
   type Database,
   type PlayerRow,
@@ -1411,6 +1417,81 @@ export function createApp(
       return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
     }
     await next()
+  })
+
+  /**
+   * The account's represented players: an approved claim still connected to a
+   * live player, in a public or transparent group. Private groups never appear,
+   * and disconnecting the claim's email removes the row.
+   */
+  app.get('/api/me/profile', sessionGuard(authenticate), async (c) => {
+    const user = c.get('user')
+    if (!allowRequest(`me:${user.sub}`, 120, 60_000)) {
+      c.header('Retry-After', '60')
+      return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
+    }
+    const db = c.get('db')
+    const rows = await db
+      .prepare(
+        `SELECT DISTINCT g.id AS group_id, g.name AS group_name, g.visibility,
+                p.id AS player_id, p.name, p.username, p.elo, p.tags
+         FROM group_player_requests r
+         JOIN groups g
+           ON g.id = r.group_id AND g.deleted_at IS NULL
+          AND g.visibility IN ('public', 'transparent')
+         JOIN players p
+           ON p.group_id = r.group_id AND p.deleted_at IS NULL
+          AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+         JOIN group_player_emails e
+           ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+         WHERE r.requester_sub = ? AND r.status = 'approved'
+         ORDER BY g.updated_at DESC, g.name ASC, p.name ASC
+         LIMIT 200`,
+      )
+      .bind(user.sub)
+      .all<{
+        group_id: string
+        group_name: string
+        visibility: string
+        player_id: string
+        name: string
+        username: string | null
+        elo: number
+        tags: string | null
+      }>()
+
+    const labels = new Map<string, Map<string, string>>()
+    const players: RepresentedPlayer[] = []
+    for (const row of rows.results) {
+      let byId = labels.get(row.group_id)
+      if (!byId) {
+        byId = new Map(
+          (await loadTags(db, row.group_id)).map((tag) => [tag.id, tag.label]),
+        )
+        labels.set(row.group_id, byId)
+      }
+      players.push({
+        group: {
+          id: row.group_id,
+          name: row.group_name,
+          visibility:
+            row.visibility === 'transparent' ? 'transparent' : 'public',
+        },
+        player: {
+          id: row.player_id,
+          name: row.name,
+          username: row.username ?? '',
+          elo: row.elo,
+          // The group's own tag ids decide what is valid here; a tag deleted
+          // since the player was tagged simply is not shown.
+          tags: parseTags(row.tags, [...byId!.keys()]).flatMap((id) => {
+            const label = byId!.get(id)
+            return label ? [label] : []
+          }),
+        },
+      })
+    }
+    return c.json({ players })
   })
 
   app.get('/api/groups', async (c) => {

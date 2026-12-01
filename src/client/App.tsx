@@ -1511,7 +1511,7 @@ export function App() {
             )}
           </div>
         )}
-        {signIn && !session.user && !guestAccess && (
+        {signIn && !session.user && !guestAccess && !activeGroup?.visitor && (
           <p className="notice">
             You are working in a device-only group.{' '}
             <a href={signIn}>Sign in</a> to create shared groups and sync across
@@ -1526,6 +1526,7 @@ export function App() {
         )}
         {session.mode === 'setup' &&
           session.database === false &&
+          !activeGroup?.visitor &&
           !error &&
           !offline && (
             <p className="notice">
@@ -1533,13 +1534,17 @@ export function App() {
               saved in this browser only.
             </p>
           )}
-        {session.mode === 'setup' && session.database && !error && !offline && (
+        {session.mode === 'setup' &&
+          session.database &&
+          !activeGroup?.visitor &&
+          !error &&
+          !offline && (
           <p className="notice">
             Sign-in is not configured on this deployment, so this roster is
             saved in this browser only.
           </p>
         )}
-        {session.mode === 'local' && (
+        {session.mode === 'local' && !activeGroup?.visitor && (
           <p className="notice">
             Local preview: everything works here. Published projects use your
             Google account.
@@ -1852,11 +1857,17 @@ export function App() {
       {meOpen && session && (
         <MePage
           session={session}
-          groups={groups}
           onClose={closeMe}
           onOpenGroup={(groupId) => {
-            writeActiveGroupId(groupId)
-            setActiveId(groupId)
+            if (groups.some((entry) => entry.id === groupId)) {
+              writeActiveGroupId(groupId)
+              setActiveId(groupId)
+            } else {
+              // A represented group this account no longer belongs to still
+              // opens read-only, the same way a gallery card does.
+              setOpenedGroupId(groupId)
+              setActiveId(groupId)
+            }
             setGroup(null)
             setNonce((value) => value + 1)
             window.history.replaceState({}, '', '/')

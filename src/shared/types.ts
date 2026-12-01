@@ -99,6 +99,19 @@ export type GroupDetail = GroupSummary & {
   averageElo: number | null
 }
 
+/** One public or transparent group where an approved claim holds a player. */
+export type RepresentedPlayer = {
+  group: { id: string; name: string; visibility: 'public' | 'transparent' }
+  player: {
+    id: string
+    name: string
+    username: string
+    elo: number
+    /** Tag labels, in the group's own order. */
+    tags: string[]
+  }
+}
+
 /** One card in the public gallery: names, counts and tags only. */
 export type GalleryGroup = {
   id: string

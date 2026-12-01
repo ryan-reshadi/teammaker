@@ -1514,20 +1514,50 @@ test('an invite opens read-only to a guest with no account and no player chosen'
   expect(roster.players).toMatchObject([{ name: 'Ada', elo: 500 }])
 })
 
-test('the account page lists the groups the account belongs to', async () => {
+test('the account page lists the public players the account represents', async () => {
   const { groupId } = await newGroup('Account page group', [
     { name: 'Ada', skill: 5 },
   ])
+  // `/me` is account-level and lists represented players only, so the owner
+  // first files and approves their own create claim.
+  expect(
+    (
+      await api(OWNER, `/api/groups/${groupId}`, 'PATCH', {
+        visibility: 'public',
+      })
+    ).status,
+  ).toBe(200)
+  const filed = await api(OWNER, `/api/groups/${groupId}/player-requests`, 'POST', {
+    claim: { kind: 'create', name: 'Owner player', username: 'ownerhandle' },
+  })
+  const { request } = await jsonOf<{ request: { id: string } }>(filed)
+  expect(
+    (
+      await api(
+        OWNER,
+        `/api/groups/${groupId}/player-requests/${request.id}/approve`,
+        'POST',
+      )
+    ).status,
+  ).toBe(200)
 
-  // `/me` is account-level: it names the groups, with this account's role.
   await mount('/me', OWNER)
-  await waitForText('Account page group', 'the account page group row')
-  expect(bodyText()).toContain('This page is private to your account.')
+  await waitForText('Account page group', 'the represented group row')
+  await waitForText('@ownerhandle', 'the represented player')
+  expect(bodyText()).toContain('Every public or open group')
+  // The header's group list loads alongside the page; opening a row is an
+  // account action, so wait until it knows this group is one of them.
+  await waitFor(
+    () =>
+      [...document.querySelectorAll('option')].some(
+        (option) => (option as unknown as { value: string }).value === groupId,
+      ),
+    'the account group list',
+  )
   const row = qa('.me-group').find((entry) =>
     (entry.textContent ?? '').includes('Account page group'),
   )
   expect(row).toBeTruthy()
-  expect(norm(row!.textContent ?? '')).toContain('Owner')
 
   // A row opens that group over the roster and remembers it for next time.
   await click(row)
@@ -1541,7 +1571,7 @@ test('the account page lists the groups the account belongs to', async () => {
   await unmount()
   await mount('/me', null)
   await waitForText(
-    'Sign in to see the groups your account belongs to.',
+    'Sign in to see the players your account represents.',
     'the signed-out account page',
   )
   expect(qa('.me-group')).toHaveLength(0)
@@ -1564,7 +1594,7 @@ test('the account menu explains a missing player connection', async () => {
 
   await click(findButton('Your profile'))
   await waitForText(
-    'This page is private to your account.',
+    'Every public or open group',
     'the account page from the menu',
   )
 })

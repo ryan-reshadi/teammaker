@@ -4296,3 +4296,13 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
     min-width: 100%;
   }
 }
+
+/* The represented player's name and username on /me. */
+.me-player {
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.me-group .me-group-meta {
+  grid-column: 1 / -1;
+}
