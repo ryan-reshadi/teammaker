@@ -2195,12 +2195,6 @@ button.generate {
   margin-bottom: 8px;
 }
 
-.team-odds {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--team-color);
-}
-
 .team-odds-label {
   font-size: 10px;
   letter-spacing: 0.04em;

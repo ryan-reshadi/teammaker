@@ -85,6 +85,17 @@ function TeamColumn({
 }) {
   const roles = countRoles(team.players, tags.map((tag) => tag.id))
   const sizePercent = teamSizePercent(team.players.length, reference)
+  // The bar is the win odds themselves: each team's share of the chance to win,
+  // so the widths read against each other. A column with no odds to show (an
+  // empty or incomparable custom team) keeps its size-weighted strength instead.
+  const barPercent =
+    team.players.length === 0
+      ? 0
+      : odds === null
+        ? (team.strength / max) * 100
+        : odds * 100
+  const oddsText =
+    odds === null ? 'Win odds unavailable' : `Win odds ${Math.round(odds * 100)}%`
   return (
     <div
       className={`team${dropActive ? ' drop-active' : ''}`}
@@ -109,16 +120,14 @@ function TeamColumn({
       <div className="team-bar" aria-hidden="true">
         <span
           style={{
-            width: team.players.length
-              ? `${Math.max(6, (team.strength / max) * 100)}%`
-              : '0%',
+            width: team.players.length ? `${Math.max(6, barPercent)}%` : '0%',
           }}
         />
       </div>
+      {/* The percentage stays off the card; the bar carries it, and this keeps
+          the number readable to a screen reader. */}
+      <span className="sr-only">{oddsText}</span>
       <div className="team-odds-row">
-        <span className="team-odds">
-          {odds === null ? '—' : `${Math.round(odds * 100)}%`}
-        </span>
         <span className="team-odds-label">
           win odds
           {team.players.length === 0 || sizePercent === 0

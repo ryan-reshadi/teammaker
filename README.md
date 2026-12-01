@@ -89,9 +89,11 @@ incomplete sign-in configuration.
   team a working composition, not just equal totals, and editors can rename,
   reorder or delete them; deleting a tag removes it from its players.
 - **Build** — pick 2–8 teams and an elo tolerance from 0 to 2000, then generate.
-  Each result is colour-coded team columns with per-team elo sums, a proportional
-  balance bar, that team's elo-only win odds and a spread chip, paged through up
-  to 12 arrangements. When the available players do not divide evenly, size
+  Each result is colour-coded team columns with per-team elo sums, a balance bar
+  that draws each team's share of the elo-only win odds, and a spread chip,
+  paged through up to 12 arrangements. The odds are read from that bar rather
+  than a printed percentage, and a custom column with no odds to show keeps the
+  bar on its size-weighted strength. When the available players do not divide evenly, size
   counts: a team's total is scaled by 5% per player above an even share (and
   5% less per player below it), so the bigger team is weighted higher and the
   spread, tolerance and win odds all measure that effective strength.
@@ -107,7 +109,7 @@ incomplete sign-in configuration.
   a remove button and dropping back on the roster unassigns. When the layout
   stacks on a narrow screen, a drag opens a fixed dock with every team and the
   bench, so the teams below the roster stay reachable. Custom columns show the
-  same live elo sum, size weighting, win odds, spread and role coverage as a
+  same live elo sum, size weighting, odds bar, spread and role coverage as a
   generated split, and can be saved as a round. Empty columns are not teams, so
   they do not change the even share or inflate the spread, and everyone left
   off a team is saved on the bench. The draft lives for this session only:
@@ -237,7 +239,8 @@ original roles.
 - With `exhaustive: true`, the count covers every valid split at that tolerance
   (and pair rules, when set). When false, it is a lower bound.
 - Win odds come from the same `expectationsFromStrengths` helper as the rating
-  engine. They are elo-only: tags and damage are not part of the estimate.
+  engine. They are elo-only: tags and damage are not part of the estimate, and
+  the team column's bar is each team's share of them.
 - Team sums are the primary balance; tags break ties or trade within the chosen
   allowance. There is still no notion of individual matchups.
 - The search is bounded, not exhaustive by construction. Large rosters with a
