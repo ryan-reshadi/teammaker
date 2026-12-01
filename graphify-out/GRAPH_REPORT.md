@@ -1,7 +1,7 @@
 # Graph Report - teammaker  (2026-11-30)
 
 ## Corpus Check
-- 147 files · ~202,236 words
+- 147 files · ~202,465 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 5, .tar 2, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d6ce0d77`
+- Built from commit: `2a716d3f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -142,12 +142,12 @@
   docs/improvements/2026-11-29/plans/02-live-reload-retry.md → src/client/App.tsx
 - `Evidence` --references--> `loadWorkspace()`  [INFERRED]
   docs/improvements/2026-11-29/plans/02-live-reload-retry.md → src/client/App.tsx
-- `Approach` --references--> `bumpRev()`  [INFERRED]
-  docs/improvements/2026-11-29/plans/03-adjustment-rev.md → src/worker/groups.ts
 - `Guest mode vs shared` --references--> `Store`  [INFERRED]
   README.md → src/client/store.ts
 - `Limits of this pass` --references--> `Database`  [INFERRED]
   docs/improvements/2026-11-29/findings.md → src/worker/db.ts
+- `Changes` --references--> `Database`  [INFERRED]
+  docs/improvements/2026-11-29/plans/03-adjustment-rev.md → src/worker/db.ts
 
 ## Import Cycles
 - None detected.
@@ -560,5 +560,5 @@ _Questions this graph is uniquely positioned to answer:_
   _`App()` has 20 INFERRED edges - model-reasoned connections that need verification._
 - **Should `captures.py` be split into smaller, more focused modules?**
   _Cohesion score 0.08333333333333333 - nodes in this community are weakly interconnected._
-- **Why does `Database` connect `db.ts` to `Statement`, `Database`, `serve-node.ts`, `groups.ts`, `auth.ts`, `normalizeBaseline`, `groups.test.ts`, `auth.test.ts`, `Improvements — Teammaker — 2026-11-29`, `app.test.ts`, `auth.test.ts`, `libsql.test.ts`, `compactLog`, `libsql.ts`?**
-  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+- **Why does `App()` connect `App` to `Roster.tsx`, `FullRoster.tsx`, `connections-browser.test.tsx`, `TagsDialog`, `store.ts`, `rivals-browser.test.tsx`, `Matches.tsx`, `ref_bun_test`, `Build.tsx`, `localState.ts`, `App.tsx`, `remoteStore`, `Groups.tsx`, `visibility-browser.test.tsx`, `pairRules.ts`, `bench.test.ts`, `Build.tsx`, `Profile.tsx`, `Gallery.tsx`?**
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
