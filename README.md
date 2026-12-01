@@ -138,11 +138,15 @@ incomplete sign-in configuration.
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
   for fuller tag coverage.
 - **Custom teams** — switch the builder's function menu from **Balanced** to
-  **Custom** to build a split by hand. Drag a player from the roster by its grip onto a team, or use
-  the team menu on the placard for tap and keyboard assignment; teams also have
-  a remove button and dropping back on the roster unassigns. When the layout
-  stacks on a narrow screen, a drag opens a fixed dock with every team and the
-  bench, so the teams below the roster stay reachable. Custom columns show the
+  **Custom** to build a split by hand. There a placard is a placement card: tap
+  it once to pick the player up, then tap a team (or Bench) to put them there,
+  or drag from anywhere on the card — its grip included — onto a team. A small
+  person button beside the name opens the player's profile, and the rating, tag
+  and remove controls step aside until you leave Custom. While a player is picked
+  up, the pinned bar offers every team, the bench and a cancel, so a narrow
+  screen still reaches the columns below the roster; Escape or a second tap on
+  the card cancels. Teams also have a remove button, and dragging back onto the
+  roster unassigns. Custom columns show the
   same live elo sum, size weighting, odds bar, spread and role coverage as a
   generated split, and can be saved as a round. Empty columns are not teams, so
   they do not change the even share or inflate the spread, and everyone left

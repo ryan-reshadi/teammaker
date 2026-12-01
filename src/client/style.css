@@ -1010,6 +1010,145 @@ button.quiet {
   color: var(--ink-soft);
 }
 
+/* ── placement placard (custom mode) ───────────────────── */
+
+/* While teams are arranged by hand the placard is one selection surface: the
+   body taps the player up and the same press can lift into a drag. The editing
+   controls sit out until the builder leaves custom mode, so the body earns the
+   whole card and a 24px grip is no longer the only way in. */
+.player-row.placing {
+  padding: 4px 0;
+}
+
+.player-placement {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'grip body sit'
+    'grip body profile';
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  user-select: none;
+  transition:
+    background-color var(--dur-1) var(--ease-soft),
+    box-shadow var(--dur-1) var(--ease-soft);
+}
+
+.player-placement.armed {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.player-placement .drag-handle {
+  grid-area: grip;
+  height: 100%;
+  min-height: 42px;
+}
+
+.player-placement-body {
+  grid-area: body;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.player-placement-body:hover {
+  background: var(--paper-deep);
+}
+
+.player-placement-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.placement-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.placement-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.placement-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.player-placement.armed .placement-hint {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Availability is an icon here: "Mark unavailable" is too long for the card's
+   right column, and it would eat the name. The words live on as the accessible
+   name and the tooltip. */
+.placement-avail {
+  grid-area: sit;
+  justify-self: end;
+}
+
+.placement-avail[aria-pressed='true'] {
+  border-color: var(--line-strong);
+  background: var(--paper-deep);
+  color: var(--ink);
+}
+
+.placement-profile,
+.placement-avail {
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) var(--ease-soft),
+    color var(--dur-1) var(--ease-soft);
+}
+
+.placement-profile {
+  grid-area: profile;
+}
+
+.placement-profile:hover,
+.placement-avail:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.placement-profile svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-placement,
+  .placement-profile {
+    transition: none;
+  }
+}
+
 .assign-select {
   width: auto;
   min-height: 27px;
@@ -1055,6 +1194,97 @@ body.dragging-player {
   font-weight: 550;
   transform: translate3d(-9999px, -9999px, 0);
   will-change: transform;
+}
+
+/* Once a player is armed the dock is the placement bar on every screen: its
+   chips are tap targets beside the roster, and Bench and Cancel stay in reach.
+   Above the stack breakpoint the team columns carry their own place buttons, so
+   only Bench and Cancel remain here. */
+.drop-dock--armed {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 30;
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--card) 96%, transparent);
+  box-shadow: 0 18px 40px -18px rgba(29, 28, 25, 0.55);
+  animation: rise var(--dur-2) var(--ease-out) backwards;
+}
+
+.drop-dock--armed .drop-dock-label {
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.drop-dock--armed .drop-dock-zones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 6px;
+}
+
+.drop-dock--armed .drop-dock-zone {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 6px;
+  border: 1px dashed
+    color-mix(in oklab, var(--team-color, var(--line-strong)) 45%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--team-color, #fffefa) 8%, #fffefa);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drop-dock--armed .drop-dock-zone.bench {
+  --team-color: var(--line-strong);
+}
+
+.drop-dock--armed .drop-dock-zone.cancel {
+  border-style: solid;
+  background: transparent;
+  color: var(--muted);
+}
+
+.drop-dock--armed .drop-dock-zone:hover,
+.drop-dock--armed .drop-dock-zone.active {
+  border-style: solid;
+  border-color: var(--team-color, var(--accent));
+  background: color-mix(
+    in oklab,
+    var(--team-color, var(--accent)) 14%,
+    #fffefa
+  );
+  color: var(--ink);
+}
+
+@media (min-width: 961px) {
+  .drop-dock--armed {
+    left: auto;
+    right: 24px;
+    bottom: 24px;
+    width: min(340px, calc(100% - 48px));
+  }
+
+  /* The columns are on screen and carry their own place buttons. */
+  .drop-dock--armed [data-drop-kind='team'] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-dock--armed {
+    animation: none;
+  }
 }
 
 /* The stacked layout puts the teams below the roster, so a drag that starts in
@@ -1730,6 +1960,43 @@ button.generate {
   transform-origin: left center;
   animation: grow var(--dur-3) var(--ease-out) backwards;
   animation-delay: calc(var(--team-index, 0) * 28ms);
+}
+
+/* The armed player's target: a real button so the whole column is placeable
+   with a tap and reachable with the keyboard, not a click handler on a div. */
+.team-place {
+  width: 100%;
+  margin: 8px 0 6px;
+  padding: 9px 10px;
+  border: 1px dashed
+    color-mix(in oklab, var(--team-color) 45%, var(--line-strong));
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--team-color) 8%, #fffefa);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.team-place:hover {
+  border-style: solid;
+  border-color: var(--team-color);
+  background: color-mix(in oklab, var(--team-color) 14%, #fffefa);
+}
+
+.team-place:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-place:active {
+    transform: none;
+  }
 }
 
 .team-list {

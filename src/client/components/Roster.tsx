@@ -751,17 +751,21 @@ export function Roster({
                     </button>
                     <button
                       type="button"
-                      className="sit-toggle placement-sit"
+                      className="placement-avail"
                       aria-pressed={isSitting}
+                      aria-label={
+                        isSitting
+                          ? `Bring ${player.name} back in`
+                          : `Mark ${player.name} unavailable`
+                      }
                       title={
                         isSitting
-                          ? `${player.name} is sitting out on this device — bring them back in`
-                          : `Sit ${player.name} out of this round on this device`
+                          ? `${player.name} is unavailable on this device — bring them back in`
+                          : `Mark ${player.name} unavailable for this round on this device`
                       }
                       onClick={() => onToggleSit(player.id)}
                     >
                       <span className="sit-dot" aria-hidden="true" />
-                      {isSitting ? 'Out' : 'Sit'}
                     </button>
                     {onOpenProfile && (
                       <button

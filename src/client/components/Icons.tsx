@@ -116,6 +116,16 @@ export function GroupsIcon() {
   )
 }
 
+/** A player: head and shoulders, for opening a profile from the placard. */
+export function PersonIcon() {
+  return (
+    <svg {...base}>
+      <circle cx="8" cy="5.6" r="2.6" />
+      <path d="M3.1 13.2a4.9 4.9 0 0 1 9.8 0" />
+    </svg>
+  )
+}
+
 /** Leaving the gallery for the group behind it. */
 export function ArrowLeftIcon() {
   return (

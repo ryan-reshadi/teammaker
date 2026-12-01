@@ -1022,6 +1022,74 @@ export function App() {
   )
   const drag = usePlayerDrag(dropCustomPlayer)
 
+  /**
+   * Tap placement: the picked player waits while every team offers itself as a
+   * target. The drag path shares the placard body with it, so picking a player
+   * up and dragging from the same press are two readings of one gesture, and a
+   * lift always stands the pick down.
+   */
+  const [armedId, setArmedId] = useState<string | null>(null)
+  const armed = armedId
+    ? (players.find((player) => player.id === armedId) ?? null)
+    : null
+  const armedName = armed?.name ?? null
+
+  const armFor = useCallback(
+    (id: string) => {
+      const player = players.find((entry) => entry.id === id)
+      if (!player) return
+      if (armedId === id) {
+        setArmedId(null)
+        setDragNotice('Selection cleared.')
+        return
+      }
+      setArmedId(id)
+      setDragNotice(`${player.name} selected — tap a team to place.`)
+    },
+    [armedId, players],
+  )
+
+  const standDown = useCallback(() => setArmedId(null), [])
+
+  const cancelArm = useCallback(() => {
+    setArmedId(null)
+    setDragNotice('Selection cleared.')
+  }, [])
+
+  /** Placing goes through the drop path, then hands focus back to the card. */
+  const placeArmed = useCallback(
+    (teamIndex: number | null) => {
+      if (!armedId) return
+      const id = armedId
+      setArmedId(null)
+      placeCustomPlayer(id, teamIndex)
+      document.getElementById(`placard-arm-${id}`)?.focus()
+    },
+    [armedId, placeCustomPlayer],
+  )
+
+  // A pick only lives while custom placement is on screen.
+  useEffect(() => {
+    if (!armedId) return
+    if (
+      builderMode !== 'custom' ||
+      !players.some((player) => player.id === armedId)
+    )
+      setArmedId(null)
+  }, [armedId, builderMode, players])
+
+  // Escape gives the picked player back, unless a dialog already used it.
+  useEffect(() => {
+    if (!armedId) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setArmedId(null)
+      setDragNotice('Selection cleared.')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [armedId])
+
   const applySitOuts = useCallback(
     (ids: string[]) => {
       if (!activeId) return
@@ -1469,8 +1537,14 @@ export function App() {
           {drag.drag.name}
         </div>
       )}
-      {drag.drag && builderMode === 'custom' && (
-        <DropDock teamCount={teamCount} target={drag.target} />
+      {builderMode === 'custom' && (drag.drag || armedName) && (
+        <DropDock
+          teamCount={teamCount}
+          target={drag.target}
+          armedName={armedName}
+          onPlace={placeArmed}
+          onCancel={cancelArm}
+        />
       )}
       <p className="sr-only" role="status">
         {dragNotice || announce}
@@ -1942,9 +2016,26 @@ export function App() {
                     }
                     teamCount={teamCount}
                     onAssignPlayer={placeCustomPlayer}
+                    armedId={builderMode === 'custom' ? armedId : null}
+                    onArmPlayer={armFor}
+                    onArmDrag={
+                      builderMode === 'custom'
+                        ? (event, player) =>
+                            drag.start(event, player.id, player.name, {
+                              lockAxis: true,
+                              onLift: standDown,
+                              onTap: () => armFor(player.id),
+                            })
+                        : undefined
+                    }
                     onStartDrag={
                       builderMode === 'custom'
-                        ? (event, player) => drag.start(event, player.id, player.name)
+                        ? (event, player) => {
+                            standDown()
+                            drag.start(event, player.id, player.name, {
+                              onLift: standDown,
+                            })
+                          }
                         : undefined
                     }
                     dropActive={
@@ -1974,6 +2065,8 @@ export function App() {
                     onClearCustom={clearCustomTeams}
                     onAssignPlayer={placeCustomPlayer}
                     dropTarget={builderMode === 'custom' ? drag.target : null}
+                    armedName={builderMode === 'custom' ? armedName : null}
+                    onPlace={placeArmed}
                     teamCount={teamCount}
                     tolerance={tolerance}
                     onTeamCount={setTeamCount}
