@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { signInHref, signOutHref } from '../shared/auth'
+import { signInHref } from '../shared/auth'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -28,6 +28,7 @@ import type {
   RoundConfig,
   Session,
 } from '../shared/types'
+import { AccountMenu } from './components/AccountMenu'
 import { Build } from './components/Build'
 import { FullRoster } from './components/FullRoster'
 import {
@@ -266,6 +267,18 @@ export function App() {
     myPlayerIds.includes(player.id),
   )
   const connectedToMe = myPlayers.length > 0
+  /**
+   * The account menu's player shortcut opens the same dialog as a roster name.
+   * It needs exactly one player this account holds in the open group; anything
+   * else is explained rather than guessed.
+   */
+  const playerHint = !activeGroup
+    ? 'Open a group to see its player profile.'
+    : myPlayers.length === 0
+      ? `No player in “${activeGroup.name}” is linked to your account.`
+      : myPlayers.length > 1
+        ? 'Your account is linked to more than one player in this group.'
+        : null
 
   const storeFor = useCallback(
     (id: string): Store =>
@@ -1146,7 +1159,6 @@ export function App() {
     [players, teamCount, bench.counts, sitOuts],
   )
 
-  const accountName = session?.user?.name || session?.user?.email || 'Signed in'
 
   if (!session)
     return (
@@ -1276,15 +1288,6 @@ export function App() {
               Requests{requests.length > 0 ? ` (${requests.length})` : ''}
             </button>
           )}
-          {remote && activeGroup && myPlayers.length === 1 && (
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => setProfileFor(myPlayers[0]!.id)}
-            >
-              My profile
-            </button>
-          )}
           {remote && activeGroup && role === 'owner' && (
             <button
               type="button"
@@ -1305,13 +1308,15 @@ export function App() {
           <div className="account">
             {session.mode === 'local' ? (
               <span className="account-name">Local preview</span>
-            ) : session.user ? (
-              <>
-                <span className="account-name">{accountName}</span>
-                <form method="post" action={signOutHref(session.mode)}>
-                  <button className="link-button">Sign out</button>
-                </form>
-              </>
+            ) : session.user || (session.accounts?.length ?? 0) > 0 ? (
+              <AccountMenu
+                session={session}
+                playerHint={playerHint}
+                onOpenProfile={openMe}
+                onOpenPlayer={() => {
+                  if (myPlayers[0]) setProfileFor(myPlayers[0].id)
+                }}
+              />
             ) : signIn ? (
               <a className="link-button" href={signIn}>
                 {guestAccess ? 'Sign in to edit' : 'Sign in to share'}

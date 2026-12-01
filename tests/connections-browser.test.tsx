@@ -826,7 +826,8 @@ test('a member without an account email can still ask to be connected, and appro
   // The approved claim identifies the player even though the account has no
   // email of its own: the roster marks it and the header offers the shortcut.
   expect(document.querySelector('.player-you')?.textContent).toBe('You')
-  await click(findButton('My profile'))
+  await click(q<ButtonLike>('.account-trigger')!)
+  await click(findButton('Player profile'))
   await waitFor(
     () => document.querySelector('.profile-you') !== null,
     'the profile dialog for the connected player',
@@ -1544,4 +1545,26 @@ test('the account page lists the groups the account belongs to', async () => {
     'the signed-out account page',
   )
   expect(qa('.me-group')).toHaveLength(0)
+})
+
+test('the account menu explains a missing player connection', async () => {
+  const { groupId } = await newGroup('Menu group', [{ name: 'Ada', skill: 5 }])
+  await openGroup(groupId, OWNER)
+  await waitForText('Ada', 'the roster')
+
+  await click(q<ButtonLike>('.account-trigger')!)
+  await waitForText('Your profile', 'the account menu')
+  const hint = 'No player in “Menu group” is linked to your account.'
+  // Disabled items fire no native tooltip, so the wrapper carries it too.
+  expect(findButton('Player profile').disabled).toBe(true)
+  expect(document.querySelector('.account-item-wrap')?.getAttribute('title')).toBe(
+    hint,
+  )
+  expect(bodyText()).toContain(hint)
+
+  await click(findButton('Your profile'))
+  await waitForText(
+    'This page is private to your account.',
+    'the account page from the menu',
+  )
 })

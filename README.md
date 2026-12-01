@@ -145,7 +145,7 @@ incomplete sign-in configuration.
   two-team duel record. Any member opens anyone's profile by clicking their
   name in the roster, and teammate and rival names — each followed by that
   player's username — link to theirs. The player your approved claim holds is
-  marked **You** and gets a **My profile** shortcut, even when the claim
+  marked **You**, and the account menu opens its profile, even when the claim
   carried a typed address rather than your account's own. Everything is
   derived from the match log; a squash folds a running summary forward first,
   so lifetime totals and rivalries survive the log being trimmed. A profile
@@ -487,6 +487,14 @@ The remembered list is a device credential: anyone using that browser profile
 can switch into those accounts without the provider, so sign out and forget on
 a shared machine. Rotating `SESSION_SECRET` clears every session and every
 remembered account.
+
+The header's account name is the menu. **Your profile** opens `/me`;
+**Player profile** opens the roster profile of the player this account holds
+in the open group, greyed out with the reason when there is none or more than
+one; **Switch account** lists the other remembered accounts, each with a
+**Forget** action; **Add another account** starts a fresh sign-in; and
+**Sign out** clears only the current account. Signed out with remembered
+accounts, the same menu lists them so one can be chosen again.
 
 ## API
 
