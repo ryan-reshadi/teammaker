@@ -4,7 +4,7 @@ import type { MiddlewareHandler } from 'hono'
 import type { GroupRole } from '../shared/types'
 import { appOrigin, type Env } from './auth'
 import { ensureSchema, type Database } from './db'
-import { roleFor } from './groups'
+import { loadGroupAccess, roleFor } from './groups'
 
 export type AppContext = {
   Bindings: Env
@@ -15,6 +15,10 @@ export type AppContext = {
     groupId: string
     /** A link holder with no account: reads only, never a member. */
     guest: boolean
+    /** A non-member reading a listed group: reads and building only. */
+    visitor: boolean
+    /** No account at all: an anonymous reader of a listed group. */
+    anonymous: boolean
   }
 }
 
@@ -106,15 +110,25 @@ export function groupGuard(
     await ensureSchema(c.env.DB)
     const db = c.env.DB
     const groupId = c.req.param('groupId')
-    const memberRole = user && groupId ? await roleFor(db, groupId, user.sub) : null
+    const access = groupId ? await loadGroupAccess(db, groupId) : null
+    // A listed group is readable without a membership row, and without an
+    // account at all. A deleted group is never listed.
+    const listed = Boolean(
+      access && !access.deleted && access.visibility !== 'private',
+    )
+    const memberRole =
+      user && groupId && access && !access.deleted
+        ? await roleFor(db, groupId, user.sub)
+        : null
     const guest =
       !user && groupId && resolveGuest
         ? await resolveGuest(c.req.raw, db, groupId)
         : null
-    // A signed-out visitor and a dead link get the same answer, so a link never
-    // confirms which group it belongs to.
-    if (!user && !guest) return c.json({ error: 'Sign in required.' }, 401)
-    const role = memberRole ?? guest?.role ?? null
+    // A signed-out visitor and a dead link get the same answer for a private
+    // group, so a link never confirms which group it belongs to.
+    if (!user && !guest && !listed)
+      return c.json({ error: 'Sign in required.' }, 401)
+    const role = memberRole ?? guest?.role ?? (listed ? 'viewer' : null)
     if (!role) return c.json({ error: 'Group not found.' }, 404)
     if (!read && guest)
       return c.json(
@@ -123,6 +137,11 @@ export function groupGuard(
       )
 
     const write = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)
+    if (write && !user)
+      return c.json(
+        { error: 'Sign in to make changes to this group.' },
+        401,
+      )
     if (write) {
       const after = c.req.path.replace(/^\/api\/groups\/[^/]+/, '')
       const sharing = after.startsWith('/invites') || after.startsWith('/members')
@@ -131,17 +150,24 @@ export function groupGuard(
       // editorial one: a viewer who just joined may ask to be connected. The
       // route still refuses approve/dismiss unless the caller can edit.
       const requesting = after.startsWith('/player-requests')
+      // Joining a public group is the one self-service membership write. The
+      // route itself checks the visibility and the body.
+      const joining = c.req.method === 'POST' && after === '/join'
       if ((sharing || deleting) && role !== 'owner')
         return c.json({ error: 'Only the group owner can do that.' }, 403)
-      if (!sharing && !deleting && !requesting && role === 'viewer')
+      if (!sharing && !deleting && !requesting && !joining && role === 'viewer')
         return c.json({ error: 'You have view-only access to this group.' }, 403)
     }
 
-    c.set('user', user ?? { sub: guest!.sub, name: 'Guest' })
+    c.set('user', user ?? { sub: guest?.sub ?? `visitor:${groupId}`, name: guest ? 'Guest' : 'Visitor' })
     c.set('db', db)
     c.set('role', role)
     c.set('groupId', groupId!)
     c.set('guest', Boolean(guest))
+    // A visitor is a non-member reading a listed group; a guest is a link
+    // holder. Neither owns a membership row.
+    c.set('visitor', !memberRole && !guest)
+    c.set('anonymous', !user)
     await next()
   }
 }

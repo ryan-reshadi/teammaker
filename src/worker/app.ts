@@ -60,6 +60,7 @@ import {
   hashInviteToken,
   inviteRef,
   isGroupRole,
+  isGroupVisibility,
   listGroups,
   loadGroupDetail,
   loadTags,
@@ -1411,11 +1412,22 @@ export function createApp(
 
   app.post('/api/groups', async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
-    const name =
+    const record =
       body && typeof body === 'object' && !Array.isArray(body)
-        ? readGroupName((body as Record<string, unknown>).name)
+        ? (body as Record<string, unknown>)
         : null
+    const name = record ? readGroupName(record.name) : null
+    // A new group defaults to private, so nothing becomes discoverable by
+    // accident; the new-group dialog can ask for another level.
+    const visibility =
+      record?.visibility === undefined
+        ? 'private'
+        : isGroupVisibility(record.visibility)
+          ? record.visibility
+          : null
     if (!name) return c.json({ error: 'Group names are 1 to 40 characters.' }, 400)
+    if (!visibility)
+      return c.json({ error: 'Choose who can see this group.' }, 400)
     const db = c.get('db')
     const user = c.get('user')
     if ((await countOwnedGroups(db, user.sub)) >= MAX_GROUPS)
@@ -1426,6 +1438,7 @@ export function createApp(
           db,
           { sub: user.sub, name: user.name, email: user.email },
           name,
+          visibility,
         ),
       },
       201,
@@ -1433,12 +1446,14 @@ export function createApp(
   })
 
   app.get('/api/groups/:groupId', async (c) => {
+    const visitor = c.get('visitor')
     const detail = await loadGroupDetail(
       c.get('db'),
       c.get('groupId'),
       c.get('user').sub,
       appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin,
-      c.get('guest') ? 'viewer' : undefined,
+      visitor || c.get('guest') ? 'viewer' : undefined,
+      visitor,
     )
     return detail ? c.json({ group: detail }) : c.json({ error: 'Group not found.' }, 404)
   })
@@ -1448,11 +1463,28 @@ export function createApp(
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
     const patch = body as Record<string, unknown>
+    const visibilityKeys = [
+      'visibility',
+      'allowCreateRequests',
+      'allowRepresentRequests',
+    ]
     if (
-      Object.keys(patch).some((key) => key !== 'name' && key !== 'kFactor') ||
+      Object.keys(patch).some(
+        (key) =>
+          key !== 'name' && key !== 'kFactor' && !visibilityKeys.includes(key),
+      ) ||
       Object.keys(patch).length === 0
     )
       return c.json({ error: 'Nothing to update.' }, 400)
+    // Who can find, read and join a group is the owner's decision alone.
+    if (
+      visibilityKeys.some((key) => key in patch) &&
+      c.get('role') !== 'owner'
+    )
+      return c.json(
+        { error: 'Only the group owner can change who can see it.' },
+        403,
+      )
     const sets: string[] = []
     const values: unknown[] = []
     if ('name' in patch) {
@@ -1466,6 +1498,26 @@ export function createApp(
         return c.json({ error: 'K must be a whole number from 8 to 64.' }, 400)
       sets.push('k_factor = ?')
       values.push(patch.kFactor)
+    }
+    if ('visibility' in patch) {
+      if (!isGroupVisibility(patch.visibility))
+        return c.json(
+          { error: 'Choose public, open to view or private.' },
+          400,
+        )
+      sets.push('visibility = ?')
+      values.push(patch.visibility)
+    }
+    for (const key of ['allowCreateRequests', 'allowRepresentRequests'] as const) {
+      if (!(key in patch)) continue
+      if (typeof patch[key] !== 'boolean')
+        return c.json({ error: 'That setting is on or off.' }, 400)
+      sets.push(
+        key === 'allowCreateRequests'
+          ? 'allow_create_requests = ?'
+          : 'allow_represent_requests = ?',
+      )
+      values.push(patch[key] ? 1 : 0)
     }
     const db = c.get('db')
     const groupId = c.get('groupId')
@@ -1705,6 +1757,12 @@ export function createApp(
   })
 
   app.get('/api/groups/:groupId/members', async (c) => {
+    // Who belongs to a group, and their account emails, is membership data.
+    if (c.get('visitor'))
+      return c.json(
+        { error: 'Only members can see who belongs to this group.' },
+        403,
+      )
     const detail = await loadGroupDetail(
       c.get('db'),
       c.get('groupId'),

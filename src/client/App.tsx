@@ -23,6 +23,7 @@ import type {
   GroupRole,
   GroupSummary,
   GroupTag,
+  GroupVisibility,
   Player,
   Round,
   RoundConfig,
@@ -240,6 +241,11 @@ export function App() {
       ownerName: 'You',
       tags: guestTags,
       members: [],
+      visibility: 'private',
+      allowCreateRequests: true,
+      allowRepresentRequests: true,
+      visitor: false,
+      averageElo: null,
     }
   }, [session, server, players.length, guestTags])
   const activeGroup: GroupDetail | null = server ? group : guestGroup
@@ -889,10 +895,13 @@ export function App() {
     [activeId],
   )
 
-  const createGroupAction = async (name: string) => {
+  const createGroupAction = async (
+    name: string,
+    visibility: GroupVisibility,
+  ) => {
     const body = await api<{ group: GroupSummary }>(
       '/api/groups',
-      json('POST', { name }),
+      json('POST', { name, visibility }),
     )
     writeActiveGroupId(body.group.id)
     await refreshGroups(body.group.id)
@@ -1256,8 +1265,16 @@ export function App() {
               </span>
             </span>
           )}
-          {activeGroup && <span className="chip">{roleName(role)}</span>}
-          {remote && activeGroup && (
+          {activeGroup && (
+            <span className="chip">
+              {activeGroup.visitor
+                ? activeGroup.visibility === 'public'
+                  ? 'Open to join'
+                  : 'Open to view'
+                : roleName(role)}
+            </span>
+          )}
+          {remote && activeGroup && !activeGroup.visitor && (
             <button
               type="button"
               className="quiet"
@@ -1342,6 +1359,13 @@ export function App() {
             You are viewing “{activeGroup?.name ?? guestAccess.name}” as a guest.
             The roster, ratings and team builder work here; sign in to change
             ratings or keep anything in sync.
+          </p>
+        )}
+        {activeGroup?.visitor && (
+          <p className="notice">
+            {activeGroup.visibility === 'public'
+              ? `Public group — you are viewing “${activeGroup.name}”. Build teams with the roster; joining and changes need an account.`
+              : `Open group — you are viewing “${activeGroup.name}”. Build teams with the roster; changes need an editor.`}
           </p>
         )}
         {signIn && !session.user && !guestAccess && (
@@ -1446,7 +1470,7 @@ export function App() {
             </button>
           </div>
         )}
-        {remote && activeGroup && !connectedToMe && !myRequest && (
+        {remote && activeGroup && !activeGroup.visitor && !connectedToMe && !myRequest && (
           <div className="notice import">
             <span>
               {myEmail

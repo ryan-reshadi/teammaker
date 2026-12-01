@@ -4153,3 +4153,66 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
   background-image: linear-gradient(180deg, #fffdf6, #fcedcb);
   box-shadow: 0 7px 14px -11px rgba(60, 45, 20, 0.5);
 }
+
+/* Who can see a group: radio rows in the new-group and settings dialogs. */
+.visibility-choices {
+  border: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.visibility-choices legend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.visibility-choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.visibility-choice > span {
+  display: grid;
+  gap: 2px;
+}
+
+.visibility-choice input {
+  margin-top: 3px;
+}
+
+.visibility-choice strong {
+  font-size: 13px;
+}
+
+.visibility-settings {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.visibility-settings h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.visibility-toggles {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.visibility-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}

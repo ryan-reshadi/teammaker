@@ -6,6 +6,7 @@ import type {
   GroupRole,
   GroupSummary,
   GroupTag,
+  GroupVisibility,
   InviteRef,
 } from '../shared/types'
 import { cleanText } from '../shared/text'
@@ -31,12 +32,64 @@ export type GroupRow = {
   owner_email?: string
   name: string
   k_factor: number
+  visibility: string
+  allow_create_requests: number
+  allow_represent_requests: number
   rev: number
   created_at: number
   updated_at: number
   role?: string | null
   player_count?: number
   member_count?: number
+  average_elo?: number | null
+}
+
+/** The stored visibility, defaulting to the safest level for an old row. */
+export const isGroupVisibility = (value: unknown): value is GroupVisibility =>
+  value === 'public' || value === 'transparent' || value === 'private'
+
+/**
+ * Everything the guard needs to decide who may read a group, in one query.
+ * Liveness is reported rather than filtered so a deleted group is a 404 and
+ * never a silent link seat.
+ */
+export type GroupAccess = {
+  id: string
+  ownerSub: string
+  visibility: GroupVisibility
+  allowCreateRequests: boolean
+  allowRepresentRequests: boolean
+  deleted: boolean
+}
+
+export async function loadGroupAccess(
+  db: Database,
+  groupId: string,
+): Promise<GroupAccess | null> {
+  const row = await db
+    .prepare(
+      `SELECT id, owner_sub, visibility, allow_create_requests,
+              allow_represent_requests, deleted_at
+       FROM groups WHERE id = ?`,
+    )
+    .bind(groupId)
+    .first<{
+      id: string
+      owner_sub: string
+      visibility: string
+      allow_create_requests: number
+      allow_represent_requests: number
+      deleted_at: number | null
+    }>()
+  if (!row) return null
+  return {
+    id: row.id,
+    ownerSub: row.owner_sub,
+    visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
+    allowCreateRequests: row.allow_create_requests !== 0,
+    allowRepresentRequests: row.allow_represent_requests !== 0,
+    deleted: Boolean(row.deleted_at),
+  }
 }
 
 export type TagRow = {
@@ -181,18 +234,22 @@ export async function loadGroupDetail(
   origin?: string,
   /**
    * The guard's verdict for a caller with no row of their own: an invite-link
-   * guest reads as a viewer. Membership still comes from the database for
-   * everyone else.
+   * guest or a visitor to a listed group reads as a viewer. Membership still
+   * comes from the database for everyone else.
    */
   roleOverride?: GroupRole,
+  /** A non-member reader: the member list and its emails are not theirs. */
+  visitor = false,
 ): Promise<GroupDetail | null> {
   const row = await db
     .prepare(
-      `SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
-              g.created_at, g.updated_at,
+      `SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor,
+              g.visibility, g.allow_create_requests, g.allow_represent_requests,
+              g.rev, g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
-              (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) + 1 AS member_count
+              (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) + 1 AS member_count,
+              (SELECT CAST(ROUND(AVG(p.elo)) AS INTEGER) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS average_elo
        FROM groups g
        LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
        WHERE g.id = ? AND g.deleted_at IS NULL`,
@@ -204,6 +261,26 @@ export async function loadGroupDetail(
   if (!isGroupRole(role)) return null
   // Account emails are personal, so only the owner's share view receives them.
   const shareEmails = role === 'owner'
+
+  if (visitor)
+    return {
+      id: row.id,
+      name: row.name,
+      role,
+      kFactor: isKFactor(row.k_factor) ? row.k_factor : DEFAULT_K_FACTOR,
+      rev: row.rev,
+      playerCount: row.player_count ?? 0,
+      memberCount: row.member_count ?? 1,
+      updatedAt: row.updated_at,
+      ownerName: cleanText(row.owner_name || '') || 'Owner',
+      tags: await loadTags(db, groupId),
+      members: [],
+      visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
+      allowCreateRequests: row.allow_create_requests !== 0,
+      allowRepresentRequests: row.allow_represent_requests !== 0,
+      visitor: true,
+      averageElo: row.average_elo ?? null,
+    }
 
   const members = await db
     .prepare(
@@ -254,6 +331,11 @@ export async function loadGroupDetail(
     ownerName: cleanText(row.owner_name || '') || 'Owner',
     tags: await loadTags(db, groupId),
     members: list,
+    visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
+    allowCreateRequests: row.allow_create_requests !== 0,
+    allowRepresentRequests: row.allow_represent_requests !== 0,
+    visitor: false,
+    averageElo: row.average_elo ?? null,
   }
 }
 
@@ -307,13 +389,14 @@ export async function createGroup(
   db: Database,
   user: { sub: string; name?: string; email?: string },
   name: string,
+  visibility: GroupVisibility = 'private',
 ): Promise<GroupSummary> {
   const now = Date.now()
   const id = crypto.randomUUID()
   await db
     .prepare(
-      `INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, visibility, rev, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     )
     .bind(
       id,
@@ -322,6 +405,7 @@ export async function createGroup(
       readEmail(user.email) ?? '',
       name,
       DEFAULT_K_FACTOR,
+      visibility,
       now,
       now,
     )

@@ -28,6 +28,9 @@ const schema = [
     owner_email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     k_factor INTEGER NOT NULL DEFAULT 32,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    allow_create_requests INTEGER NOT NULL DEFAULT 1,
+    allow_represent_requests INTEGER NOT NULL DEFAULT 1,
     rev INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -265,6 +268,14 @@ const MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT
 const INVITE_TOKEN_COLUMN = `ALTER TABLE group_invites ADD COLUMN token TEXT NOT NULL DEFAULT ''`
 const MEMBER_INVITE_COLUMN = `ALTER TABLE group_members ADD COLUMN invite_id TEXT`
 const REQUEST_INVITE_COLUMN = `ALTER TABLE group_player_requests ADD COLUMN invite_id TEXT`
+// Who may find a group: private (invite link only), transparent (listed and
+// readable by anyone) or public (listed, readable and joinable). Existing
+// groups stay private, so deploying changes nobody's access.
+const VISIBILITY_COLUMN = `ALTER TABLE groups ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'`
+// Transparent groups only: whether a non-member may ask for either kind of
+// player. Both off means an invite link is required to ask at all.
+const ALLOW_CREATE_COLUMN = `ALTER TABLE groups ADD COLUMN allow_create_requests INTEGER NOT NULL DEFAULT 1`
+const ALLOW_REPRESENT_COLUMN = `ALTER TABLE groups ADD COLUMN allow_represent_requests INTEGER NOT NULL DEFAULT 1`
 
 const GROUP_COLUMNS = [
   ['players', 'group_id TEXT'],
@@ -320,6 +331,14 @@ const ensureColumns = async (db: Database): Promise<void> => {
   if (!(await hasColumn(db, 'group_members', 'email')))
     emails.push(db.prepare(MEMBER_EMAIL_COLUMN))
   if (emails.length > 0) await db.batch(emails)
+  const listing: Statement[] = []
+  if (!(await hasColumn(db, 'groups', 'visibility')))
+    listing.push(db.prepare(VISIBILITY_COLUMN))
+  if (!(await hasColumn(db, 'groups', 'allow_create_requests')))
+    listing.push(db.prepare(ALLOW_CREATE_COLUMN))
+  if (!(await hasColumn(db, 'groups', 'allow_represent_requests')))
+    listing.push(db.prepare(ALLOW_REPRESENT_COLUMN))
+  if (listing.length > 0) await db.batch(listing)
   const invites: Statement[] = []
   if (!(await hasColumn(db, 'group_invites', 'token')))
     invites.push(db.prepare(INVITE_TOKEN_COLUMN))
@@ -355,6 +374,9 @@ const groupIndexes = [
   `CREATE INDEX IF NOT EXISTS rounds_group ON rounds(group_id, created_at DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS rating_events_group ON rating_events(group_id, position ASC, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS rating_results_group ON rating_results(group_id, event_id)`,
+  // The gallery reads listed groups newest first; the column only exists after
+  // the visibility guard above.
+  `CREATE INDEX IF NOT EXISTS groups_listed ON groups(visibility, updated_at DESC)`,
 ]
 
 /**

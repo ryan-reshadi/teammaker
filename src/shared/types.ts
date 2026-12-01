@@ -26,6 +26,13 @@ export type Player = {
 
 export type GroupRole = 'owner' | 'editor' | 'viewer'
 
+/**
+ * Private groups are reachable only through an invite link, transparent groups
+ * are listed and readable by anyone, and public groups are listed, readable and
+ * joinable. "Transparent" reads as "Open to view" in the interface.
+ */
+export type GroupVisibility = 'public' | 'transparent' | 'private'
+
 /** A group's skill tag. Ids are unique within their group. */
 export type GroupTag = {
   id: string
@@ -82,6 +89,14 @@ export type GroupDetail = GroupSummary & {
   ownerName: string
   tags: GroupTag[]
   members: GroupMember[]
+  visibility: GroupVisibility
+  /** Transparent groups: may a non-member ask for a new player / an existing one? */
+  allowCreateRequests: boolean
+  allowRepresentRequests: boolean
+  /** A non-member reading a listed group: reads and building only. */
+  visitor: boolean
+  /** Rounded average of the live roster, or null while it is empty. */
+  averageElo: number | null
 }
 
 export type GroupInvite = {

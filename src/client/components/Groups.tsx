@@ -4,6 +4,7 @@ import type {
   GroupInvite,
   GroupInvitePreview,
   GroupTag,
+  GroupVisibility,
   Session,
 } from '../../shared/types'
 import { signInHref } from '../../shared/auth'
@@ -29,14 +30,44 @@ const problem = (error: unknown) =>
 const roleLabel = (role: string) =>
   role === 'owner' ? 'Owner' : role === 'editor' ? 'Can edit' : 'View only'
 
+const VISIBILITY_CHOICES: {
+  id: GroupVisibility
+  label: string
+  hint: string
+}[] = [
+  {
+    id: 'public',
+    label: 'Public',
+    hint: 'Listed in Explore. Anyone can read it, join, and add their own player at the group average.',
+  },
+  {
+    id: 'transparent',
+    label: 'Open to view',
+    hint: 'Listed in Explore. Anyone can read and build teams; you choose whether people may ask for a player.',
+  },
+  {
+    id: 'private',
+    label: 'Private',
+    hint: 'Only people with an invite link can open it.',
+  },
+]
+
+const visibilityLabel = (visibility: GroupVisibility) =>
+  visibility === 'public'
+    ? 'Public — listed, readable and joinable'
+    : visibility === 'transparent'
+      ? 'Open to view — listed and readable'
+      : 'Private — invite link only'
+
 export function NewGroupDialog({
   onClose,
   onCreate,
 }: {
   onClose: () => void
-  onCreate: (name: string) => Promise<void>
+  onCreate: (name: string, visibility: GroupVisibility) => Promise<void>
 }) {
   const [name, setName] = useState('')
+  const [visibility, setVisibility] = useState<GroupVisibility>('private')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -46,7 +77,7 @@ export function NewGroupDialog({
     setBusy(true)
     setError('')
     try {
-      await onCreate(name.trim())
+      await onCreate(name.trim(), visibility)
       onClose()
     } catch (problemValue) {
       setError(problem(problemValue))
@@ -72,6 +103,23 @@ export function NewGroupDialog({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+        <fieldset className="visibility-choices">
+          <legend>Who can see this group?</legend>
+          {VISIBILITY_CHOICES.map((choice) => (
+            <label key={choice.id} className="visibility-choice">
+              <input
+                type="radio"
+                name="new-group-visibility"
+                checked={visibility === choice.id}
+                onChange={() => setVisibility(choice.id)}
+              />
+              <span>
+                <strong>{choice.label}</strong>
+                <span className="hint">{choice.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="dialog-actions">
           <button className="primary new-group-button" disabled={!name.trim() || busy}>
@@ -341,8 +389,14 @@ export function GroupSettingsDialog({
 }) {
   const [name, setName] = useState(group.name)
   const [kDraft, setKDraft] = useState(String(group.kFactor))
+  const [visibility, setVisibility] = useState<GroupVisibility>(group.visibility)
+  const [allowCreate, setAllowCreate] = useState(group.allowCreateRequests)
+  const [allowRepresent, setAllowRepresent] = useState(
+    group.allowRepresentRequests,
+  )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const owner = group.role === 'owner'
   const base = `/api/groups/${encodeURIComponent(group.id)}`
 
   const save = async (event: React.FormEvent) => {
@@ -357,7 +411,17 @@ export function GroupSettingsDialog({
     try {
       const body = await api<{ group: GroupDetail }>(
         base,
-        json('PATCH', { name: name.trim(), kFactor }),
+        json('PATCH', {
+          name: name.trim(),
+          kFactor,
+          ...(owner
+            ? {
+                visibility,
+                allowCreateRequests: allowCreate,
+                allowRepresentRequests: allowRepresent,
+              }
+            : {}),
+        }),
       )
       onSaved(body.group)
       onClose()
@@ -411,6 +475,54 @@ export function GroupSettingsDialog({
             Applies to future matches in this group only. Past ratings stay as rated.
           </span>
         </label>
+        <section className="visibility-settings">
+          <h3>Who can see this group</h3>
+          {owner ? (
+            <fieldset className="visibility-choices">
+              <legend className="sr-only">Who can see this group</legend>
+              {VISIBILITY_CHOICES.map((choice) => (
+                <label key={choice.id} className="visibility-choice">
+                  <input
+                    type="radio"
+                    name="group-visibility"
+                    checked={visibility === choice.id}
+                    onChange={() => setVisibility(choice.id)}
+                  />
+                  <span>
+                    <strong>{choice.label}</strong>
+                    <span className="hint">{choice.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          ) : (
+            <p className="hint">{visibilityLabel(group.visibility)}</p>
+          )}
+          {owner && visibility === 'transparent' && (
+            <div className="visibility-toggles">
+              <p className="hint">
+                People who can see this group may ask for a player. With both
+                off, only someone with an invite link can ask.
+              </p>
+              <label className="visibility-toggle">
+                <input
+                  type="checkbox"
+                  checked={allowCreate}
+                  onChange={(event) => setAllowCreate(event.target.checked)}
+                />
+                Let people ask to add a new player
+              </label>
+              <label className="visibility-toggle">
+                <input
+                  type="checkbox"
+                  checked={allowRepresent}
+                  onChange={(event) => setAllowRepresent(event.target.checked)}
+                />
+                Let people ask to represent an existing player
+              </label>
+            </div>
+          )}
+        </section>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="dialog-actions">
           <button className="primary" disabled={busy || !name.trim()}>
