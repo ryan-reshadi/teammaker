@@ -1,4 +1,5 @@
-import type { Player } from '../shared/types'
+import { tagLabel } from '../shared/roles'
+import type { GroupTag, Player } from '../shared/types'
 
 const VIEW_KEY = 'teammaker.rosterView.v1'
 
@@ -26,6 +27,40 @@ export const FIELD_LABELS: Record<RosterField, string> = {
 
 export type RosterDensity = 'compact' | 'comfortable'
 export type RosterSort = 'rank' | 'elo' | 'name' | 'custom'
+
+export const SORT_LABELS: Record<RosterSort, string> = {
+  rank: 'Rank',
+  elo: 'Elo',
+  name: 'Name',
+  custom: 'Custom order',
+}
+
+/** The sidebar's session-only narrowing: it never hides players on reload. */
+export type RosterFilter = {
+  /** Free text matched against name, username, emails and tag labels. */
+  query: string
+  /** Tag ids; a player matches when they carry any selected tag. */
+  tagIds: string[]
+  /** Only players sitting out of this round on this device. */
+  sittingOnly: boolean
+}
+
+export const EMPTY_FILTER: RosterFilter = {
+  query: '',
+  tagIds: [],
+  sittingOnly: false,
+}
+
+export const filterActive = (filter: RosterFilter) =>
+  Boolean(filter.query.trim()) ||
+  filter.tagIds.length > 0 ||
+  filter.sittingOnly
+
+/** How many filters are on, for the clear button and the result count. */
+export const activeFilterCount = (filter: RosterFilter) =>
+  (filter.query.trim() ? 1 : 0) +
+  filter.tagIds.length +
+  (filter.sittingOnly ? 1 : 0)
 
 export type RosterView = {
   fields: RosterField[]
@@ -98,6 +133,19 @@ export function writeRosterView(groupId: string, view: RosterView) {
 }
 
 /**
+ * The sidebar only owns sort and the custom order; the full roster owns which
+ * details and density a group shows. Writing just these two keeps a reorder
+ * from wiping field choices made in the other view.
+ */
+export function writeRosterSort(
+  groupId: string,
+  sort: RosterSort,
+  order: string[],
+) {
+  writeRosterView(groupId, { ...readRosterView(groupId), sort, order })
+}
+
+/**
  * Keep the user's order for players still on the roster and append anyone new
  * in the order the roster gave them, so a saved grid never loses a card.
  */
@@ -147,4 +195,37 @@ export function orderPlayers(
         a.name.localeCompare(b.name),
     )
   return next
+}
+
+/**
+ * Narrow an already-ordered roster. Every word of the query has to match
+ * somewhere on the player, so "ada healer" finds one person rather than every
+ * person with either word; selected tags are ORed so two mains can be shown
+ * together.
+ */
+export function filterPlayers(
+  players: Player[],
+  filter: RosterFilter,
+  context: { tags: GroupTag[]; sitOutIds: string[] },
+): Player[] {
+  const terms = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const wanted = new Set(filter.tagIds)
+  if (terms.length === 0 && wanted.size === 0 && !filter.sittingOnly)
+    return players
+  const sitting = new Set(context.sitOutIds)
+  return players.filter((player) => {
+    if (filter.sittingOnly && !sitting.has(player.id)) return false
+    if (wanted.size > 0 && !player.tags.some((tag) => wanted.has(tag)))
+      return false
+    if (terms.length === 0) return true
+    const haystack = [
+      player.name,
+      player.username ?? '',
+      ...(player.emails ?? []),
+      ...player.tags.map((tag) => tagLabel(context.tags, tag)),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return terms.every((term) => haystack.includes(term))
+  })
 }

@@ -125,7 +125,7 @@ export function NewGroupDialog({
         {error && <p role="alert" className="error">{error}</p>}
         <div className="dialog-actions">
           <button className="primary new-group-button" disabled={!name.trim() || busy}>
-            <span className="new-group-mark" aria-hidden="true">+</span>
+            <span className="new-group-mark" aria-hidden="true" />
             {busy ? 'Creating…' : 'Create group'}
           </button>
           <button type="button" className="quiet" onClick={onClose}>

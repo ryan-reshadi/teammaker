@@ -4,6 +4,7 @@ import type { GroupTag, Player } from '../../shared/types'
 import {
   FIELD_LABELS,
   ROSTER_FIELDS,
+  SORT_LABELS,
   orderPlayers,
   readRosterView,
   reconcileOrder,
@@ -31,13 +32,6 @@ type Props = {
   /** A profile dialog is layered over this view, so Escape belongs to it. */
   profileOpen?: boolean
   onClose: () => void
-}
-
-const sortLabel: Record<RosterSort, string> = {
-  rank: 'Rank',
-  elo: 'Elo',
-  name: 'Name',
-  custom: 'Custom order',
 }
 
 /**
@@ -266,9 +260,9 @@ export function FullRoster({
                   }))
                 }
               >
-                {(Object.keys(sortLabel) as RosterSort[]).map((sort) => (
+                {(Object.keys(SORT_LABELS) as RosterSort[]).map((sort) => (
                   <option key={sort} value={sort}>
-                    {sortLabel[sort]}
+                    {SORT_LABELS[sort]}
                   </option>
                 ))}
               </select>

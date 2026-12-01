@@ -616,7 +616,11 @@ a {
 .roster > .panel-head,
 .roster > .add-form,
 .roster > .bulk-form,
-.roster > .buried-link {
+.roster > .buried-link,
+.roster > .roster-tools,
+.roster > .roster-filter-chips,
+.roster > .roster-sort-hint,
+.roster > .roster-filter-status {
   flex: none;
 }
 
@@ -637,6 +641,135 @@ a {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+/* ── roster sort and filters ──────────────────────────── */
+
+/* The toolbar sits above the list, which is the only part of the panel that
+   scrolls, so find and sort stay put on a long roster. */
+.roster-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.roster-filter-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.input.roster-filter-input {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.roster-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.roster-sort-label {
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.input.roster-sort-select {
+  width: auto;
+  min-height: 36px;
+  padding: 6px 6px 6px 8px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+
+/* Tags and availability are the fastest way in: one visible tap, no menu. */
+.roster-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.roster-filter-chip {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  transition:
+    background-color var(--dur-1) var(--ease-soft),
+    border-color var(--dur-1) var(--ease-soft),
+    color var(--dur-1) var(--ease-soft),
+    transform var(--dur-1) var(--ease-soft);
+}
+
+.roster-filter-chip:hover:not([aria-pressed='true']) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.roster-filter-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #f4f6f0;
+}
+
+.roster-filter-chip:active {
+  transform: translateY(1px);
+}
+
+.roster-filter-chip:focus-visible {
+  border-radius: 999px;
+}
+
+.roster-sort-hint,
+.roster-filter-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.roster-filter-status strong {
+  color: var(--ink-soft);
+}
+
+/* The count only exists while a filter is on, so it eases in rather than
+   popping the list down a row. */
+.roster-filter-status {
+  animation: roster-status-in var(--dur-2) var(--ease-out);
+}
+
+@keyframes roster-status-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.roster-no-matches {
+  margin-top: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .add-form {
@@ -4184,7 +4317,9 @@ button.new-group-button {
   --new-ink: #2c2318;
   --new-mark-bg: #2c2318;
   --new-mark-ink: #f8e6c1;
-  --new-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Enough overshoot to feel springy, not enough to wobble the badge off its
+     centre line on the way round. */
+  --new-spin: cubic-bezier(0.3, 1.32, 0.52, 1);
 
   position: relative;
   display: inline-flex;
@@ -4230,27 +4365,59 @@ button.new-group-button::after {
   pointer-events: none;
 }
 
+/* The plus is drawn, not typed. A text glyph carries the font's side bearings
+   and sits above the baseline of its own line box, so it never lands dead-
+   centre in a circle, and scaling live text re-rasterises the letterform on
+   every frame — that is the shimmer that reads as a janky turn. Two bars on
+   the badge centre exactly and rotate as one crisp shape. */
 .new-group-mark {
+  --mark-arm: 10px;
+  --mark-thickness: 2px;
+
   position: relative;
   z-index: 1;
-  display: grid;
-  place-items: center;
   flex: 0 0 auto;
   width: 22px;
   height: 22px;
   border-radius: 999px;
   background: var(--new-mark-bg);
   color: var(--new-mark-ink);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1;
-  transition: transform 280ms var(--new-spring);
+  /* Keep the badge on its own layer while it turns: the transform has to stay
+     composited or the bars are blurred and repainted mid-spin. */
+  will-change: transform;
+  /* Leaving is quicker than arriving: a pointer moving away is not worth
+     watching all the way out. */
+  transition: transform 200ms var(--ease-out);
 }
 
-/* A plus has four-fold symmetry, so turning it looks like nothing happened;
-   the spring open is what reads under the pointer. */
+.new-group-mark::before,
+.new-group-mark::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--mark-arm);
+  height: var(--mark-thickness);
+  border-radius: calc(var(--mark-thickness) / 2);
+  background: currentColor;
+}
+
+.new-group-mark::before {
+  transform: translate(-50%, -50%);
+}
+
+.new-group-mark::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+/* A quarter turn, eased on --new-spin. A plus maps onto itself at 90deg, so
+   the badge finishes exactly where it started and the motion reads as a spin
+   rather than a lean; the spring overshoots a few degrees and settles, which
+   is what makes it feel pushed by the pointer instead of played at it. One
+   transform about the badge centre, so nothing drifts off axis. */
 button.new-group-button:hover:not(:disabled) .new-group-mark {
-  transform: scale(1.12);
+  transform: rotate(90deg) scale(1.06);
+  transition: transform 340ms var(--new-spin);
 }
 
 button.new-group-button:hover:not(:disabled) {
@@ -4297,9 +4464,10 @@ button.new-group-button.new-group-button--compact::after {
 }
 
 button.new-group-button.new-group-button--compact .new-group-mark {
+  --mark-arm: 8px;
+
   width: 18px;
   height: 18px;
-  font-size: 12.5px;
 }
 
 button.new-group-button.new-group-button--compact:hover:not(:disabled) {

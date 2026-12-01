@@ -1358,9 +1358,7 @@ export function App() {
                 className="new-group-button new-group-button--compact"
                 onClick={() => setDialog('new')}
               >
-                <span className="new-group-mark" aria-hidden="true">
-                  +
-                </span>
+                <span className="new-group-mark" aria-hidden="true" />
                 New group
               </button>
             </div>
@@ -1669,6 +1667,8 @@ export function App() {
               <div className="columns">
                 <div className="column">
                   <Roster
+                    groupId={activeGroup.id}
+                    viewRevision={fullRoster ? 1 : 0}
                     players={players}
                     events={events}
                     kFactor={kFactor}

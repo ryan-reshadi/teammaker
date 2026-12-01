@@ -90,6 +90,15 @@ incomplete sign-in configuration.
   than jumping (and holds still under reduced motion). The list has its own
   scroll rail on desktop and a capped scroll area on narrow screens, so the
   builder stays in view.
+- **Sort and filter the sidebar roster** — the find field matches every word of
+  a query against names, usernames, connected emails and tag labels, while the
+  tag chips and a **Sitting out** chip narrow the list in one tap. **Sort**
+  offers rank, elo, name or the custom order the full roster arranges, so both
+  views describe the roster the same way per group on this device. A narrowed
+  list says how many players are left and offers **Clear filters**; ranks stay
+  the whole roster's, so nobody is renumbered. Sorting and filtering ease each
+  row to its new place and settle revealed rows in, and hold still under
+  reduced motion. Filters are session-only: a reload shows everyone again.
 - **Full roster** — **View full roster** opens a full-screen grid of everyone in
   the group. Choose which details each card shows (username, emails, elo, rank,
   tags, team, sit-out), switch between compact and comfortable density, and sort
@@ -632,8 +641,9 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/customTeams-browser.test.tsx` — the real custom-team components in a
   DOM: a saved round records unassigned players on the bench, and the phone drop
   dock offers every team and the bench while highlighting the drop target.
-- `tests/rosterView.test.ts` — full-roster field/density/sort preferences,
-  custom-order reconciliation and the rank, elo, name and custom orderings.
+- `tests/rosterView.test.ts` — full-roster field/density/sort preferences, the
+  sidebar's word, tag and sit-out filters, custom-order reconciliation and the
+  rank, elo, name and custom orderings.
 - `tests/roles.test.ts` — the legacy catalogue, tag normalization, coverage
   (including a group's own tag ids) and custom-tag ranking.
 - `tests/app.test.ts` — the real API against Miniflare D1: group-scoped CRUD,

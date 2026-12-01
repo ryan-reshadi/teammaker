@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   clampElo,
   skillFromElo,
@@ -7,12 +14,28 @@ import {
 import { playerHistory, sparklinePoints } from '../../shared/history'
 import { tagLabel } from '../../shared/roles'
 import type { GroupTag, Player } from '../../shared/types'
+import {
+  EMPTY_FILTER,
+  SORT_LABELS,
+  filterActive,
+  filterPlayers,
+  orderPlayers,
+  readRosterView,
+  reconcileOrder,
+  writeRosterSort,
+  type RosterFilter,
+  type RosterSort,
+  type RosterView,
+} from '../rosterView'
 import type { PlayerDraft, PlayerPatch } from '../store'
 import { ChevronsIcon, GridIcon } from './Icons'
 import { RolePicker } from './RolePicker'
 import { SkillPicker } from './SkillPicker'
 
 type Props = {
+  groupId: string
+  /** Bumped when the full roster closes, so a reorder made there shows here. */
+  viewRevision: number
   players: Player[]
   events: RatingEventView[]
   kFactor: number
@@ -56,6 +79,8 @@ const parseNames = (text: string) =>
     .slice(0, 50)
 
 export function Roster({
+  groupId,
+  viewRevision,
   players,
   events,
   kFactor,
@@ -99,21 +124,62 @@ export function Roster({
   } | null>(null)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
   const [emailDraft, setEmailDraft] = useState('')
+  const [view, setView] = useState<RosterView>(() => readRosterView(groupId))
+  const [filter, setFilter] = useState<RosterFilter>(EMPTY_FILTER)
+  const filterId = useId()
 
   const sitting = new Set(sitOutIds)
   const folded = new Set(collapsedIds)
   const allFolded =
     players.length > 0 && players.every((player) => folded.has(player.id))
   // #1 is the highest elo. Equal elos keep their roster order, so every player
-  // still gets their own number.
-  const rankById = new Map(
-    [...players]
-      .sort((a, b) => b.elo - a.elo)
-      .map((player, index) => [player.id, index + 1] as const),
+  // still gets their own number, and a filter never renumbers anyone.
+  const rankById = useMemo(
+    () =>
+      new Map(
+        [...players]
+          .sort((a, b) => b.elo - a.elo)
+          .map((player, index) => [player.id, index + 1] as const),
+      ),
+    [players],
   )
   const total = players.reduce((sum, player) => sum + player.elo, 0)
   const benched = players.filter((player) => sitting.has(player.id)).length
   const average = players.length ? Math.round(total / players.length) : 0
+
+  // Sort and custom order are shared with the full roster, so both views
+  // always describe the roster the same way.
+  useEffect(() => {
+    setView(readRosterView(groupId))
+  }, [groupId, viewRevision])
+
+  const ordered = useMemo(
+    () => orderPlayers(players, view, rankById),
+    [players, view, rankById],
+  )
+  const visible = useMemo(
+    () => filterPlayers(ordered, filter, { tags, sitOutIds }),
+    [ordered, filter, tags, sitOutIds],
+  )
+  const narrowed = filterActive(filter)
+
+  /** Sorting also saves the reconciled order, so Custom starts from what is on screen. */
+  const chooseSort = (sort: RosterSort) => {
+    const order = reconcileOrder(
+      view.order,
+      players.map((player) => player.id),
+    )
+    setView({ ...view, sort, order })
+    writeRosterSort(groupId, sort, order)
+  }
+
+  const toggleTag = (id: string) =>
+    setFilter((current) => ({
+      ...current,
+      tagIds: current.tagIds.includes(id)
+        ? current.tagIds.filter((entry) => entry !== id)
+        : [...current.tagIds, id],
+    }))
 
   const rows = useRef(new Map<string, HTMLLIElement>())
   const heightsBefore = useRef(new Map<string, number>())
@@ -199,6 +265,73 @@ export function Roster({
         })
     }
   }, [collapsedIds])
+
+  // Sorting or narrowing the list moves cards; the browser would jump them to
+  // their new slot, so each row is eased from where it was. A row the filter
+  // just revealed settles in with a short stagger instead. Both are skipped
+  // when a fold is what changed, since the fold already animates that move,
+  // and when the reader asked for less motion.
+  const layouts = useRef(new Map<string, number>())
+  const flipKey = visible.map((player) => player.id).join('|')
+  const lastFlipKey = useRef(flipKey)
+  const lastFoldedIds = useRef(collapsedIds)
+  const measured = useRef(false)
+
+  useLayoutEffect(() => {
+    const before = layouts.current
+    const next = new Map<string, number>()
+    for (const [id, row] of rows.current)
+      next.set(id, row.getBoundingClientRect().top)
+    const changed = lastFlipKey.current !== flipKey
+    const foldedChanged = lastFoldedIds.current !== collapsedIds
+    lastFlipKey.current = flipKey
+    lastFoldedIds.current = collapsedIds
+    layouts.current = next
+    // The first pass only records where every row lives.
+    const first = !measured.current
+    measured.current = true
+    if (!changed || foldedChanged || first) return
+    // Older engines have no Web Animations; the list still reorders, it just
+    // lands instantly instead of easing.
+    if (
+      typeof Element === 'undefined' ||
+      typeof Element.prototype.animate !== 'function'
+    )
+      return
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduceMotion) return
+    const ease = 'cubic-bezier(0.22, 0.61, 0.36, 1)'
+    let entering = 0
+    for (const player of visible) {
+      const row = rows.current.get(player.id)
+      if (!row) continue
+      const top = next.get(player.id)
+      const from = before.get(player.id)
+      if (from === undefined || top === undefined) {
+        row.animate(
+          [
+            { opacity: 0, transform: 'translateY(-6px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          {
+            duration: 200,
+            delay: Math.min(entering++, 6) * 18,
+            easing: ease,
+            fill: 'backwards',
+          },
+        )
+        continue
+      }
+      const delta = from - top
+      if (Math.abs(delta) < 2) continue
+      row.animate(
+        [{ transform: `translateY(${delta}px)` }, { transform: 'none' }],
+        { duration: 240, easing: ease },
+      )
+    }
+  }, [flipKey, collapsedIds, visible])
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -309,6 +442,118 @@ export function Roster({
         </div>
       </div>
 
+      {players.length > 0 && (
+        <>
+          <div className="roster-tools">
+            <div className="roster-filter-field">
+              <label className="sr-only" htmlFor={filterId}>
+                Filter players by name, username or tag
+              </label>
+              <input
+                id={filterId}
+                type="search"
+                className="input roster-filter-input"
+                placeholder="Filter players…"
+                value={filter.query}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) =>
+                  setFilter((current) => ({
+                    ...current,
+                    query: event.target.value,
+                  }))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && filter.query) {
+                    event.preventDefault()
+                    setFilter((current) => ({ ...current, query: '' }))
+                  }
+                }}
+              />
+            </div>
+            <label className="roster-sort">
+              <span className="roster-sort-label">Sort</span>
+              <select
+                className="input roster-sort-select"
+                value={view.sort}
+                onChange={(event) =>
+                  chooseSort(event.target.value as RosterSort)
+                }
+              >
+                {(Object.keys(SORT_LABELS) as RosterSort[]).map((sort) => (
+                  <option key={sort} value={sort}>
+                    {SORT_LABELS[sort]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {(tags.length > 0 || sitOutIds.length > 0) && (
+            <div
+              className="roster-filter-chips"
+              role="group"
+              aria-label="Filter the roster"
+            >
+              {tags.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className="chip roster-filter-chip"
+                  aria-pressed={filter.tagIds.includes(tag.id)}
+                  onClick={() => toggleTag(tag.id)}
+                >
+                  {tag.label}
+                </button>
+              ))}
+              {sitOutIds.length > 0 && (
+                <button
+                  type="button"
+                  className="chip roster-filter-chip"
+                  aria-pressed={filter.sittingOnly}
+                  onClick={() =>
+                    setFilter((current) => ({
+                      ...current,
+                      sittingOnly: !current.sittingOnly,
+                    }))
+                  }
+                >
+                  Sitting out
+                </button>
+              )}
+            </div>
+          )}
+
+          {view.sort === 'custom' && (
+            <p className="roster-sort-hint">
+              Custom order · arrange it in{' '}
+              <button
+                type="button"
+                className="quiet"
+                onClick={onOpenFullRoster}
+              >
+                View full roster
+              </button>
+            </p>
+          )}
+
+          {narrowed && (
+            <div className="roster-filter-status">
+              <span role="status">
+                Showing <strong>{visible.length}</strong> of {players.length}
+              </span>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => setFilter(EMPTY_FILTER)}
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
       {canEdit && (
         <>
           <form className="add-form" onSubmit={add}>
@@ -395,9 +640,12 @@ export function Roster({
             ? 'Add your players and rate each one from 1 to 10. That rating seeds their elo (100 points a point); matches tune it from there.'
             : 'This group has no players yet. Someone with edit access can add them.'}
         </p>
+      ) : visible.length === 0 ? (
+        // The count and its Clear filters sit right above this line.
+        <p className="roster-no-matches">No players match these filters.</p>
       ) : (
         <ul className="player-list">
-          {players.map((player) => {
+          {visible.map((player) => {
             const band = skillFromElo(player.elo)
             const history = playerHistory(events, player.id)
             const trend =
