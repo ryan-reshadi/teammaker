@@ -115,6 +115,19 @@ const schema = [
   `CREATE INDEX IF NOT EXISTS player_requests_group ON group_player_requests(group_id, status, created_at)`,
   // One open request per member per group.
   `CREATE UNIQUE INDEX IF NOT EXISTS player_requests_pending ON group_player_requests(group_id, requester_sub) WHERE status = 'pending'`,
+  // A bookmark is a shortcut, never a permission: the row outlives the seat it
+  // was made from. `lost_at` records when the group stopped being reachable and
+  // `noticed_at` when the person was told, so the warning is shown once and
+  // then stays quiet until access comes back.
+  `CREATE TABLE IF NOT EXISTS group_bookmarks (
+    user_sub TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    lost_at INTEGER,
+    noticed_at INTEGER,
+    PRIMARY KEY (user_sub, group_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS group_bookmarks_user ON group_bookmarks(user_sub)`,
   `CREATE TABLE IF NOT EXISTS players (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
@@ -243,6 +256,7 @@ export const REQUIRED_TABLES = [
   'group_tags',
   'group_player_emails',
   'group_player_requests',
+  'group_bookmarks',
   'group_rating_meta',
   'group_squashes',
   'group_player_profiles',

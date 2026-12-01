@@ -223,8 +223,11 @@ emails, and every write answers 403.
 Which invite link a member or a request came through is share-menu information:
 the owner is handed the link again, an editor sees which role and when, and a viewer never does. The server is the authority. Every `/api/groups/:id/*` route resolves membership
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
-on any mutation. Client role state is display only. All mutations are
-same-origin checked, and responses are `Cache-Control: private, no-store`. Every
+on any mutation. Client role state is display only. A bookmark is a per-account
+shortcut and never a permission: saving one needs the same access as reading
+the group, and opening it still goes through the guard, so a bookmark to a
+group whose access ended reports that instead of granting anything. All
+mutations are same-origin checked, and responses are `Cache-Control: private, no-store`. Every
 response also carries a CSP with `frame-ancestors 'none'`, nosniff, a
 same-origin referrer policy and a permissions policy. Sources are
 same-origin by default, with these exceptions: `script-src` adds
@@ -415,6 +418,10 @@ group_player_requests(id TEXT PRIMARY KEY, group_id TEXT, requester_sub TEXT,
                       decided_at INTEGER, created_at INTEGER,
                       updated_at INTEGER)
 
+group_bookmarks(user_sub TEXT, group_id TEXT, created_at INTEGER,
+                lost_at INTEGER, noticed_at INTEGER,
+                PRIMARY KEY (user_sub, group_id))
+
 group_tags(group_id TEXT, id TEXT, label TEXT, short TEXT, sort INTEGER,
            created_at INTEGER, updated_at INTEGER,
            PRIMARY KEY (group_id, id))
@@ -547,6 +554,9 @@ accounts, the same menu lists them so one can be chosen again.
 | GET | `/api/health` | liveness and schema state |
 | GET | `/api/gallery` | public and open groups, `?q=` and `?offset=`; no account needed, 60/min |
 | GET | `/api/me/profile` | the public/open groups where your approved claim holds a player |
+| GET | `/api/bookmarks` | your bookmarked groups, each with whether it can still be opened |
+| PUT/DELETE | `/api/bookmarks/:id` | save or clear one; saving needs ownership, membership or a listed group, clearing always works |
+| POST | `/api/bookmarks/acknowledge` | stop showing the lost-access notice for this account's bookmarks |
 | GET | `/api/groups` | groups you own or belong to, with your role |
 | POST | `/api/groups` | `{ name, visibility? }`; 25 owned groups per account |
 | GET | `/api/groups/:id` | group, tags, members and your role; members carry the link they joined through for owners and editors |

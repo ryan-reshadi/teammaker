@@ -1,6 +1,7 @@
 import { DEFAULT_K_FACTOR, isKFactor } from '../shared/elo'
 import { ROLE_IDS, ROLES } from '../shared/roles'
 import type {
+  BookmarkedGroup,
   GroupDetail,
   GroupMember,
   GroupRole,
@@ -13,6 +14,7 @@ import { cleanText } from '../shared/text'
 import type { Database, Statement } from './db'
 
 export const MAX_GROUPS = 25
+export const MAX_BOOKMARKS = 200
 export const MAX_MEMBERS = 100
 export const MAX_TAGS = 16
 export const MAX_GROUP_NAME = 40
@@ -351,6 +353,115 @@ export async function listGroups(
       },
     ]
   })
+}
+
+/** One bookmark joined with its group and the caller's own seat in it. */
+export type BookmarkRow = {
+  group_id: string
+  created_at: number
+  lost_at: number | null
+  noticed_at: number | null
+  name: string | null
+  visibility: string | null
+  owner_sub: string | null
+  deleted_at: number | null
+  member_role: string | null
+  player_count: number
+  member_count: number
+}
+
+/**
+ * The account's bookmarks with the access each one still carries.
+ *
+ * Reading is also the moment a lost or regained seat is noticed: the result
+ * records `lost_at` the first time a group stops being reachable and clears it
+ * (with `noticed_at`) when access returns, so the app can say what happened
+ * once instead of the group quietly disappearing from the list. Both updates
+ * are idempotent, so two tabs reading at the same time agree.
+ *
+ * A bookmark carries no permission of its own: whether the group can be opened
+ * is decided here from ownership, membership and visibility, and every read of
+ * the group still goes through `groupGuard`.
+ */
+export async function loadBookmarks(
+  db: Database,
+  sub: string,
+): Promise<BookmarkedGroup[]> {
+  const rows = await db
+    .prepare(
+      `SELECT b.group_id, b.created_at, b.lost_at, b.noticed_at,
+              g.name, g.visibility, g.owner_sub, g.deleted_at,
+              m.role AS member_role,
+              (SELECT COUNT(*) FROM players p
+                WHERE p.group_id = b.group_id AND p.deleted_at IS NULL) AS player_count,
+              (SELECT COUNT(*) FROM group_members gm
+                WHERE gm.group_id = b.group_id) + 1 AS member_count
+       FROM group_bookmarks b
+       LEFT JOIN groups g ON g.id = b.group_id
+       LEFT JOIN group_members m
+         ON m.group_id = b.group_id AND m.user_sub = b.user_sub
+       WHERE b.user_sub = ?
+       ORDER BY b.created_at DESC, b.group_id ASC`,
+    )
+    .bind(sub)
+    .all<BookmarkRow>()
+
+  const now = Date.now()
+  const lost: string[] = []
+  const restored: string[] = []
+  const bookmarks = rows.results.map((row): BookmarkedGroup => {
+    const live = row.name !== null && row.deleted_at === null
+    const role =
+      row.owner_sub === sub
+        ? 'owner'
+        : row.member_role === 'editor' || row.member_role === 'viewer'
+          ? row.member_role
+          : null
+    const listed =
+      row.visibility === 'public' || row.visibility === 'transparent'
+    const accessible = Boolean(live && (role !== null || listed))
+    if (accessible && row.lost_at !== null) restored.push(row.group_id)
+    else if (!accessible && row.lost_at === null) lost.push(row.group_id)
+    return {
+      id: row.group_id,
+      // A group deleted outright is still named by whoever was told about it.
+      name:
+        cleanText(row.name ?? '') || 'A group that is no longer available',
+      role,
+      visibility: isGroupVisibility(row.visibility) ? row.visibility : null,
+      accessible,
+      ...(accessible ? {} : { lostAt: row.lost_at ?? now }),
+      ...(row.noticed_at === null ? {} : { noticedAt: row.noticed_at }),
+      addedAt: row.created_at,
+      playerCount: accessible ? row.player_count : 0,
+      memberCount: accessible ? row.member_count : 0,
+    }
+  })
+
+  if (lost.length === 0 && restored.length === 0) return bookmarks
+  const statements: Statement[] = []
+  if (lost.length > 0)
+    statements.push(
+      db
+        .prepare(
+          `UPDATE group_bookmarks SET lost_at = ?
+           WHERE user_sub = ? AND lost_at IS NULL
+             AND group_id IN (${lost.map(() => '?').join(', ')})`,
+        )
+        .bind(now, sub, ...lost),
+    )
+  if (restored.length > 0)
+    statements.push(
+      db
+        .prepare(
+          `UPDATE group_bookmarks SET lost_at = NULL, noticed_at = NULL
+           WHERE user_sub = ?
+             AND group_id IN (${restored.map(() => '?').join(', ')})`,
+        )
+        .bind(sub, ...restored),
+    )
+  await db.batch(statements)
+  return bookmarks
 }
 
 /**

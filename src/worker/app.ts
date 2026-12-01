@@ -54,6 +54,7 @@ import {
   type Statement,
 } from './db'
 import {
+  MAX_BOOKMARKS,
   MAX_EMAILS_PER_PLAYER,
   MAX_GROUPS,
   MAX_MEMBERS,
@@ -67,6 +68,7 @@ import {
   inviteRef,
   isGroupRole,
   isGroupVisibility,
+  loadBookmarks,
   listGroups,
   loadGroupDetail,
   loadTags,
@@ -1490,6 +1492,106 @@ export function createApp(
       })
     }
     return c.json({ players })
+  })
+
+  // ---- bookmarks ---------------------------------------------------------
+
+  /**
+   * A bookmark is an account-level shortcut, so these routes sit outside the
+   * group guard: a removed member, a group turned private or an archived group
+   * must still be able to read and clear the bookmark that points at it.
+   */
+  app.use('/api/bookmarks', sessionGuard(authenticate))
+  app.use('/api/bookmarks/*', sessionGuard(authenticate))
+
+  app.get('/api/bookmarks', async (c) =>
+    c.json({ bookmarks: await loadBookmarks(c.get('db'), c.get('user').sub) }),
+  )
+
+  /** The lost-access notice was seen: it is not shown again. */
+  app.post('/api/bookmarks/acknowledge', async (c) => {
+    await c
+      .get('db')
+      .prepare(
+        `UPDATE group_bookmarks SET noticed_at = ?
+         WHERE user_sub = ? AND lost_at IS NOT NULL AND noticed_at IS NULL`,
+      )
+      .bind(Date.now(), c.get('user').sub)
+      .run()
+    return c.json({ ok: true })
+  })
+
+  app.put('/api/bookmarks/:groupId', async (c) => {
+    const db = c.get('db')
+    const user = c.get('user')
+    const groupId = c.req.param('groupId')
+    // Bookmarking names a group by id, so the answer must not confirm a private
+    // group the caller cannot read. Owner, member and every listed group pass.
+    const row = await db
+      .prepare(
+        `SELECT g.visibility, g.deleted_at, g.owner_sub,
+                m.user_sub AS member_sub
+         FROM groups g
+         LEFT JOIN group_members m
+           ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ?`,
+      )
+      .bind(user.sub, groupId)
+      .first<{
+        visibility: string
+        deleted_at: number | null
+        owner_sub: string
+        member_sub: string | null
+      }>()
+    const live = Boolean(row && row.deleted_at === null)
+    const listed =
+      row !== null &&
+      (row.visibility === 'public' || row.visibility === 'transparent')
+    const member = Boolean(
+      row && (row.owner_sub === user.sub || row.member_sub),
+    )
+    if (!live || (!member && !listed))
+      return c.json({ error: 'Group not found.' }, 404)
+    // Bookmarking twice is a no-op, so a double click cannot spend the quota.
+    const existing = await db
+      .prepare(
+        'SELECT group_id FROM group_bookmarks WHERE user_sub = ? AND group_id = ?',
+      )
+      .bind(user.sub, groupId)
+      .first()
+    if (existing) return c.json({ bookmarked: true })
+    const total = await db
+      .prepare(
+        'SELECT COUNT(*) AS total FROM group_bookmarks WHERE user_sub = ?',
+      )
+      .bind(user.sub)
+      .first<{ total: number }>()
+    if ((total?.total ?? 0) >= MAX_BOOKMARKS)
+      return c.json(
+        { error: `You can bookmark up to ${MAX_BOOKMARKS} groups.` },
+        400,
+      )
+    await db
+      .prepare(
+        `INSERT INTO group_bookmarks (user_sub, group_id, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_sub, group_id) DO NOTHING`,
+      )
+      .bind(user.sub, groupId, Date.now())
+      .run()
+    return c.json({ bookmarked: true }, 201)
+  })
+
+  app.delete('/api/bookmarks/:groupId', async (c) => {
+    // Always allowed: once access is gone this is the only way to clear the row.
+    await c
+      .get('db')
+      .prepare(
+        'DELETE FROM group_bookmarks WHERE user_sub = ? AND group_id = ?',
+      )
+      .bind(c.get('user').sub, c.req.param('groupId'))
+      .run()
+    return c.json({ bookmarked: false })
   })
 
   app.get('/api/groups', async (c) => {

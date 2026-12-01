@@ -99,6 +99,30 @@ export type GroupDetail = GroupSummary & {
   averageElo: number | null
 }
 
+/**
+ * A group this account bookmarked. A bookmark is a shortcut, never a
+ * permission: every read still resolves access on the server. A group that
+ * stops being reachable keeps its bookmark so the person can see what went
+ * away, ask for a new link, and remove the row when they are done.
+ */
+export type BookmarkedGroup = {
+  id: string
+  name: string
+  /** The caller's role, or null when they no longer belong to the group. */
+  role: GroupRole | null
+  /** Null only when the group row itself is gone. */
+  visibility: GroupVisibility | null
+  /** Can the group still be opened? False once access is lost. */
+  accessible: boolean
+  /** When access was lost; absent while the group is still reachable. */
+  lostAt?: number
+  /** When the person was told access was lost; absent until they are. */
+  noticedAt?: number
+  addedAt: number
+  playerCount: number
+  memberCount: number
+}
+
 /** One public or transparent group where an approved claim holds a player. */
 export type RepresentedPlayer = {
   group: { id: string; name: string; visibility: 'public' | 'transparent' }
