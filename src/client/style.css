@@ -405,6 +405,100 @@ a {
   text-underline-offset: 3px;
 }
 
+/* ── action pills ─────────────────────────────────────── */
+
+/* The actions that used to be underlined text — the header options and the
+   roster's own head — are real controls now: one pill family, one glyph grid,
+   one hover surface and one press. Header pills stay unfilled so the bar
+   reads as navigation; `--solid` gives the roster head the cream edge of a
+   panel control. Share keeps its filled primary. */
+.tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 11px 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12.75px;
+  font-weight: 500;
+  line-height: 1.15;
+  white-space: nowrap;
+  transition:
+    color var(--dur-1) var(--ease-soft),
+    background-color var(--dur-1) var(--ease-soft),
+    border-color var(--dur-1) var(--ease-soft),
+    box-shadow var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
+}
+
+.tool-button svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: #6b7d69;
+  transition:
+    color var(--dur-1) var(--ease-soft),
+    scale var(--dur-2) var(--ease-out),
+    transform var(--dur-3) var(--ease-out);
+}
+
+/* One surface for every pill, so the pointer only has to learn it once. */
+.tool-button:hover:not(:disabled) {
+  color: var(--accent);
+  background: #fffefa;
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 2px rgba(29, 44, 35, 0.08),
+    0 8px 16px -12px rgba(29, 44, 35, 0.55);
+}
+
+.tool-button:hover:not(:disabled) svg {
+  color: var(--accent);
+  scale: 1.06;
+}
+
+.tool-button:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.985);
+  box-shadow: inset 0 1px 2px rgba(29, 44, 35, 0.16);
+  transition-duration: var(--dur-1);
+}
+
+/* A pill has to stay a pill under the ring, which the global focus style
+   rounds down to 6px. */
+.tool-button:focus-visible {
+  border-radius: 999px;
+}
+
+/* The header's paper band is a shade darker than the pills, so the options
+   keep a soft cream face there rather than floating as bare text. */
+.app-header .tool-button {
+  border-color: var(--line);
+  background: rgba(255, 254, 250, 0.72);
+}
+
+.tool-button--solid {
+  border-color: var(--line-strong);
+  background: #fffefa;
+  box-shadow: 0 1px 1px -1px rgba(29, 44, 35, 0.35);
+}
+
+.tool-button--sm {
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px 4px 9px;
+  font-size: 12.25px;
+}
+
+.tool-button--sm svg {
+  width: 14px;
+  height: 14px;
+}
+
 /* ── page ─────────────────────────────────────────────── */
 
 .page {
@@ -524,6 +618,17 @@ a {
 .roster > .bulk-form,
 .roster > .buried-link {
   flex: none;
+}
+
+/* The head actions are pills now, so they take their own row instead of
+   squeezing the roster's totals into a narrow column. */
+.roster > .panel-head {
+  flex-wrap: wrap;
+}
+
+.roster > .panel-head > .panel-head-actions {
+  flex: 1 1 100%;
+  justify-content: flex-start;
 }
 
 .roster .player-list {
@@ -950,9 +1055,10 @@ body.dragging-player {
   margin-top: 2px;
 }
 
-.collapse-all {
-  font-size: 11.5px;
-  white-space: nowrap;
+/* One chevron pair, turned over when the list is already folded: the label
+   changes too, so the turn is decoration rather than the only state cue. */
+.collapse-all[data-folded='true'] svg {
+  transform: rotate(180deg);
 }
 
 .player-name {
@@ -3576,7 +3682,25 @@ button.generate {
 }
 
 .share-button {
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 6px 14px 6px 12px;
+  /* One shape language across the header: the chips, New group and these
+     options are all pills, so the filled primary is too. */
+  border-radius: 999px;
+}
+
+.share-button svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  transition: scale var(--dur-2) var(--ease-out);
+}
+
+.share-button:hover:not(:disabled) svg {
+  scale: 1.08;
 }
 
 .empty-group {
@@ -4024,6 +4148,20 @@ button.generate {
   .account,
   .app-header .link-button {
     font-size: 12px;
+  }
+
+  /* The banner already wraps on a phone; tighter pills keep the options on
+     two rows instead of three. */
+  .app-header .tool-button {
+    gap: 5px;
+    min-height: 29px;
+    padding: 4px 9px 4px 8px;
+    font-size: 12px;
+  }
+
+  .app-header .tool-button svg {
+    width: 13px;
+    height: 13px;
   }
 }
 

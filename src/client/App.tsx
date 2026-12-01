@@ -34,6 +34,14 @@ import { Build } from './components/Build'
 import { FullRoster } from './components/FullRoster'
 import { Gallery } from './components/Gallery'
 import {
+  ArrowLeftIcon,
+  CompassIcon,
+  InboxIcon,
+  ShareIcon,
+  SlidersIcon,
+  TagIcon,
+} from './components/Icons'
+import {
   assignPlayer,
   emptyTeams,
   reconcileTeams,
@@ -1313,10 +1321,11 @@ export function App() {
               </span>
               <button
                 type="button"
-                className="quiet group-exit"
+                className="tool-button group-exit"
                 onClick={leaveGalleryGroup}
               >
-                Back to Explore
+                <ArrowLeftIcon />
+                <span>Back to Explore</span>
               </button>
             </div>
           ) : remote ? (
@@ -1365,8 +1374,13 @@ export function App() {
             </span>
           )}
           {!openedGroupId && !browse && (
-            <button type="button" className="quiet" onClick={openExplore}>
-              Explore
+            <button
+              type="button"
+              className="tool-button"
+              onClick={openExplore}
+            >
+              <CompassIcon />
+              <span>Explore</span>
             </button>
           )}
           {!browse && activeGroup && (
@@ -1381,32 +1395,37 @@ export function App() {
           {!browse && remote && activeGroup && !activeGroup.visitor && (
             <button
               type="button"
-              className="quiet"
+              className="tool-button"
               onClick={() => setDialog('settings')}
               disabled={!canEdit}
               title={
                 canEdit ? 'Group settings' : 'Only editors can change group settings'
               }
             >
-              Settings
+              <SlidersIcon />
+              <span>Settings</span>
             </button>
           )}
           {!browse && activeGroup && canEdit && (
             <button
               type="button"
-              className="quiet"
+              className="tool-button"
               onClick={() => setDialog('tags')}
             >
-              Tags
+              <TagIcon />
+              <span>Tags</span>
             </button>
           )}
           {!browse && remote && activeGroup && canEdit && (
             <button
               type="button"
-              className="quiet"
+              className="tool-button"
               onClick={() => setDialog('requests')}
             >
-              Requests{requests.length > 0 ? ` (${requests.length})` : ''}
+              <InboxIcon />
+              <span>
+                Requests{requests.length > 0 ? ` (${requests.length})` : ''}
+              </span>
             </button>
           )}
           {!browse && remote && activeGroup && role === 'owner' && (
@@ -1415,7 +1434,8 @@ export function App() {
               className="primary share-button"
               onClick={() => setDialog('share')}
             >
-              Share
+              <ShareIcon />
+              <span>Share</span>
             </button>
           )}
           {live && (

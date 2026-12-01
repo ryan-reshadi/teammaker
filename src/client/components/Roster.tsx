@@ -8,6 +8,7 @@ import { playerHistory, sparklinePoints } from '../../shared/history'
 import { tagLabel } from '../../shared/roles'
 import type { GroupTag, Player } from '../../shared/types'
 import type { PlayerDraft, PlayerPatch } from '../store'
+import { ChevronsIcon, GridIcon } from './Icons'
 import { RolePicker } from './RolePicker'
 import { SkillPicker } from './SkillPicker'
 
@@ -286,19 +287,22 @@ export function Roster({
         <div className="panel-head-actions">
           <button
             type="button"
-            className="quiet view-roster"
+            className="tool-button tool-button--solid tool-button--sm view-roster"
             onClick={onOpenFullRoster}
             disabled={players.length === 0}
           >
-            View full roster
+            <GridIcon />
+            <span>View full roster</span>
           </button>
           {players.length > 0 && (
             <button
               type="button"
-              className="quiet collapse-all"
+              className="tool-button tool-button--solid tool-button--sm collapse-all"
               onClick={toggleAll}
+              data-folded={allFolded}
             >
-              {allFolded ? 'Uncollapse all' : 'Collapse all'}
+              <ChevronsIcon />
+              <span>{allFolded ? 'Uncollapse all' : 'Collapse all'}</span>
             </button>
           )}
           {!canEdit && <span className="chip">View only</span>}
