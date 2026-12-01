@@ -731,11 +731,6 @@ export function Roster({
                         {connectedIds.includes(player.id) && (
                           <span className="chip good player-you">You</span>
                         )}
-                        {team !== null && (
-                          <span className="chip good player-team">
-                            Team {team + 1}
-                          </span>
-                        )}
                       </span>
                       <span className="placement-line placement-meta">
                         {player.username && (
@@ -748,6 +743,15 @@ export function Roster({
                           {armed ? 'Tap a team' : 'Tap or drag'}
                         </span>
                       </span>
+                      {/* The assigned team gets its own third line, so it
+                          never crowds the name on the first one. */}
+                      {team !== null && (
+                        <span className="placement-line">
+                          <span className="chip good player-team">
+                            Team {team + 1}
+                          </span>
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"

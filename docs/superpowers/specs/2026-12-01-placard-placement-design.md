@@ -72,12 +72,15 @@ approach B, and it inverts the thing that is actually being moved.
 Custom mode only, in `src/client/components/Roster.tsx`:
 
 ```
-⠿ │ #1  Ada Lovelace         [Team 2]  ○  ← availability
-  │ @ada · 812 elo   Tap or drag     ◍  ← profile
+⠿ │ #1  Ada Lovelace                  ○  ← availability
+  │ @ada · 812 elo   Tap or drag      ◍  ← profile
+  │ [Team 2]
 ```
 
 - The body is one `<button id="placard-arm-…">`, about 260–330px wide and 44px
   tall: the largest target on the card, and the same target the drag starts from.
+- The assigned team sits on its own third line, below the name and the elo, so
+  it never crowds the name; a player on no team keeps the two-line card.
 - The profile button replaces the name as the way to a profile in this mode. It
   is omitted in device-only groups, where no profile exists.
 - Availability stays: marking a player unavailable removes them from a team, so
