@@ -14,6 +14,7 @@ import {
 import { playerHistory, sparklinePoints } from '../../shared/history'
 import { tagLabel } from '../../shared/roles'
 import type { GroupTag, Player } from '../../shared/types'
+import { readAddFormFolded, writeAddFormFolded } from '../localState'
 import {
   EMPTY_FILTER,
   SORT_LABELS,
@@ -138,7 +139,9 @@ export function Roster({
   const [emailDraft, setEmailDraft] = useState('')
   const [view, setView] = useState<RosterView>(() => readRosterView(groupId))
   const [filter, setFilter] = useState<RosterFilter>(EMPTY_FILTER)
+  const [addFolded, setAddFolded] = useState(() => readAddFormFolded(groupId))
   const filterId = useId()
+  const addFormId = useId()
 
   const sitting = new Set(sitOutIds)
   const folded = new Set(collapsedIds)
@@ -164,6 +167,17 @@ export function Roster({
   useEffect(() => {
     setView(readRosterView(groupId))
   }, [groupId, viewRevision])
+
+  // The add-player fold is a per-group preference, like the folded placards.
+  useEffect(() => {
+    setAddFolded(readAddFormFolded(groupId))
+  }, [groupId])
+
+  const toggleAddForm = () => {
+    const next = !addFolded
+    setAddFolded(next)
+    writeAddFormFolded(groupId, next)
+  }
 
   const ordered = useMemo(
     () => orderPlayers(players, view, rankById),
@@ -561,81 +575,115 @@ export function Roster({
 
       {canEdit && (
         <>
-          <form className="add-form" onSubmit={add}>
-            <input
-              className="input"
-              value={draftName}
-              maxLength={40}
-              placeholder="Add a player…"
-              aria-label="New player name"
-              onChange={(event) => setDraftName(event.target.value)}
-            />
-            <input
-              className="input"
-              value={draftUsername}
-              maxLength={32}
-              placeholder="Username (optional)…"
-              aria-label="New player username"
-              onChange={(event) => setDraftUsername(event.target.value)}
-            />
-            <div className="add-row">
-              <SkillPicker
-                value={draftSkill}
-                onChange={setDraftSkill}
-                label="Starting rating for the new player"
-              />
-              <button
-                className="primary"
-                disabled={!draftName.trim() || players.length >= 200}
-              >
-                Add
-              </button>
-            </div>
-            {tags.length > 0 && (
-              <div className="draft-roles">
-                <span className="draft-roles-label">Tags for the new player</span>
-                <RolePicker
-                  tags={tags}
-                  value={draftTags}
-                  onChange={setDraftTags}
-                  label="Tags for the new player"
-                />
-              </div>
-            )}
-          </form>
-
-          {bulk ? (
-            <form className="bulk-form" onSubmit={addBulk}>
-              <label htmlFor="bulk-names">
-                One name per line or separated by commas — everyone joins at 5.
-              </label>
-              <textarea
-                id="bulk-names"
-                rows={4}
-                value={bulkText}
-                onChange={(event) => setBulkText(event.target.value)}
-              />
-              <div className="bulk-actions">
-                <button className="primary" disabled={!parseNames(bulkText).length}>
-                  Add {parseNames(bulkText).length || ''} players
-                </button>
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => {
-                    setBulk(false)
-                    setBulkText('')
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          ) : (
-            <button type="button" className="buried-link" onClick={() => setBulk(true)}>
-              Add several at once
+          {/* The add-player controls fold away as one row, so a long roster can
+              start at the list. */}
+          <div className="add-player-head">
+            <button
+              type="button"
+              className="add-player-toggle"
+              aria-expanded={!addFolded}
+              aria-controls={addFormId}
+              aria-label={
+                addFolded ? 'Show the add player form' : 'Hide the add player form'
+              }
+              title={
+                addFolded ? 'Show the add player form' : 'Hide the add player form'
+              }
+              onClick={toggleAddForm}
+            >
+              <span className="add-player-chevron" aria-hidden="true">
+                {addFolded ? '▸' : '▾'}
+              </span>
+              <span>Add a player</span>
             </button>
-          )}
+          </div>
+          <div className="add-player-body" id={addFormId} hidden={addFolded}>
+            <form className="add-form" onSubmit={add}>
+              <input
+                className="input"
+                value={draftName}
+                maxLength={40}
+                placeholder="Add a player…"
+                aria-label="New player name"
+                onChange={(event) => setDraftName(event.target.value)}
+              />
+              <input
+                className="input"
+                value={draftUsername}
+                maxLength={32}
+                placeholder="Username (optional)…"
+                aria-label="New player username"
+                onChange={(event) => setDraftUsername(event.target.value)}
+              />
+              <div className="add-row">
+                <SkillPicker
+                  value={draftSkill}
+                  onChange={setDraftSkill}
+                  label="Starting rating for the new player"
+                />
+                <button
+                  className="primary"
+                  disabled={!draftName.trim() || players.length >= 200}
+                >
+                  Add
+                </button>
+              </div>
+              {tags.length > 0 && (
+                <div className="draft-roles">
+                  <span className="draft-roles-label">
+                    Tags for the new player
+                  </span>
+                  <RolePicker
+                    tags={tags}
+                    value={draftTags}
+                    onChange={setDraftTags}
+                    label="Tags for the new player"
+                  />
+                </div>
+              )}
+            </form>
+
+            {bulk ? (
+              <form className="bulk-form" onSubmit={addBulk}>
+                <label htmlFor="bulk-names">
+                  One name per line or separated by commas — everyone joins at
+                  5.
+                </label>
+                <textarea
+                  id="bulk-names"
+                  rows={4}
+                  value={bulkText}
+                  onChange={(event) => setBulkText(event.target.value)}
+                />
+                <div className="bulk-actions">
+                  <button
+                    className="primary"
+                    disabled={!parseNames(bulkText).length}
+                  >
+                    Add {parseNames(bulkText).length || ''} players
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => {
+                      setBulk(false)
+                      setBulkText('')
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="buried-link"
+                onClick={() => setBulk(true)}
+              >
+                Add several at once
+              </button>
+            )}
+          </div>
         </>
       )}
 

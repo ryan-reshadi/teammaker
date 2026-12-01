@@ -3,6 +3,7 @@ import type { GroupTag, Player, Round } from '../shared/types'
 
 const SIT_KEY = 'teammaker.sitouts.v1'
 const COLLAPSED_KEY = 'teammaker.collapsed.v1'
+const ADD_FORM_KEY = 'teammaker.addFormFolded.v1'
 const ROUNDS_KEY = 'teammaker.rounds.v2'
 const LEGACY_ROUNDS_KEY = 'teammaker.rounds.v1'
 const GROUP_KEY = 'teammaker.activeGroup.v1'
@@ -51,6 +52,18 @@ export function writeCollapsed(groupId: string, ids: string[]) {
   const all = read<Record<string, string[]>>(COLLAPSED_KEY, {})
   all[groupId] = [...new Set(ids)]
   write(COLLAPSED_KEY, all)
+}
+
+/** Whether the add-player form is folded away, remembered per group. */
+export function readAddFormFolded(groupId: string): boolean {
+  const all = read<Record<string, boolean>>(ADD_FORM_KEY, {})
+  return all[groupId] === true
+}
+
+export function writeAddFormFolded(groupId: string, folded: boolean) {
+  const all = read<Record<string, boolean>>(ADD_FORM_KEY, {})
+  all[groupId] = folded
+  write(ADD_FORM_KEY, all)
 }
 
 /** Saved team snapshots never leave this browser. */

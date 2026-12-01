@@ -91,8 +91,9 @@ incomplete sign-in configuration.
   name opens their profile, and the row's **Edit** action renames them, sets
   their username and manages their connected emails. "Add several at once"
   pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
-  header tracks player count, total elo, average and how many are unavailable on
-  this device. Each placard folds to two compact lines: the name and elo on the
+  add-player form and that bulk link fold away under **Add a player** with its
+  own chevron, remembered per group on this device. The header tracks player
+  count, total elo, average and how many are unavailable on this device. Each placard folds to two compact lines: the name and elo on the
   first, so the name always reads in full, with username, connected emails, team
   and availability beneath it. Its own chevron on the first line folds that one
   placard, while **Collapse all / Uncollapse all** in the panel head folds the

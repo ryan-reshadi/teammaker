@@ -612,9 +612,8 @@ a {
 }
 
 .roster > .panel-head,
-.roster > .add-form,
-.roster > .bulk-form,
-.roster > .buried-link,
+.roster > .add-player-head,
+.roster > .add-player-body,
 .roster > .roster-tools,
 .roster > .roster-filter-chips,
 .roster > .roster-sort-hint,
@@ -773,6 +772,53 @@ a {
 .add-form {
   display: grid;
   gap: 8px;
+}
+
+/* ── add player ──────────────────────────────────────── */
+
+/* The add-player controls fold away as one row, so a long roster can start at
+   the list. The row itself is the control, so folding needs one easy tap. */
+.add-player-head {
+  margin-bottom: 8px;
+}
+
+.add-player-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-align: left;
+  transition: color var(--dur-1) var(--ease-soft);
+}
+
+.add-player-toggle:hover {
+  color: var(--accent);
+}
+
+/* A chevron turns over with the fold, the same state cue a placard uses. */
+.add-player-chevron {
+  width: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.add-player-toggle:hover .add-player-chevron {
+  color: var(--accent);
+}
+
+.add-player-body[hidden] {
+  display: none;
 }
 
 .input {
