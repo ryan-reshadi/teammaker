@@ -415,7 +415,6 @@ a {
 .tool-button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 7px;
   min-height: 32px;
   padding: 5px 11px 5px 10px;
@@ -442,8 +441,7 @@ a {
   color: #6b7d69;
   transition:
     color var(--dur-1) var(--ease-soft),
-    scale var(--dur-2) var(--ease-out),
-    transform var(--dur-3) var(--ease-out);
+    scale var(--dur-2) var(--ease-out);
 }
 
 /* One surface for every pill, so the pointer only has to learn it once. */
@@ -1190,6 +1188,12 @@ body.dragging-player {
 
 /* One chevron pair, turned over when the list is already folded: the label
    changes too, so the turn is decoration rather than the only state cue. */
+/* The turn is a state change, not a hover, so it gets its own timing rather
+   than riding every pill's icon transition. */
+.collapse-all svg {
+  transition: transform var(--dur-2) var(--ease-out);
+}
+
 .collapse-all[data-folded='true'] svg {
   transform: rotate(180deg);
 }
@@ -3814,25 +3818,27 @@ button.generate {
   color: var(--ink-soft);
 }
 
-.share-button {
+/* One shape language across the header: the chips, New group and these
+   options are all pills, so the filled primary is too. `button.primary` sets
+   the padding and a 12px radius as an element-and-class pair, so the pill's
+   own geometry needs the extra class to outrank it. */
+.primary.share-button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 32px;
   padding: 6px 14px 6px 12px;
-  /* One shape language across the header: the chips, New group and these
-     options are all pills, so the filled primary is too. */
   border-radius: 999px;
 }
 
-.share-button svg {
+.primary.share-button svg {
   flex: none;
   width: 15px;
   height: 15px;
   transition: scale var(--dur-2) var(--ease-out);
 }
 
-.share-button:hover:not(:disabled) svg {
+.primary.share-button:hover:not(:disabled) svg {
   scale: 1.08;
 }
 
