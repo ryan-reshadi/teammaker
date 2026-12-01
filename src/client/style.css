@@ -4596,6 +4596,12 @@ button.generate {
   font-size: 13px;
 }
 
+/* The player each person holds, chosen from the live roster in the share menu. */
+.member-player {
+  max-width: 180px;
+  font-size: 13px;
+}
+
 /* The dialog scrolls, but its bottom padding moves into the sticky footer so
    a long list never pushes the one save past the bottom edge. */
 .tag-dialog {

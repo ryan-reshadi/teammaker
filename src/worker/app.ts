@@ -2038,6 +2038,165 @@ export function createApp(
     return c.json({ ok: true })
   })
 
+  /**
+   * Connects one member's account to a roster player, or clears it. It writes
+   * the same record an approved claim leaves — an approved request and its email
+   * link — so "You", the represented-player page and the roster need no extra
+   * state. The assignment replaces whatever that account held before; the player
+   * itself is neither edited nor removed.
+   */
+  app.put('/api/groups/:groupId/player-assignments/:userId', async (c) => {
+    if (c.get('role') === 'viewer')
+      return c.json(
+        { error: 'Only an editor can connect a member to a player.' },
+        403,
+      )
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return c.json({ error: 'Choose a player.' }, 400)
+    const record = body as Record<string, unknown>
+    if (Object.keys(record).some((key) => key !== 'playerId'))
+      return c.json({ error: 'Choose a player.' }, 400)
+    const raw = record.playerId
+    const playerId =
+      raw === null || raw === ''
+        ? null
+        : typeof raw === 'string'
+          ? raw
+          : undefined
+    if (playerId === undefined) return c.json({ error: 'Choose a player.' }, 400)
+
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const user = c.get('user')
+    const userId = c.req.param('userId')
+    const target = await db
+      .prepare(
+        `SELECT g.owner_sub, g.owner_name, g.owner_email,
+                m.role AS member_role, m.display_name, m.email AS member_email
+         FROM groups g
+         LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ? AND g.deleted_at IS NULL`,
+      )
+      .bind(userId, groupId)
+      .first<{
+        owner_sub: string
+        owner_name: string
+        owner_email: string
+        member_role: string | null
+        display_name: string | null
+        member_email: string | null
+      }>()
+    if (!target) return c.json({ error: 'Group not found.' }, 404)
+    const isOwner = target.owner_sub === userId
+    if (!isOwner && !target.member_role)
+      return c.json({ error: 'That person is not in this group.' }, 404)
+    // The second pair of eyes stays in place: only the owner connects their own
+    // account, exactly as they alone may approve their own claim.
+    if (userId === user.sub && c.get('role') !== 'owner')
+      return c.json(
+        { error: 'Ask the group owner to connect you to a player.' },
+        403,
+      )
+
+    let player: { id: string; name: string } | null = null
+    if (playerId) {
+      player = await db
+        .prepare(
+          'SELECT id, name FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
+        )
+        .bind(playerId, groupId)
+        .first<{ id: string; name: string }>()
+      if (!player)
+        return c.json(
+          { error: 'That player is no longer on this roster.' },
+          404,
+        )
+    }
+
+    const now = Date.now()
+    const held = await db
+      .prepare(
+        `SELECT DISTINCT p.id AS player_id, r.email
+         FROM group_player_requests r
+         JOIN players p
+           ON p.group_id = r.group_id AND p.deleted_at IS NULL
+          AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+         WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'`,
+      )
+      .bind(groupId, userId)
+      .all<{ player_id: string; email: string }>()
+    const statements: Statement[] = [
+      db
+        .prepare(
+          "DELETE FROM group_player_requests WHERE group_id = ? AND requester_sub = ? AND status = 'approved'",
+        )
+        .bind(groupId, userId),
+    ]
+    // An email can already connect another account to the same player; only the
+    // link this member's claim owned goes.
+    for (const link of held.results)
+      statements.push(
+        db
+          .prepare(
+            `DELETE FROM group_player_emails
+             WHERE group_id = ? AND player_id = ? AND email = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM group_player_requests r
+                 JOIN players p
+                   ON p.group_id = r.group_id
+                  AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+                 WHERE r.group_id = ? AND r.status = 'approved'
+                   AND r.email = ? AND p.id = ?
+               )`,
+          )
+          .bind(
+            groupId,
+            link.player_id,
+            link.email,
+            groupId,
+            link.email,
+            link.player_id,
+          ),
+      )
+    if (player) {
+      const email = readEmail(isOwner ? target.owner_email : target.member_email)
+      if (!email)
+        return c.json(
+          {
+            error:
+              'That account has no email on record yet, so no player can be connected to it.',
+          },
+          400,
+        )
+      statements.push(
+        linkEmailStatement(db, groupId, player.id, email, user.sub, now),
+        db
+          .prepare(
+            `INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, decided_by_sub, decided_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'link', ?, NULL, NULL, '', NULL, 'approved', ?, ?, ?, ?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            groupId,
+            userId,
+            cleanText(
+              (isOwner ? target.owner_name : target.display_name) ?? '',
+            ) || 'Member',
+            email,
+            player.id,
+            user.sub,
+            now,
+            now,
+            now,
+          ),
+      )
+    }
+    statements.push(bumpRev(db, groupId, now))
+    await db.batch(statements)
+    return c.json({ ok: true, player })
+  })
+
   app.post('/api/invites/:token/accept', async (c) => {
     const db = c.get('db')
     const user = c.get('user')

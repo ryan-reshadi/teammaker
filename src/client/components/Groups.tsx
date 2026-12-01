@@ -140,10 +140,16 @@ export function NewGroupDialog({
 
 export function ShareDialog({
   group,
+  players,
+  owner,
   onClose,
   onChanged,
 }: {
   group: GroupDetail
+  /** The live roster: the share menu assigns people to one of these. */
+  players: { id: string; name: string }[]
+  /** Invite links and roles stay with the owner; editors only assign players. */
+  owner: boolean
   onClose: () => void
   onChanged: () => Promise<void>
 }) {
@@ -165,9 +171,9 @@ export function ShareDialog({
   }
 
   useEffect(() => {
-    void loadInvites()
+    if (owner) void loadInvites()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group.id])
+  }, [group.id, owner])
 
   const create = async () => {
     setError('')
@@ -225,95 +231,129 @@ export function ShareDialog({
     }
   }
 
+  /**
+   * A person holds one player here: choosing another replaces the connection and
+   * the empty choice disconnects them. The player and its history stay put.
+   */
+  const assign = async (memberId: string, playerId: string) => {
+    setError('')
+    try {
+      await api(
+        `${base}/player-assignments/${encodeURIComponent(memberId)}`,
+        json('PUT', { playerId: playerId || null }),
+      )
+      await onChanged()
+    } catch (problemValue) {
+      setError(problem(problemValue))
+    }
+  }
+
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Share group">
       <div className="dialog share-dialog">
         <h2>Share “{group.name}”</h2>
         <p className="hint">
-          Anyone signed in who opens the link joins this group. An active link
-          can be copied again for each new person, so you never need to make a
-          fresh one; revoked links stop working immediately.
+          {owner
+            ? 'Anyone signed in who opens the link joins this group. An active link can be copied again for each new person, so you never need to make a fresh one; revoked links stop working immediately.'
+            : 'Owners and editors connect each person to the player they play. Only the owner can manage invite links and roles.'}
         </p>
 
-        <div className="share-create">
-          <Select
-            className="input"
-            value={role}
-            label="Role for the new invite link"
-            onChange={(event) =>
-              setRole(event.target.value === 'editor' ? 'editor' : 'viewer')
-            }
-          >
-            <option value="viewer">Can view and build teams</option>
-            <option value="editor">Can edit players, elo and matches</option>
-          </Select>
-          <button type="button" className="primary" onClick={() => void create()}>
-            Create invite link
-          </button>
-        </div>
-        <div className="share-section">
-          <h3>Active links</h3>
-          {invites.length === 0 ? (
-            <p className="hint">
-              No active links yet — create one and copy it for as many people
-              as you like.
-            </p>
-          ) : (
-            <ul className="member-list invite-list">
-              {invites.map((invite) => (
-                <li
-                  key={invite.id}
-                  className={
-                    invite.id === createdId ? 'invite-row fresh' : 'invite-row'
-                  }
-                >
-                  <span className="invite-role">{roleLabel(invite.role)}</span>
-                  {invite.url ? (
-                    <>
-                      <input
-                        className="input invite-url"
-                        readOnly
-                        autoFocus={invite.id === createdId}
-                        aria-label={`Invite link (${roleLabel(invite.role)})`}
-                        value={invite.url}
-                        onFocus={(event) => event.currentTarget.select()}
-                      />
-                      <button
-                        type="button"
-                        className="quiet"
-                        onClick={() => void copy(invite)}
-                      >
-                        Copy
-                      </button>
-                      {notice?.id === invite.id && (
-                        <span className="hint" role="status">
-                          {notice.text}
+        {owner && (
+          <>
+            <div className="share-create">
+              <Select
+                className="input"
+                value={role}
+                label="Role for the new invite link"
+                onChange={(event) =>
+                  setRole(event.target.value === 'editor' ? 'editor' : 'viewer')
+                }
+              >
+                <option value="viewer">Can view and build teams</option>
+                <option value="editor">Can edit players, elo and matches</option>
+              </Select>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void create()}
+              >
+                Create invite link
+              </button>
+            </div>
+            <div className="share-section">
+              <h3>Active links</h3>
+              {invites.length === 0 ? (
+                <p className="hint">
+                  No active links yet — create one and copy it for as many
+                  people as you like.
+                </p>
+              ) : (
+                <ul className="member-list invite-list">
+                  {invites.map((invite) => (
+                    <li
+                      key={invite.id}
+                      className={
+                        invite.id === createdId
+                          ? 'invite-row fresh'
+                          : 'invite-row'
+                      }
+                    >
+                      <span className="invite-role">
+                        {roleLabel(invite.role)}
+                      </span>
+                      {invite.url ? (
+                        <>
+                          <input
+                            className="input invite-url"
+                            readOnly
+                            autoFocus={invite.id === createdId}
+                            aria-label={`Invite link (${roleLabel(invite.role)})`}
+                            value={invite.url}
+                            onFocus={(event) => event.currentTarget.select()}
+                          />
+                          <button
+                            type="button"
+                            className="quiet"
+                            onClick={() => void copy(invite)}
+                          >
+                            Copy
+                          </button>
+                          {notice?.id === invite.id && (
+                            <span className="hint" role="status">
+                              {notice.text}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="hint invite-missing">
+                          Link unavailable — create a new one
                         </span>
                       )}
-                    </>
-                  ) : (
-                    <span className="hint invite-missing">
-                      Link unavailable — create a new one
-                    </span>
-                  )}
-                  <span className="muted">
-                    {new Date(invite.createdAt).toLocaleDateString()}
-                  </span>
-                  <button
-                    type="button"
-                    className="quiet danger"
-                    onClick={() => void revoke(invite.id)}
-                  >
-                    Revoke
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                      <span className="muted">
+                        {new Date(invite.createdAt).toLocaleDateString()}
+                      </span>
+                      <button
+                        type="button"
+                        className="quiet danger"
+                        onClick={() => void revoke(invite.id)}
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
 
         <div className="share-section">
           <h3>People with access</h3>
+          <p className="hint">
+            Connect each person to the player they play. It is the same
+            connection an approved request makes, and clearing it leaves the
+            player on the roster.
+          </p>
           <ul className="member-list">
             {group.members.map((member) => (
               <li key={member.id}>
@@ -334,8 +374,28 @@ export function ShareDialog({
                     {new Date(member.joinedVia.createdAt).toLocaleDateString()}
                   </span>
                 )}
-                {member.role === 'owner' ? (
-                  <span className="chip">Owner</span>
+                <Select
+                  className="input member-player"
+                  size="compact"
+                  value={member.player?.id ?? ''}
+                  label={`Player for ${member.name}`}
+                  onChange={(event) =>
+                    void assign(member.id, event.target.value)
+                  }
+                >
+                  <option value="">
+                    {players.length === 0
+                      ? 'No players on the roster yet'
+                      : 'No player assigned'}
+                  </option>
+                  {players.map((player) => (
+                    <option key={player.id} value={player.id}>
+                      {player.name}
+                    </option>
+                  ))}
+                </Select>
+                {member.role === 'owner' || !owner ? (
+                  <span className="chip">{roleLabel(member.role)}</span>
                 ) : (
                   <>
                     <Select

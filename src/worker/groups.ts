@@ -190,6 +190,46 @@ export const inviteRef = (
   }
 }
 
+type MemberPlayerRow = {
+  requester_sub: string
+  player_id: string
+  player_name: string
+}
+
+/**
+ * The player each account is connected to, keyed by member sub. A connection is
+ * an approved request whose email is still linked to the player — the same join
+ * the represented-player page reads — so the share menu never names a player the
+ * person has since been disconnected from.
+ */
+export async function loadMemberPlayers(
+  db: Database,
+  groupId: string,
+): Promise<Map<string, { id: string; name: string }>> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT r.requester_sub, p.id AS player_id, p.name AS player_name
+       FROM group_player_requests r
+       JOIN players p
+         ON p.group_id = r.group_id AND p.deleted_at IS NULL
+        AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+       JOIN group_player_emails e
+         ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+       WHERE r.group_id = ? AND r.status = 'approved'
+       ORDER BY p.name ASC, p.id ASC`,
+    )
+    .bind(groupId)
+    .all<MemberPlayerRow>()
+  const players = new Map<string, { id: string; name: string }>()
+  for (const row of rows.results)
+    if (!players.has(row.requester_sub))
+      players.set(row.requester_sub, {
+        id: row.player_id,
+        name: row.player_name,
+      })
+  return players
+}
+
 export async function loadTags(db: Database, groupId: string): Promise<GroupTag[]> {
   const rows = await db
     .prepare(
@@ -261,6 +301,10 @@ export async function loadGroupDetail(
   if (!visitor) {
     // Account emails are personal, so only the owner's share view receives them.
     const shareEmails = role === 'owner'
+    // Who each account is connected to is share-menu information too: owners and
+    // editors assign players there, viewers read the roster without it.
+    const connectedPlayers: Map<string, { id: string; name: string }> =
+      role === 'viewer' ? new Map() : await loadMemberPlayers(db, groupId)
     const members = await db
       .prepare(
         `SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
@@ -281,9 +325,13 @@ export async function loadGroupDetail(
         role: 'owner',
         isYou: row.owner_sub === sub,
         joinedAt: row.created_at,
+        ...(connectedPlayers.has(row.owner_sub)
+          ? { player: connectedPlayers.get(row.owner_sub)! }
+          : {}),
       },
       ...members.results.map((member): GroupMember => {
         const invite = inviteRef(member, role === 'owner' ? origin : undefined)
+        const player = connectedPlayers.get(member.user_sub)
         return {
           id: member.user_sub,
           name: cleanText(member.display_name || '') || 'Member',
@@ -294,6 +342,7 @@ export async function loadGroupDetail(
           // Which link brought someone in is share-menu information: the owner
           // gets the link; editors see the role and date, viewers neither.
           ...(role !== 'viewer' && invite ? { joinedVia: invite } : {}),
+          ...(player ? { player } : {}),
         }
       }),
     )

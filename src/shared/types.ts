@@ -83,6 +83,12 @@ export type GroupMember = {
    * owner who joined also has no invite, so the field stays absent.
    */
   joinedVia?: InviteRef
+  /**
+   * The roster player this person's account is connected to, sent to owners and
+   * editors: the share menu names it and can assign another. The assignment is
+   * the same approved claim that an editor's approval leaves.
+   */
+  player?: { id: string; name: string }
 }
 
 export type GroupDetail = GroupSummary & {

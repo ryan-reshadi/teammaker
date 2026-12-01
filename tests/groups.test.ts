@@ -968,6 +968,182 @@ test('the owner share list carries account emails, and only for the owner', asyn
   ).toBe(true)
 })
 
+test('owners and editors connect members to players from the share menu', async () => {
+  const owner = 'assign-owner'
+  const created = await call(
+    '/api/groups',
+    owner,
+    'POST',
+    { name: 'Assignments' },
+    env.APP_ORIGIN,
+    'owner@example.test',
+  )
+  expect(created.status).toBe(201)
+  const { group } = (await created.json()) as { group: Group }
+  expect(
+    (await call(base(group), owner, 'PATCH', { visibility: 'transparent' }))
+      .status,
+  ).toBe(200)
+  const seeded = (await (
+    await call(base(group, '/players'), owner, 'POST', { name: 'Ada', skill: 5 })
+  ).json()) as { players: { id: string; name: string }[] }
+  const ada = seeded.players[0]!
+
+  const editorLink = await invite(group, owner, 'editor')
+  const viewerLink = await invite(group, owner, 'viewer')
+  for (const [token, sub, email] of [
+    [editorLink.token, 'assign-editor', 'editor@example.test'],
+    [viewerLink.token, 'assign-viewer', 'viewer@example.test'],
+  ] as const)
+    expect(
+      (
+        await call(
+          `/api/invites/${token}/accept`,
+          sub,
+          'POST',
+          undefined,
+          env.APP_ORIGIN,
+          email,
+        )
+      ).status,
+    ).toBe(200)
+
+  const members = async (user: string) =>
+    (
+      (await (await call(base(group), user)).json()) as {
+        group: {
+          members: { id: string; player?: { id: string; name: string } }[]
+        }
+      }
+    ).group.members
+  const playerOf = async (user: string, member: string) =>
+    (await members(user)).find((entry) => entry.id === member)?.player
+
+  // Nothing is connected until an editor says who the person plays.
+  expect(await playerOf(owner, 'assign-viewer')).toBeUndefined()
+
+  // A viewer has no say, and an editor cannot connect their own account.
+  expect(
+    (
+      await call(
+        base(group, '/player-assignments/assign-viewer'),
+        'assign-viewer',
+        'PUT',
+        { playerId: ada.id },
+      )
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await call(
+        base(group, '/player-assignments/assign-editor'),
+        'assign-editor',
+        'PUT',
+        { playerId: ada.id },
+      )
+    ).status,
+  ).toBe(403)
+
+  // An editor connects someone else: the approved claim and its email link are
+  // exactly what approving a request would have written.
+  expect(
+    (
+      await call(
+        base(group, '/player-assignments/assign-viewer'),
+        'assign-editor',
+        'PUT',
+        { playerId: ada.id },
+      )
+    ).status,
+  ).toBe(200)
+  expect(await playerOf('assign-editor', 'assign-viewer')).toEqual({
+    id: ada.id,
+    name: 'Ada',
+  })
+  const roster = (await (
+    await call(base(group, '/players'), 'assign-editor')
+  ).json()) as { players: { emails: string[] }[] }
+  expect(roster.players[0]!.emails).toContain('viewer@example.test')
+  const mine = (await (
+    await call(base(group, '/player-requests'), 'assign-viewer')
+  ).json()) as { connected: boolean; playerIds: string[] }
+  expect(mine).toMatchObject({ connected: true, playerIds: [ada.id] })
+  const represented = (await (
+    await call('/api/me/profile', 'assign-viewer')
+  ).json()) as { players: { player: { id: string } }[] }
+  expect(represented.players.map((entry) => entry.player.id)).toEqual([ada.id])
+
+  // The owner connects their own account; a member sees it under their name.
+  expect(
+    (
+      await call(base(group, '/player-assignments/assign-owner'), owner, 'PUT', {
+        playerId: ada.id,
+      })
+    ).status,
+  ).toBe(200)
+  expect(await playerOf(owner, 'assign-owner')).toEqual({
+    id: ada.id,
+    name: 'Ada',
+  })
+
+  // Clearing removes the connection but leaves the player and its other link.
+  expect(
+    (
+      await call(
+        base(group, '/player-assignments/assign-viewer'),
+        'assign-editor',
+        'PUT',
+        { playerId: null },
+      )
+    ).status,
+  ).toBe(200)
+  expect(await playerOf(owner, 'assign-viewer')).toBeUndefined()
+  expect(
+    (
+      (await (
+        await call(base(group, '/player-requests'), 'assign-viewer')
+      ).json()) as { connected: boolean }
+    ).connected,
+  ).toBe(false)
+  const after = (await (
+    await call(base(group, '/players'), 'assign-editor')
+  ).json()) as { players: { emails: string[] }[] }
+  expect(after.players[0]!.emails).toEqual(['owner@example.test'])
+
+  // A member with no account email cannot be connected, and strangers are not
+  // in the share list at all.
+  const noEmailLink = await invite(group, owner, 'viewer')
+  expect(
+    (
+      await call(
+        `/api/invites/${noEmailLink.token}/accept`,
+        'assign-noemail',
+        'POST',
+      )
+    ).status,
+  ).toBe(200)
+  const refused = await call(
+    base(group, '/player-assignments/assign-noemail'),
+    'assign-editor',
+    'PUT',
+    { playerId: ada.id },
+  )
+  expect(refused.status).toBe(400)
+  expect(((await refused.json()) as { error: string }).error).toContain(
+    'no email on record',
+  )
+  expect(
+    (
+      await call(
+        base(group, '/player-assignments/assign-stranger'),
+        'assign-editor',
+        'PUT',
+        { playerId: ada.id },
+      )
+    ).status,
+  ).toBe(404)
+})
+
 test('every refusal is private and carries no-store', async () => {
   const response = await call('/api/groups/missing/players', 'nobody')
   expect(response.status).toBe(404)

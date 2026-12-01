@@ -1111,6 +1111,67 @@ test('an editor approves a link claim and the roster shows the connected email',
   await waitFor(() => !bodyText().includes('People with access'), 'the closed share dialog')
 })
 
+test('an editor assigns a member to a player from the share menu', async () => {
+  const { groupId, players } = await newGroup('Share assignment group', [
+    { name: 'Ada', skill: 5 },
+    { name: 'Bo', skill: 7 },
+  ])
+  const editor: User = {
+    sub: 'conn-assign-editor',
+    name: 'Ed Editor',
+    email: 'editor@example.test',
+  }
+  const viewer: User = {
+    sub: 'conn-assign-viewer',
+    name: 'Vic Viewer',
+    email: 'viewer@example.test',
+  }
+  await apiJoin(await inviteToken(groupId, 'editor'), editor)
+  await apiJoin(await inviteToken(groupId, 'viewer'), viewer)
+
+  await openGroup(groupId, editor)
+  await waitForText('Ada', 'the roster')
+  await click(findButton('Share'))
+  await waitForText('People with access', 'the share menu')
+
+  // Editors assign players; link and role management stay with the owner.
+  expect(
+    qa('button').some((entry) => norm(entry.textContent ?? '') === 'Create invite link'),
+  ).toBe(false)
+
+  const picker = () =>
+    q<HTMLSelectElement>('select[aria-label="Player for Vic Viewer"]')
+  expect(picker()).not.toBeNull()
+  expect(picker()!.value).toBe('')
+
+  const ada = players.find((player) => player.name === 'Ada')!
+  await choose(picker() as unknown as Field, ada.id)
+  await waitFor(() => picker()?.value === ada.id, 'the assigned player')
+
+  const assigned = await jsonOf<{
+    group: { members: { id: string; player?: { id: string; name: string } }[] }
+  }>(await api(editor, `/api/groups/${groupId}`))
+  expect(
+    assigned.group.members.find((member) => member.id === viewer.sub)?.player,
+  ).toEqual({ id: ada.id, name: 'Ada' })
+
+  // Clearing the choice disconnects the person and keeps the player.
+  await choose(picker() as unknown as Field, '')
+  await waitFor(() => picker()?.value === '', 'the cleared assignment')
+  const cleared = await jsonOf<{
+    group: { members: { id: string; player?: unknown }[] }
+  }>(await api(editor, `/api/groups/${groupId}`))
+  expect(
+    cleared.group.members.find((member) => member.id === viewer.sub)?.player,
+  ).toBeUndefined()
+  const roster = await jsonOf<{ players: { name: string }[] }>(
+    await api(editor, `/api/groups/${groupId}/players`),
+  )
+  expect(roster.players.map((player) => player.name)).toEqual(['Ada', 'Bo'])
+
+  await click(findButton('Done'))
+})
+
 test('an approved new player starts at literal 0 elo with no tags and the proposer as owner', async () => {
   const { groupId } = await newGroup('Approve create group', [
     { name: 'Ada', skill: 5 },

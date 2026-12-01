@@ -1,7 +1,7 @@
 # Graph Report - teammaker  (2026-12-01)
 
 ## Corpus Check
-- 153 files · ~222,800 words
+- 153 files · ~222,833 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: (none) 5, .tar 2, .lock 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `42271784`
+- Built from commit: `e834bddb`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -136,23 +136,23 @@
 3. `createApp()` - 45 edges
 4. `Roster()` - 32 edges
 5. `solve()` - 28 edges
-6. `RivalsImport()` - 27 edges
-7. `registerGoogleRoutes()` - 27 edges
+6. `registerGoogleRoutes()` - 27 edges
+7. `RivalsImport()` - 27 edges
 8. `Player` - 26 edges
 9. `Build()` - 24 edges
 10. `analyzeImage()` - 23 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Shared plumbing` --references--> `GroupDetail`  [INFERRED]
-  docs/improvements/2026-11-30/plans/00-overview.md → src/shared/types.ts
 - `Guest mode vs shared` --references--> `Store`  [INFERRED]
   README.md → src/client/store.ts
 - `Limits of this pass` --references--> `Database`  [INFERRED]
   docs/improvements/2026-11-29/findings.md → src/worker/db.ts
 - `Deploying to Vercel` --references--> `Database`  [INFERRED]
   README.md → src/worker/db.ts
-- `Considered and rejected` --references--> `scanRivals()`  [INFERRED]
-  docs/improvements/2026-11-27/findings.md → src/client/store.ts
+- `Shared plumbing` --references--> `GroupDetail`  [INFERRED]
+  docs/improvements/2026-11-30/plans/00-overview.md → src/shared/types.ts
+- `Evidence` --references--> `seedLog()`  [INFERRED]
+  docs/improvements/2026-11-29/plans/01-squash-cut.md → tests/app.test.ts
 
 ## Import Cycles
 - None detected.
@@ -574,16 +574,16 @@ Nodes (3): Changes, Changes, MatchesResponse
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `@freebuff/auth` connect `worker/auth.ts` to `index.js`, `app.ts`, `session.ts`, `guard.ts`, `package.json`, `package.json`?**
-  _High betweenness centrality (0.044) - this node is a cross-community bridge._
+  _High betweenness centrality (0.062) - this node is a cross-community bridge._
 - **Are the 22 inferred relationships involving `App()` (e.g. with `Approach` and `initialJoinToken()`) actually correct?**
   _`App()` has 22 INFERRED edges - model-reasoned connections that need verification._
 - **Should `createApp` be split into smaller, more focused modules?**
   _Cohesion score 0.10333333333333333 - nodes in this community are weakly interconnected._
 - **Why does `hono` connect `guard.ts` to `index.js`, `app.ts`, `session.ts`, `package.json`, `package.json`?**
-  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+  _High betweenness centrality (0.045) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `createApp()` (e.g. with `.batch()` and `.prepare()`) actually correct?**
   _`createApp()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `captures.py` be split into smaller, more focused modules?**
   _Cohesion score 0.08333333333333333 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `react` to `roster-controls-browser.test.tsx`, `App.tsx`, `Roster.tsx`, `Build.tsx`, `Matches.tsx`, `AccountMenu.tsx`, `RivalsImport.tsx`, `rosterView.ts`, `MyGroups.tsx`, `package.json`, `types.ts`, `presentation.test.ts`, `package.json`, `Profile.tsx`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `App()` connect `App` to `problem`, `Roster.tsx`, `Matches.tsx`, `AccountMenu.tsx`, `rosterView.ts`, `connections-browser.test.tsx`, `store.ts`, `rivals-browser.test.tsx`, `my-groups-browser.test.tsx`, `App.tsx`, `Build.tsx`, `localState.ts`, `Player`, `types.ts`, `visibility-browser.test.tsx`, `sharing-browser.test.tsx`, `A failed live reload is reported as an update and never retried`, `Build`, `ref_bun_test`, `react`, `customTeams.ts`, `Profile.tsx`, `TagsDialog`, `MyGroups.tsx`, `ConnectDialog`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._

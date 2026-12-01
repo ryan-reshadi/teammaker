@@ -1722,11 +1722,16 @@ export function App() {
               </span>
             </button>
           )}
-          {!browse && remote && activeGroup && role === 'owner' && (
+          {!browse && remote && activeGroup && canEdit && (
             <button
               type="button"
               className="primary share-button"
               onClick={() => setDialog('share')}
+              title={
+                role === 'owner'
+                  ? 'Invite people and assign players'
+                  : 'Assign members to players'
+              }
             >
               <ShareIcon />
               <span>Share</span>
@@ -2150,9 +2155,14 @@ export function App() {
           onJoined={finishJoinGroup}
         />
       )}
-      {dialog === 'share' && group && role === 'owner' && (
+      {dialog === 'share' && group && canEdit && (
         <ShareDialog
           group={group}
+          players={players.map((player) => ({
+            id: player.id,
+            name: player.name,
+          }))}
+          owner={role === 'owner'}
           onClose={() => setDialog(null)}
           onChanged={reloadGroup}
         />

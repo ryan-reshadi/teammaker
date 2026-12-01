@@ -221,7 +221,7 @@ incomplete sign-in configuration.
 | Read roster, tags, elo, match log | yes | yes | yes |
 | Open any player's profile (record, teammates, rivals) | yes | yes | yes |
 | Add/rename/remove players, edit elo, tags, log/edit matches | yes | yes | — |
-| Connect/disconnect player emails, approve or dismiss player requests | yes | yes | — |
+| Connect/disconnect player emails, approve or dismiss player requests, assign a member to a player from the share menu | yes | yes | — |
 | File or cancel your own player-link request | yes | yes | yes |
 | Rename group, change K | yes | yes | — |
 | Invite links, member roles, remove members, delete group | yes | — | — |
@@ -237,7 +237,7 @@ the viewer seat at once. A non-member never receives the member list or account
 emails, and every write answers 403.
 
 Which invite link a member or a request came through is share-menu information:
-the owner is handed the link again, an editor sees which role and when, and a viewer never does. The server is the authority. Every `/api/groups/:id/*` route resolves membership
+the owner is handed the link again, an editor sees which role and when, and a viewer never does. The share menu also names the player each person holds and lets an owner or editor assign another; that writes the same approved claim and email link an approval leaves, so the represented-player page and "You" pick it up. Editors assign other members, and connecting their own account — like approving their own claim — is the owner's call. Invite links and roles stay owner-only. The server is the authority. Every `/api/groups/:id/*` route resolves membership
 from `group_members`; non-members get 404 (no existence leak) and viewers get 403
 on any mutation. Client role state is display only. A bookmark is a per-account
 shortcut and never a permission: saving one needs the same access as reading
@@ -597,6 +597,7 @@ accounts, the same menu lists them so one can be chosen again.
 | DELETE | `/api/groups/:id/invites/:inviteId` | revoke; owner |
 | GET | `/api/groups/:id/members` | people with access; members only |
 | PATCH/DELETE | `/api/groups/:id/members/:userId` | role or removal; owner |
+| PUT | `/api/groups/:id/player-assignments/:userId` | `{ playerId }` or `null`; connects that member's account to a live player, replacing any earlier connection; editor, and only the owner for their own account |
 | GET | `/api/groups/:id/player-requests` | pending claims; editors see all, members their own, plus the players their approved claim holds; each claim names the invite link it arrived with |
 | POST | `/api/groups/:id/player-requests` | `{ claim, note? }`; any member, viewers included |
 | POST | `/api/groups/:id/player-requests/:rid/approve` | applies the claim; editor |
@@ -615,7 +616,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (325 tests):
+`bun test` runs these suites (329 tests):
 
 - `tests/visibility.test.ts` — the visibility levels and read access: private
   stays 401/404, public and open answer signed in and signed out with no member
