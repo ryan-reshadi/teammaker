@@ -553,7 +553,7 @@ export function Roster({
 
           {view.sort === 'custom' && (
             <p className="roster-sort-hint">
-              Custom order · arrange it in the full roster
+              Custom order · reorder players in the full roster
             </p>
           )}
 

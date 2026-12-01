@@ -761,6 +761,12 @@ a {
   animation: roster-status-in var(--dur-2) var(--ease-out);
 }
 
+/* The custom-sort hint wraps on the narrowest phones, so keep the break even
+   rather than leaving one word on the second line. */
+.roster-sort-hint {
+  text-wrap: pretty;
+}
+
 @keyframes roster-status-in {
   from {
     opacity: 0;
