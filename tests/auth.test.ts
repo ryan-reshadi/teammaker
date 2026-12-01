@@ -321,6 +321,11 @@ test('signing out clears both providers and refuses another origin', async () =>
   expect(
     cleared.some((entry) => entry.startsWith('teammaker_oauth=')),
   ).toBe(true)
+  // The legacy Freebuff cookie is cleared by name: its remote revocation is
+  // best-effort, and a surviving cookie signs the visitor straight back in.
+  expect(
+    cleared.some((entry) => entry.startsWith('__Host-freebuff_session=')),
+  ).toBe(true)
 })
 
 test('the reported mode follows the configured provider', () => {
@@ -350,7 +355,7 @@ test('the client points at the provider it was told about', () => {
     '/auth/google/start?returnTo=%2Fjoin%2Fabc',
   )
   expect(signInHref('freebuff', '/')).toBe(
-    '/auth/freebuff/signin?returnTo=%2F',
+    '/auth/freebuff/signin?returnTo=%2F&prompt=select_account',
   )
   expect(signInHref('setup', '/')).toBeUndefined()
   expect(signInHref('local', '/')).toBeUndefined()

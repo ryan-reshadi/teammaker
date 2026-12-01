@@ -609,7 +609,10 @@ Run `bun run build:api` and commit `api/index.js` after changing anything under
    redirect URI, then set `APP_ORIGIN`, `GOOGLE_CLIENT_ID`,
    `GOOGLE_CLIENT_SECRET` and `SESSION_SECRET` (32+ random bytes) in
    **Production** only. Publish the consent screen before real users arrive:
-   while it is in Testing, only the accounts you list can sign in.
+   while it is in Testing, only the accounts you list can sign in. Signing out
+   clears the app session and the legacy Freebuff cookie by name, and every
+   sign-in asks the provider which account to use, so a sign-out is never
+   undone by a cached provider session.
 4. **Check** — `/` returns HTML, `/api/session` reports `database: true`, and a
    signed-out group route is 401.
 

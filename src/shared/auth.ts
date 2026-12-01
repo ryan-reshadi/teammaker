@@ -16,7 +16,12 @@ export function signInHref(
       : mode === 'freebuff'
         ? '/auth/freebuff/signin'
         : null
-  return path ? `${path}?returnTo=${encodeURIComponent(returnTo)}` : undefined
+  if (!path) return undefined
+  const query = new URLSearchParams({ returnTo })
+  // Ask the provider which account to use. Otherwise a cached provider session
+  // completes the sign-in silently, which looks like sign-out did nothing.
+  if (mode === 'freebuff') query.set('prompt', 'select_account')
+  return `${path}?${query}`
 }
 
 export function signOutHref(mode: Session['mode']): string {

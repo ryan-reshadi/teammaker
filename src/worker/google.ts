@@ -267,6 +267,17 @@ export function registerGoogleRoutes(
     const secure = origin.startsWith('https:')
     for (const stale of await freebuffSignOut(c.req.raw, c.env, origin))
       c.header('Set-Cookie', stale, { append: true })
+    // The SDK call above is best-effort and swallows its failures. Clearing the
+    // cookie by its exact name makes sign-out stick anyway: `currentUser` would
+    // otherwise accept that leftover cookie and sign the visitor back in.
+    c.header(
+      'Set-Cookie',
+      clearCookie(
+        secure ? '__Host-freebuff_session' : 'freebuff_session',
+        secure,
+      ),
+      { append: true },
+    )
     for (const cleared of [
       clearCookie(SESSION_COOKIE, secure),
       clearCookie(OAUTH_COOKIE, secure),

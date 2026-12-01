@@ -1602,6 +1602,7 @@ function registerGoogleRoutes(app, deps = defaultGoogleDeps) {
     const secure = origin.startsWith("https:");
     for (const stale of await freebuffSignOut(c.req.raw, c.env, origin))
       c.header("Set-Cookie", stale, { append: true });
+    c.header("Set-Cookie", clearCookie(secure ? "__Host-freebuff_session" : "freebuff_session", secure), { append: true });
     for (const cleared of [
       clearCookie(SESSION_COOKIE, secure),
       clearCookie(OAUTH_COOKIE, secure)
