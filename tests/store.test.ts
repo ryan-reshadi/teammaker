@@ -60,7 +60,7 @@ describe('the device-only store', () => {
   test('a skill patch sets the elo band, and a reload keeps it', async () => {
     const { store, player } = await seeded()
     expect(player.elo).toBe(500)
-    const next = await store.updatePlayer(player.id, { skill: 9 })
+    const { player: next } = await store.updatePlayer(player.id, { skill: 9 })
     expect(next.skill).toBe(9)
     expect(next.elo).toBe(900)
     const [reloaded] = await createStore(false).players()
@@ -70,14 +70,14 @@ describe('the device-only store', () => {
 
   test('an elo patch snaps the skill mirror to the band', async () => {
     const { store, player } = await seeded()
-    const next = await store.updatePlayer(player.id, { elo: 600 })
+    const { player: next } = await store.updatePlayer(player.id, { elo: 600 })
     expect(next.elo).toBe(600)
     expect(next.skill).toBe(6)
   })
 
   test('an elo patch wins when a patch carries both', async () => {
     const { store, player } = await seeded()
-    const next = await store.updatePlayer(player.id, { skill: 9, elo: 600 })
+    const { player: next } = await store.updatePlayer(player.id, { skill: 9, elo: 600 })
     expect(next.elo).toBe(600)
     expect(next.skill).toBe(6)
   })
@@ -85,7 +85,9 @@ describe('the device-only store', () => {
   test('a name patch leaves the rating alone', async () => {
     const { store, player } = await seeded()
     await store.updatePlayer(player.id, { elo: 512 })
-    const renamed = await store.updatePlayer(player.id, { name: 'Ada Lovelace' })
+    const { player: renamed } = await store.updatePlayer(player.id, {
+      name: 'Ada Lovelace',
+    })
     expect(renamed.elo).toBe(512)
     expect(renamed.skill).toBe(5)
   })

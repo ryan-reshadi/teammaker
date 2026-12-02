@@ -98,9 +98,12 @@ async function call(
   body?: unknown,
   origin = env.APP_ORIGIN!,
 ): Promise<Response> {
+  // A query string belongs to the route, not to the scoping decision.
+  const route = path.split('?')[0]!
+  const query = path.slice(route.length)
   const scopedPath =
-    user && DATA_ROUTES.some((route) => path === route || path.startsWith(`${route}/`))
-      ? `/api/groups/${await groupFor(user)}${path.slice('/api'.length)}`
+    user && DATA_ROUTES.some((entry) => route === entry || route.startsWith(`${entry}/`))
+      ? `/api/groups/${await groupFor(user)}${route.slice('/api'.length)}${query}`
       : path
   return app.request(
     `https://app.example.test${scopedPath}`,
@@ -1230,7 +1233,7 @@ test(
 
     // Nothing has gone missing yet, so there is nothing to explain.
     expect(
-      ((await (await call('/api/matches', user)).json()) as { squashed: unknown })
+      ((await (await call('/api/matches?limit=1000', user)).json()) as { squashed: unknown })
         .squashed,
     ).toBeNull()
 
@@ -1252,7 +1255,7 @@ test(
       expect(row.elo).toBe(elosBefore.get(row.id)!)
     }
 
-    const log = (await (await call('/api/matches', user)).json()) as {
+    const log = (await (await call('/api/matches?limit=1000', user)).json()) as {
       events: { position: number }[]
       squashed: { removed: number; at: number } | null
     }
@@ -1285,7 +1288,7 @@ test(
     for (const player of await rosterNow(user))
       expect(player.elo).toBe(elosBefore.get(player.id)!)
 
-    const log = (await (await call('/api/matches', user)).json()) as {
+    const log = (await (await call('/api/matches?limit=1000', user)).json()) as {
       events: { position: number }[]
     }
     expect(log.events).toHaveLength(500)
@@ -1435,7 +1438,7 @@ test(
 
     // The response and the log agree: the adjustment is in the history.
     expect(((await response!.json()) as { player: { elo: number } }).player.elo).toBe(700)
-    const log = (await (await call('/api/matches', user)).json()) as {
+    const log = (await (await call('/api/matches?limit=1000', user)).json()) as {
       events: { kind: string; playerId?: string; eloAfter?: number }[]
     }
     expect(
@@ -1454,13 +1457,13 @@ test(
     const groupId = await groupFor(user)
 
     expect(await compactLog(db, groupId, 200)).toEqual({ removed: 100, kept: 200 })
-    const first = (await (await call('/api/matches', user)).json()) as {
+    const first = (await (await call('/api/matches?limit=1000', user)).json()) as {
       squashed: { removed: number; at: number } | null
     }
     expect(first.squashed?.removed).toBe(100)
 
     expect(await compactLog(db, groupId, 100)).toEqual({ removed: 100, kept: 100 })
-    const second = (await (await call('/api/matches', user)).json()) as {
+    const second = (await (await call('/api/matches?limit=1000', user)).json()) as {
       squashed: { removed: number; at: number } | null
     }
     // The note accounts for everything that has gone, not just the latest cut.
@@ -1491,7 +1494,7 @@ test(
     expect(response.status).toBe(201)
     expect((await rowCounts(db, user)).events).toBe(501)
 
-    const log = (await (await call('/api/matches', user)).json()) as {
+    const log = (await (await call('/api/matches?limit=1000', user)).json()) as {
       events: {
         label?: string
         position: number
@@ -1565,7 +1568,7 @@ test(
     const { db, events, roster } = await seedLog(user, 200)
     expect(await compactLog(db, await groupFor(user), 100)).toEqual({ removed: 100, kept: 100 })
 
-    const log = (await (await call('/api/matches', user)).json()) as {
+    const log = (await (await call('/api/matches?limit=1000', user)).json()) as {
       events: { id: string }[]
     }
     const newest = log.events[log.events.length - 1]!
@@ -1802,4 +1805,44 @@ test(
     ).toMatchObject({ connected: false, playerIds: [] })
   },
   20_000,
+)
+
+test(
+  'the log is paged, and its total and bench still cover everything kept',
+  async () => {
+    const user = 'paged-log'
+    const { players } = await seedLog(user, 250)
+    type Page = {
+      events: { id: string; position: number }[]
+      total: number
+      bench: { counts: Record<string, number>; matchCount: number }
+    }
+    const newest = (await (await call('/api/matches', user)).json()) as Page
+    expect(newest.events).toHaveLength(100)
+    expect(newest.events[0]!.position).toBe(150)
+    expect(newest.total).toBe(250)
+    // Everyone on the seeded roster played every match, so nobody sat out — and
+    // that answer comes from the whole log, not from this page.
+    expect(newest.bench.matchCount).toBe(250)
+    expect(newest.bench.counts).toEqual({})
+
+    const older = (await (await call('/api/matches?before=150', user)).json()) as Page
+    expect(older.events).toHaveLength(100)
+    expect(older.events.at(-1)!.position).toBe(149)
+    expect(older.total).toBe(250)
+
+    const oldest = (await (await call('/api/matches?before=50', user)).json()) as Page
+    expect(oldest.events).toHaveLength(50)
+    expect(oldest.events[0]!.position).toBe(0)
+
+    // A player's panel does not depend on which page the list happens to hold.
+    const ada = players[0]!
+    const history = (await (
+      await call(`/api/players/${ada.id}/history`, user)
+    ).json()) as { history: { position: number }[] }
+    expect(history.history).toHaveLength(250)
+    expect(history.history[0]!.position).toBe(0)
+    expect(history.history.at(-1)!.position).toBe(249)
+  },
+  30_000,
 )

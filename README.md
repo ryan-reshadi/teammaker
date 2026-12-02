@@ -206,13 +206,24 @@ incomplete sign-in configuration.
   saved with raw sums still reads like the builder would rate it. The whole
   panel can be collapsed from its header. Existing account rounds are offered
   once for import into the browser.
-- **Live updates** — while a group is open, a small revision poll notices when
-  someone else edits the roster, tags, log or K, and reloads the authoritative
-  data. Open forms keep their draft; the new data lands behind them. A refresh
-  that fails is retried on the next poll and says the tab is behind until it
-  lands. If the owner removes you from the group, the next poll drops its shared
-  data and tells you access was removed instead of leaving a stale roster on
-  screen.
+- **Live updates** — while a group is open, its members join that group's
+  realtime room and a **Live** chip lists who is online. Another member's edit
+  arrives as a revision signal and the tab reloads the authoritative data from
+  D1; this tab's own writes never announce themselves as a teammate's. The
+  revision poll stays as the guarantee: every 15 s while the room is healthy,
+  every 2.5 s otherwise, and at once when the tab regains focus. Open forms keep
+  their draft; the new data lands behind them. A refresh that fails is retried
+  on the next poll and says the tab is behind until it lands. If the owner
+  removes you from the group, the socket closes and the poll drops its shared
+  data, telling you access was removed instead of leaving a stale roster on
+  screen. Realtime is a Sites feature: the deployed site binds it, and without
+  the binding (the Vercel build, ordinary `bun run dev`) the chip reads
+  **Offline, polling** and every other behaviour is unchanged. Guests and
+  visitors get no ticket, because who is looking is membership data.
+  To exercise the room locally, run both Workers under Wrangler — helper first,
+  then the app with `wrangler.realtime.jsonc` (that file's header has the two
+  commands). `bun run dev` stays the everyday server and simply reports
+  offline.
 
 ### Permissions
 
@@ -410,7 +421,8 @@ any more.
 ## Data model
 
 ```sql
-groups(id TEXT PRIMARY KEY, owner_sub TEXT, owner_name TEXT, name TEXT,
+groups(id TEXT PRIMARY KEY, owner_sub TEXT, owner_name TEXT, owner_email TEXT,
+       name TEXT,
        k_factor INTEGER, visibility TEXT, allow_create_requests INTEGER,
        allow_represent_requests INTEGER,
        rev INTEGER, created_at INTEGER, updated_at INTEGER, deleted_at INTEGER)
@@ -467,7 +479,21 @@ group_player_profiles(group_id TEXT, player_id TEXT, stats TEXT,
 
 rounds(id TEXT PRIMARY KEY, owner_sub TEXT, group_id TEXT, config TEXT,
        created_at INTEGER)
+
+users(user_sub TEXT PRIMARY KEY, name TEXT, email TEXT, email_verified INTEGER,
+      created_at INTEGER, updated_at INTEGER, last_login_at INTEGER)
+
+user_identities(provider TEXT, provider_sub TEXT, user_sub TEXT, email TEXT,
+                email_verified INTEGER, created_at INTEGER, last_seen_at INTEGER,
+                PRIMARY KEY (provider, provider_sub))
 ```
+
+`users` is one row per account, keyed by the same `user_sub` every other table
+uses, so changing sign-in provider never moves a group, a player or a rating.
+`user_identities` maps a provider's subject to that account and records the
+email it last saw; the sign-in fallback uses it to recognise an account across
+providers. `groups.owner_email` mirrors the owner's account email for the share
+list (the member list uses `group_members.email`).
 
 `players.tags` is a JSON array of that group's tag ids. `elo` is the live
 rating, `base_elo` is the replay anchor, and `skill` is a derived mirror kept for
@@ -580,13 +606,15 @@ accounts, the same menu lists them so one can be chosen again.
 | POST | `/api/groups/:id/join` | `{ player?, claim?, note?, email? }`; a public group's one-click viewer join, optionally with a new player or a claim |
 | DELETE | `/api/groups/:id` | archives the group; owner |
 | GET | `/api/groups/:id/rev` | revision for the live poll |
+| POST | `/api/groups/:id/realtime-ticket` | single-use room ticket for a member; 403 for a guest or visitor, 503 where realtime is unbound |
 | GET | `/api/groups/:id/players` | oldest first |
 | POST | `/api/groups/:id/players` | `{ name, username?, skill, tags? }` or `{ players: [...] }` |
 | PATCH | `/api/groups/:id/players/:pid` | `name`, `username`, `skill`, `elo`, `tags`; never `sittingOut` |
 | POST | `/api/groups/:id/players/:pid/elo` | `{ elo, reason? }`, logs an adjustment |
 | GET | `/api/groups/:id/players/:pid/profile` | derived profile; any member, archived players included |
+| GET | `/api/groups/:id/players/:pid/history` | one player's slice of the kept log, oldest first |
 | DELETE | `/api/groups/:id/players/:pid` | archives the player; their history stays |
-| GET | `/api/groups/:id/matches` | the ordered rating log |
+| GET | `/api/groups/:id/matches` | the newest page of the ordered rating log; `before` walks older by position, `limit` defaults to 100; `total` and the bench cover the whole kept log |
 | POST | `/api/groups/:id/matches` | `{ label?, teams, winner }`, 2–8 teams |
 | PATCH | `/api/groups/:id/matches/:mid` | `{ input }` and/or `{ position }` |
 | DELETE | `/api/groups/:id/matches/:mid` | removes the event and replays |

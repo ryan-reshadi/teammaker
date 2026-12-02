@@ -1,0 +1,41 @@
+// Local realtime harness. `bun run dev` serves the app through Vite, whose
+// runtime cannot reach a helper Worker started by a separate `wrangler dev`
+// (the ticket route answers 503, and the app correctly stays on polling).
+// Start both Workers under Wrangler instead, helper first:
+//
+//   npx wrangler dev --local -c freebuff-realtime/wrangler.jsonc \
+//     --inspector-port 9230 --persist-to .tmp/realtime-hub
+//   npx wrangler dev --local -c wrangler.realtime.jsonc \
+//     --port 8787 --inspector-port 9229 --persist-to .tmp/realtime-app
+//
+// The app is the built client (`bun run build`) served by the same Worker, so
+// this harness is for verifying the room, tickets and publish path, not for
+// editing UI with hot reload. `bun run dev` remains the everyday server.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "teammaker-realtime-local",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-11",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist/client",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "teammaker-realtime",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME",
+        "class_name": "FreebuffRealtime",
+        "script_name": "freebuff-sites-realtime-local"
+      }
+    ]
+  }
+}

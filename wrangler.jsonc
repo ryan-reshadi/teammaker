@@ -12,4 +12,8 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "teammaker", "database_id": "00000000-0000-0000-0000-000000000000" }
   ]
+  // No REALTIME binding here: `bun run dev` (Vite) cannot reach a separately
+  // started helper Worker, so this configuration reports "Offline, polling".
+  // To test presence locally, run both Workers under Wrangler with
+  // `wrangler.realtime.jsonc`, which adds the binding.
 }

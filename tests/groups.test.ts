@@ -1462,10 +1462,16 @@ test('an invite opens the group read-only to a guest without an account', async 
 
   const detail = await asGuest(base(group))
   expect(detail.status).toBe(200)
-  expect(
-    ((await detail.json()) as { group: { role: string; members: { email?: string }[] } })
-      .group,
-  ).toMatchObject({ role: 'viewer' })
+  const guestGroup = (
+    (await detail.json()) as {
+      group: { role: string; members: { email?: string }[]; memberCount: number }
+    }
+  ).group
+  expect(guestGroup).toMatchObject({ role: 'viewer' })
+  // A link holder is not a member: the people in the group stay private, and
+  // the count says nothing about who they are.
+  expect(guestGroup.members).toEqual([])
+  expect(guestGroup.memberCount).toBe(1)
   const players = await asGuest(base(group, '/players'))
   expect(players.status).toBe(200)
   expect(

@@ -29,6 +29,8 @@ import {
   type ReplayResult,
 } from '../shared/elo'
 import { viewsFromOutcomes } from '../shared/profile'
+import { matchSitOutCounts } from '../shared/bench'
+import { playerHistory } from '../shared/history'
 import { normalizeTags, ROLE_IDS } from '../shared/roles'
 import type {
   GroupPlayerRequest,
@@ -90,6 +92,11 @@ import {
   type Authenticate,
   type GuestResolver,
 } from './guard'
+import {
+  mintRealtimeTicket,
+  publishGroupRev,
+  realtimeRoom,
+} from './realtime'
 import {
   ROSTER_LIMIT,
   playerStatements,
@@ -1412,12 +1419,42 @@ export function createApp(
     const path = c.req.path
     const replay =
       c.req.method === 'GET' &&
-      (path.endsWith('/matches') || path.endsWith('/profile'))
+      (path.endsWith('/matches') ||
+        path.endsWith('/profile') ||
+        path.endsWith('/history'))
     if (replay && !allowRequest(`read:${c.get('user').sub}`, 120, 60_000)) {
       c.header('Retry-After', '60')
       return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
     }
     await next()
+  })
+
+  // A successful write is announced to the group's room, so other tabs refresh
+  // at once. Best effort: the revision poll is the guarantee, and publishing
+  // never delays or fails the write itself.
+  app.use('/api/groups/:groupId/*', async (c, next) => {
+    await next()
+    if (!c.env.REALTIME) return
+    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return
+    if (c.res.status < 200 || c.res.status >= 300) return
+    const groupId = c.get('groupId')
+    if (!groupId || c.req.path.endsWith('/realtime-ticket')) return
+    const work = (async () => {
+      const row = await c
+        .get('db')
+        .prepare('SELECT rev FROM groups WHERE id = ?')
+        .bind(groupId)
+        .first<{ rev: number }>()
+      if (!row) return
+      await publishGroupRev(c.env, await realtimeRoom(groupId), row.rev)
+    })().catch(() => {})
+    try {
+      c.executionCtx.waitUntil(work)
+    } catch {
+      // A host without an execution context (tests, Node) still publishes; the
+      // response never waits for it.
+      void work
+    }
   })
 
   /**
@@ -1664,13 +1701,15 @@ export function createApp(
   })
 
   app.get('/api/groups/:groupId', async (c) => {
-    const visitor = c.get('visitor')
+    // A guest holds a link, never a membership: like a visitor they read the
+    // roster but not the people in it.
+    const visitor = c.get('visitor') || c.get('guest')
     const detail = await loadGroupDetail(
       c.get('db'),
       c.get('groupId'),
       c.get('user').sub,
       appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin,
-      visitor || c.get('guest') ? 'viewer' : undefined,
+      visitor ? 'viewer' : undefined,
       visitor,
     )
     return detail ? c.json({ group: detail }) : c.json({ error: 'Group not found.' }, 404)
@@ -1768,6 +1807,48 @@ export function createApp(
       .bind(c.get('groupId'))
       .first<{ rev: number }>()
     return row ? c.json({ rev: row.rev }) : c.json({ error: 'Group not found.' }, 404)
+  })
+
+  /**
+   * A single-use ticket for the group's realtime room. Presence is membership
+   * data: a guest holds a link and a visitor holds no seat, so both are refused.
+   * The user id is this app's own session subject; the platform only requires a
+   * stable, valid string, so Google and Freebuff accounts both work.
+   */
+  app.post('/api/groups/:groupId/realtime-ticket', async (c) => {
+    if (c.get('guest') || c.get('visitor'))
+      return c.json({ error: 'Join this group to see who is online.' }, 403)
+    if (!c.env.REALTIME)
+      return c.json({ error: 'Live presence is not available here.' }, 503)
+    const origin = appOrigin(c.req.raw, c.env)
+    if (!origin)
+      return c.json({ error: 'Live presence is not available here.' }, 503)
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const user = c.get('user')
+    const row = await db
+      .prepare(
+        `SELECT CASE WHEN g.owner_sub = ? THEN g.owner_name ELSE m.display_name END AS name
+         FROM groups g
+         LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ? AND g.deleted_at IS NULL`,
+      )
+      .bind(user.sub, user.sub, groupId)
+      .first<{ name: string | null }>()
+    try {
+      const ticket = await mintRealtimeTicket(c.env, {
+        room: await realtimeRoom(groupId),
+        userId: user.sub,
+        origin,
+      })
+      c.header('Cache-Control', 'private, no-store')
+      return c.json({
+        ...ticket,
+        name: (cleanText(row?.name ?? '') || 'Member').slice(0, 80),
+      })
+    } catch {
+      return c.json({ error: 'Live presence is unavailable right now.' }, 503)
+    }
   })
 
   // ---- tags ---------------------------------------------------------------
@@ -2356,6 +2437,19 @@ export function createApp(
       .first<{ total: number }>()
     if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
       return c.json({ error: 'That group is full.' }, 400)
+    // Joining with a player is the one self-service roster write, so it has the
+    // same cap as the roster route and an approved create claim. Checked before
+    // the batch, so a refusal writes no membership either.
+    if (draft) {
+      const roster = await db
+        .prepare(
+          'SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NULL',
+        )
+        .bind(groupId)
+        .first<{ total: number }>()
+      if ((roster?.total ?? 0) + 1 > ROSTER_LIMIT)
+        return c.json({ error: 'A roster holds up to 200 players.' }, 400)
+    }
 
     const now = Date.now()
     const statements: Statement[] = [
@@ -2775,10 +2869,10 @@ export function createApp(
     const id = c.req.param('playerId')
     const current = await db
       .prepare(
-        'SELECT id, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
+        'SELECT id, name, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
       )
       .bind(id, groupId)
-      .first<{ id: string; elo: number }>()
+      .first<{ id: string; name: string; elo: number }>()
     if (!current) return c.json({ error: 'Player not found.' }, 404)
     const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
 
@@ -2856,24 +2950,44 @@ export function createApp(
       // Room was made before the row update above.
       const position = await nextPosition(db, groupId)
       const now = Date.now()
+      const eventId = crypto.randomUUID()
+      const to = targetElo!
       await db
         .prepare(
           'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .bind(
-          crypto.randomUUID(),
+          eventId,
           c.get('user').sub,
           groupId,
           position,
           'adjust',
-          JSON.stringify({ playerId: id, elo: targetElo, reason }),
+          JSON.stringify({ playerId: id, elo: to, reason }),
           now,
           now,
         )
         .run()
       const players = await recompute(db, groupId, position)
       await bumpRev(db, groupId).run()
-      return c.json({ player: players.find((entry) => entry.id === id) ?? null })
+      // The client appends this instead of refetching the whole log: an
+      // adjustment changes one player and nothing else.
+      const adjustment: RatingEventView = {
+        id: eventId,
+        kind: 'adjust',
+        position,
+        createdAt: now,
+        updatedAt: now,
+        playerId: id,
+        name: current.name,
+        reason,
+        eloBefore: current.elo,
+        eloAfter: to,
+        delta: to - current.elo,
+      }
+      return c.json({
+        player: players.find((entry) => entry.id === id) ?? null,
+        adjustment,
+      })
     }
 
     const row = await db
@@ -2942,6 +3056,23 @@ export function createApp(
       : c.json({ error: 'Player not found.' }, 404)
   })
 
+  /**
+   * One player's slice of the kept log, oldest first. The roster asked the
+   * server for it when a history panel opens, so the sparkline does not depend
+   * on how many pages of the match list happen to be loaded.
+   */
+  app.get('/api/groups/:groupId/players/:playerId/history', async (c) => {
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const id = c.req.param('playerId')
+    const player = await db
+      .prepare('SELECT id FROM players WHERE id = ? AND group_id = ?')
+      .bind(id, groupId)
+      .first<{ id: string }>()
+    if (!player) return c.json({ error: 'Player not found.' }, 404)
+    return c.json({ history: playerHistory(await matchViews(db, groupId), id) })
+  })
+
   app.post('/api/groups/:groupId/players/:playerId/elo', async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
@@ -3008,12 +3139,33 @@ export function createApp(
       .prepare('SELECT removed, squashed_at FROM group_squashes WHERE group_id = ?')
       .bind(groupId)
       .first<{ removed: number; squashed_at: number }>()
+    // The log is returned newest-first by page: `before` is the oldest position
+    // already held, and the payload no longer grows with total history. The
+    // bench aggregate is still computed over everything, because who sits out
+    // next must not depend on how far the reader scrolled.
+    const limitRaw = Number(c.req.query('limit') ?? 100)
+    const limit = Number.isInteger(limitRaw)
+      ? Math.min(1000, Math.max(1, limitRaw))
+      : 100
+    const beforeRaw = c.req.query('before')
+    const before = beforeRaw === undefined ? null : Number(beforeRaw)
+    const views = await matchViews(db, groupId)
+    const older =
+      before !== null && Number.isInteger(before)
+        ? views.filter((event) => event.position < before)
+        : views
+    const players = await loadPlayers(db, groupId, [], false)
     return c.json({
       kFactor: await getKFactor(db, groupId),
       squashed: squash
         ? { removed: squash.removed, at: squash.squashed_at }
         : null,
-      events: await matchViews(db, groupId),
+      events: older.slice(Math.max(0, older.length - limit)),
+      total: views.length,
+      bench: {
+        counts: matchSitOutCounts(views, players),
+        matchCount: views.filter((event) => event.kind === 'match').length,
+      },
     })
   })
 

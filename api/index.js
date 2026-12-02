@@ -731,6 +731,67 @@ function viewsFromOutcomes(events, outcomes) {
   });
 }
 
+// src/shared/bench.ts
+function matchSitOutCounts(events, players) {
+  const counts = {};
+  for (const event of events) {
+    if (event.kind !== "match")
+      continue;
+    const played = new Set;
+    for (const team of event.teams)
+      for (const player of team.players)
+        if (player.tracked && player.id)
+          played.add(player.id);
+    for (const player of players) {
+      if (player.createdAt > event.createdAt)
+        continue;
+      if (!played.has(player.id))
+        counts[player.id] = (counts[player.id] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+// src/shared/history.ts
+function playerHistory(events, playerId) {
+  const entries = [];
+  for (const event of events) {
+    if (event.kind === "adjust") {
+      if (event.playerId !== playerId)
+        continue;
+      entries.push({
+        id: event.id,
+        position: event.position,
+        createdAt: event.createdAt,
+        kind: "adjust",
+        label: event.reason || "Manual rating",
+        delta: event.delta,
+        eloBefore: event.eloBefore,
+        eloAfter: event.eloAfter
+      });
+      continue;
+    }
+    event.teams.forEach((team, teamIndex) => {
+      for (const player of team.players) {
+        if (!player.tracked || player.id !== playerId)
+          continue;
+        entries.push({
+          id: event.id,
+          position: event.position,
+          createdAt: event.createdAt,
+          kind: "match",
+          label: event.label || "Match",
+          delta: player.delta,
+          eloBefore: player.eloBefore,
+          eloAfter: player.eloAfter,
+          won: teamIndex === event.winner
+        });
+      }
+    });
+  }
+  return entries.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+
 // src/shared/roles.ts
 var ROLES = [
   {
@@ -1051,6 +1112,9 @@ var schema = [
     owner_email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     k_factor INTEGER NOT NULL DEFAULT 32,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    allow_create_requests INTEGER NOT NULL DEFAULT 1,
+    allow_represent_requests INTEGER NOT NULL DEFAULT 1,
     rev INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -1122,6 +1186,15 @@ var schema = [
   )`,
   `CREATE INDEX IF NOT EXISTS player_requests_group ON group_player_requests(group_id, status, created_at)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS player_requests_pending ON group_player_requests(group_id, requester_sub) WHERE status = 'pending'`,
+  `CREATE TABLE IF NOT EXISTS group_bookmarks (
+    user_sub TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    lost_at INTEGER,
+    noticed_at INTEGER,
+    PRIMARY KEY (user_sub, group_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS group_bookmarks_user ON group_bookmarks(user_sub)`,
   `CREATE TABLE IF NOT EXISTS players (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
@@ -1238,6 +1311,7 @@ var REQUIRED_TABLES = [
   "group_tags",
   "group_player_emails",
   "group_player_requests",
+  "group_bookmarks",
   "group_rating_meta",
   "group_squashes",
   "group_player_profiles",
@@ -1254,6 +1328,9 @@ var MEMBER_EMAIL_COLUMN = `ALTER TABLE group_members ADD COLUMN email TEXT NOT N
 var INVITE_TOKEN_COLUMN = `ALTER TABLE group_invites ADD COLUMN token TEXT NOT NULL DEFAULT ''`;
 var MEMBER_INVITE_COLUMN = `ALTER TABLE group_members ADD COLUMN invite_id TEXT`;
 var REQUEST_INVITE_COLUMN = `ALTER TABLE group_player_requests ADD COLUMN invite_id TEXT`;
+var VISIBILITY_COLUMN = `ALTER TABLE groups ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'`;
+var ALLOW_CREATE_COLUMN = `ALTER TABLE groups ADD COLUMN allow_create_requests INTEGER NOT NULL DEFAULT 1`;
+var ALLOW_REPRESENT_COLUMN = `ALTER TABLE groups ADD COLUMN allow_represent_requests INTEGER NOT NULL DEFAULT 1`;
 var GROUP_COLUMNS = [
   ["players", "group_id TEXT"],
   ["rating_events", "group_id TEXT"],
@@ -1293,6 +1370,15 @@ var ensureColumns = async (db) => {
     emails.push(db.prepare(MEMBER_EMAIL_COLUMN));
   if (emails.length > 0)
     await db.batch(emails);
+  const listing = [];
+  if (!await hasColumn(db, "groups", "visibility"))
+    listing.push(db.prepare(VISIBILITY_COLUMN));
+  if (!await hasColumn(db, "groups", "allow_create_requests"))
+    listing.push(db.prepare(ALLOW_CREATE_COLUMN));
+  if (!await hasColumn(db, "groups", "allow_represent_requests"))
+    listing.push(db.prepare(ALLOW_REPRESENT_COLUMN));
+  if (listing.length > 0)
+    await db.batch(listing);
   const invites = [];
   if (!await hasColumn(db, "group_invites", "token"))
     invites.push(db.prepare(INVITE_TOKEN_COLUMN));
@@ -1318,7 +1404,8 @@ var groupIndexes = [
   `CREATE INDEX IF NOT EXISTS players_group ON players(group_id, created_at ASC, id ASC)`,
   `CREATE INDEX IF NOT EXISTS rounds_group ON rounds(group_id, created_at DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS rating_events_group ON rating_events(group_id, position ASC, created_at ASC)`,
-  `CREATE INDEX IF NOT EXISTS rating_results_group ON rating_results(group_id, event_id)`
+  `CREATE INDEX IF NOT EXISTS rating_results_group ON rating_results(group_id, event_id)`,
+  `CREATE INDEX IF NOT EXISTS groups_listed ON groups(visibility, updated_at DESC)`
 ];
 var backfill = [
   `INSERT OR IGNORE INTO users (user_sub, name, email, email_verified, created_at, updated_at, last_login_at)
@@ -1686,6 +1773,7 @@ var cleanText = (value) => value.replace(UNSAFE_TEXT, "");
 
 // src/worker/groups.ts
 var MAX_GROUPS = 25;
+var MAX_BOOKMARKS = 200;
 var MAX_MEMBERS = 100;
 var MAX_TAGS = 16;
 var MAX_GROUP_NAME = 40;
@@ -1695,6 +1783,20 @@ var MAX_EMAIL_LENGTH = 254;
 var MAX_REQUEST_NOTE = 280;
 var MAX_EMAILS_PER_PLAYER = 10;
 var EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var isGroupVisibility = (value) => value === "public" || value === "transparent" || value === "private";
+async function loadGroupAccess(db, groupId) {
+  const row = await db.prepare(`SELECT visibility, allow_create_requests, allow_represent_requests,
+              deleted_at
+       FROM groups WHERE id = ?`).bind(groupId).first();
+  if (!row)
+    return null;
+  return {
+    visibility: isGroupVisibility(row.visibility) ? row.visibility : "private",
+    allowCreateRequests: row.allow_create_requests !== 0,
+    allowRepresentRequests: row.allow_represent_requests !== 0,
+    deleted: Boolean(row.deleted_at)
+  };
+}
 var isGroupRole = (value) => value === "owner" || value === "editor" || value === "viewer";
 var readEmail = (value) => {
   if (typeof value !== "string")
@@ -1748,6 +1850,25 @@ var inviteRef = (row, origin) => {
     ...origin && row.invite_token && !revoked ? { url: `${origin}/join/${row.invite_token}` } : {}
   };
 };
+async function loadMemberPlayers(db, groupId) {
+  const rows = await db.prepare(`SELECT DISTINCT r.requester_sub, p.id AS player_id, p.name AS player_name
+       FROM group_player_requests r
+       JOIN players p
+         ON p.group_id = r.group_id AND p.deleted_at IS NULL
+        AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+       JOIN group_player_emails e
+         ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+       WHERE r.group_id = ? AND r.status = 'approved'
+       ORDER BY p.name ASC, p.id ASC`).bind(groupId).all();
+  const players = new Map;
+  for (const row of rows.results)
+    if (!players.has(row.requester_sub))
+      players.set(row.requester_sub, {
+        id: row.player_id,
+        name: row.player_name
+      });
+  return players;
+}
 async function loadTags(db, groupId) {
   const rows = await db.prepare("SELECT id, label, short, sort FROM group_tags WHERE group_id = ? ORDER BY sort ASC, id ASC").bind(groupId).all();
   return rows.results.map(mapTag);
@@ -1762,12 +1883,14 @@ async function roleFor(db, groupId, sub) {
     return "owner";
   return row.role === "editor" || row.role === "viewer" ? row.role : null;
 }
-async function loadGroupDetail(db, groupId, sub, origin, roleOverride) {
-  const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor, g.rev,
-              g.created_at, g.updated_at,
+async function loadGroupDetail(db, groupId, sub, origin, roleOverride, visitor = false) {
+  const row = await db.prepare(`SELECT g.id, g.owner_sub, g.owner_name, g.owner_email, g.name, g.k_factor,
+              g.visibility, g.allow_create_requests, g.allow_represent_requests,
+              g.rev, g.created_at, g.updated_at,
               CASE WHEN g.owner_sub = ? THEN 'owner' ELSE m.role END AS role,
               (SELECT COUNT(*) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
-              (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) + 1 AS member_count
+              (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) + 1 AS member_count,
+              (SELECT CAST(ROUND(AVG(p.elo)) AS INTEGER) FROM players p WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS average_elo
        FROM groups g
        LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
        WHERE g.id = ? AND g.deleted_at IS NULL`).bind(sub, sub, groupId).first();
@@ -1776,25 +1899,28 @@ async function loadGroupDetail(db, groupId, sub, origin, roleOverride) {
   const role = roleOverride ?? (row.owner_sub === sub ? "owner" : row.role);
   if (!isGroupRole(role))
     return null;
-  const shareEmails = role === "owner";
-  const members = await db.prepare(`SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
-              i.id AS invite_id, i.role AS invite_role,
-              i.created_at AS invite_created_at, i.token AS invite_token,
-              i.revoked_at AS invite_revoked_at
-       FROM group_members m
-       LEFT JOIN group_invites i ON i.id = m.invite_id
-       WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`).bind(groupId).all();
-  const list = [
-    {
+  const list = [];
+  if (!visitor) {
+    const shareEmails = role === "owner";
+    const connectedPlayers = role === "viewer" ? new Map : await loadMemberPlayers(db, groupId);
+    const members = await db.prepare(`SELECT m.user_sub, m.role, m.display_name, m.email, m.created_at,
+                i.id AS invite_id, i.role AS invite_role,
+                i.created_at AS invite_created_at, i.token AS invite_token,
+                i.revoked_at AS invite_revoked_at
+         FROM group_members m
+         LEFT JOIN group_invites i ON i.id = m.invite_id
+         WHERE m.group_id = ? ORDER BY m.created_at ASC, m.user_sub ASC`).bind(groupId).all();
+    list.push({
       id: row.owner_sub,
       name: cleanText(row.owner_name || "") || "Owner",
       ...shareEmails ? { email: row.owner_email || undefined } : {},
       role: "owner",
       isYou: row.owner_sub === sub,
-      joinedAt: row.created_at
-    },
-    ...members.results.map((member) => {
+      joinedAt: row.created_at,
+      ...connectedPlayers.has(row.owner_sub) ? { player: connectedPlayers.get(row.owner_sub) } : {}
+    }, ...members.results.map((member) => {
       const invite = inviteRef(member, role === "owner" ? origin : undefined);
+      const player = connectedPlayers.get(member.user_sub);
       return {
         id: member.user_sub,
         name: cleanText(member.display_name || "") || "Member",
@@ -1802,10 +1928,11 @@ async function loadGroupDetail(db, groupId, sub, origin, roleOverride) {
         role: member.role === "editor" ? "editor" : "viewer",
         isYou: member.user_sub === sub,
         joinedAt: member.created_at,
-        ...role !== "viewer" && invite ? { joinedVia: invite } : {}
+        ...role !== "viewer" && invite ? { joinedVia: invite } : {},
+        ...player ? { player } : {}
       };
-    })
-  ];
+    }));
+  }
   return {
     id: row.id,
     name: row.name,
@@ -1813,11 +1940,16 @@ async function loadGroupDetail(db, groupId, sub, origin, roleOverride) {
     kFactor: isKFactor(row.k_factor) ? row.k_factor : DEFAULT_K_FACTOR,
     rev: row.rev,
     playerCount: row.player_count ?? 0,
-    memberCount: list.length,
+    memberCount: visitor ? row.member_count ?? 1 : list.length,
     updatedAt: row.updated_at,
     ownerName: cleanText(row.owner_name || "") || "Owner",
     tags: await loadTags(db, groupId),
-    members: list
+    members: list,
+    visibility: isGroupVisibility(row.visibility) ? row.visibility : "private",
+    allowCreateRequests: row.allow_create_requests !== 0,
+    allowRepresentRequests: row.allow_represent_requests !== 0,
+    visitor,
+    averageElo: row.average_elo ?? null
   };
 }
 async function listGroups(db, sub) {
@@ -1848,12 +1980,68 @@ async function listGroups(db, sub) {
     ];
   });
 }
+async function loadBookmarks(db, sub) {
+  const rows = await db.prepare(`SELECT b.group_id, b.created_at, b.lost_at, b.noticed_at,
+              g.name, g.visibility, g.owner_sub, g.deleted_at,
+              m.role AS member_role,
+              (SELECT COUNT(*) FROM players p
+                WHERE p.group_id = b.group_id AND p.deleted_at IS NULL) AS player_count,
+              (SELECT COUNT(*) FROM group_members gm
+                WHERE gm.group_id = b.group_id) + 1 AS member_count
+       FROM group_bookmarks b
+       LEFT JOIN groups g ON g.id = b.group_id
+       LEFT JOIN group_members m
+         ON m.group_id = b.group_id AND m.user_sub = b.user_sub
+       WHERE b.user_sub = ?
+       ORDER BY b.created_at DESC, b.group_id ASC`).bind(sub).all();
+  const now = Date.now();
+  const lost = [];
+  const restored = [];
+  const bookmarks = rows.results.map((row) => {
+    const live = row.name !== null && row.deleted_at === null;
+    const role = row.owner_sub === sub ? "owner" : row.member_role === "editor" || row.member_role === "viewer" ? row.member_role : null;
+    const listed = row.visibility === "public" || row.visibility === "transparent";
+    const accessible = Boolean(live && (role !== null || listed));
+    if (accessible && row.lost_at !== null)
+      restored.push(row.group_id);
+    else if (!accessible && row.lost_at === null)
+      lost.push(row.group_id);
+    return {
+      id: row.group_id,
+      name: cleanText(row.name ?? "") || "A group that is no longer available",
+      role,
+      visibility: isGroupVisibility(row.visibility) ? row.visibility : null,
+      accessible,
+      ...accessible ? {} : { lostAt: row.lost_at ?? now },
+      ...row.noticed_at === null ? {} : { noticedAt: row.noticed_at },
+      addedAt: row.created_at,
+      playerCount: accessible ? row.player_count : 0,
+      memberCount: accessible ? row.member_count : 0
+    };
+  });
+  if (lost.length === 0 && restored.length === 0)
+    return bookmarks;
+  const statements = [];
+  if (lost.length > 0)
+    statements.push(db.prepare(`UPDATE group_bookmarks SET lost_at = ?
+           WHERE user_sub = ? AND lost_at IS NULL
+             AND group_id IN (${lost.map(() => "?").join(", ")})`).bind(now, sub, ...lost));
+  if (restored.length > 0)
+    statements.push(db.prepare(`UPDATE group_bookmarks SET lost_at = NULL, noticed_at = NULL
+           WHERE user_sub = ?
+             AND group_id IN (${restored.map(() => "?").join(", ")})`).bind(sub, ...restored));
+  await db.batch(statements);
+  return bookmarks;
+}
+var viewerMemberStatement = (db, groupId, user, at) => db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at)
+       VALUES (?, ?, 'viewer', ?, ?, NULL, ?, ?)
+       ON CONFLICT(group_id, user_sub) DO NOTHING`).bind(groupId, user.sub, cleanText(user.name ?? ""), readEmail(user.email) ?? "", at, at);
 var bumpRev = (db, groupId, at = Date.now()) => db.prepare("UPDATE groups SET rev = rev + 1, updated_at = ? WHERE id = ?").bind(at, groupId);
-async function createGroup(db, user, name) {
+async function createGroup(db, user, name, visibility = "private") {
   const now = Date.now();
   const id = crypto.randomUUID();
-  await db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, rev, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, cleanText(user.name ?? ""), readEmail(user.email) ?? "", name, DEFAULT_K_FACTOR, now, now).run();
+  await db.prepare(`INSERT INTO groups (id, owner_sub, owner_name, owner_email, name, k_factor, visibility, rev, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(id, user.sub, cleanText(user.name ?? ""), readEmail(user.email) ?? "", name, DEFAULT_K_FACTOR, visibility, now, now).run();
   return {
     id,
     name,
@@ -2010,33 +2198,145 @@ function groupGuard(authenticate, resolveGuest) {
     await ensureSchema(c.env.DB);
     const db = c.env.DB;
     const groupId = c.req.param("groupId");
-    const memberRole = user && groupId ? await roleFor(db, groupId, user.sub) : null;
+    const access = groupId ? await loadGroupAccess(db, groupId) : null;
+    const live = access && !access.deleted ? access : null;
+    const listed = Boolean(live && live.visibility !== "private");
+    const memberRole = user && groupId && live ? await roleFor(db, groupId, user.sub) : null;
     const guest = !user && groupId && resolveGuest ? await resolveGuest(c.req.raw, db, groupId) : null;
-    if (!user && !guest)
+    if (!user && !guest && !listed)
       return c.json({ error: "Sign in required." }, 401);
-    const role = memberRole ?? guest?.role ?? null;
+    const role = memberRole ?? guest?.role ?? (listed ? "viewer" : null);
     if (!role)
       return c.json({ error: "Group not found." }, 404);
     if (!read && guest)
       return c.json({ error: "Guests can view this group. Sign in to make changes." }, 403);
     const write = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+    if (write && !user)
+      return c.json({ error: "Sign in to make changes to this group." }, 401);
     if (write) {
       const after = c.req.path.replace(/^\/api\/groups\/[^/]+/, "");
       const sharing = after.startsWith("/invites") || after.startsWith("/members");
       const deleting = c.req.method === "DELETE" && after === "";
       const requesting = after.startsWith("/player-requests");
+      const joining = c.req.method === "POST" && after === "/join";
+      const ticketing = c.req.method === "POST" && after === "/realtime-ticket";
       if ((sharing || deleting) && role !== "owner")
         return c.json({ error: "Only the group owner can do that." }, 403);
-      if (!sharing && !deleting && !requesting && role === "viewer")
+      if (!sharing && !deleting && !requesting && !joining && !ticketing && role === "viewer")
         return c.json({ error: "You have view-only access to this group." }, 403);
     }
-    c.set("user", user ?? { sub: guest.sub, name: "Guest" });
+    c.set("user", user ?? { sub: guest?.sub ?? `visitor:${groupId}`, name: guest ? "Guest" : "Visitor" });
     c.set("db", db);
     c.set("role", role);
     c.set("groupId", groupId);
     c.set("guest", Boolean(guest));
+    c.set("visitor", !memberRole && !guest);
+    c.set("anonymous", !user);
+    c.set("access", access);
     await next();
   };
+}
+
+// src/worker/realtime.ts
+async function realtimeRoom(groupId) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(groupId));
+  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `group:${hex.slice(0, 40)}`;
+}
+var hub = (env) => env.REALTIME ? env.REALTIME.get(env.REALTIME.idFromName("hub")) : null;
+async function call(env, path, body) {
+  const stub = hub(env);
+  if (!stub)
+    throw new Error("Realtime is not configured.");
+  const response = await stub.fetch(new Request(`https://realtime${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  }));
+  if (!response.ok)
+    throw new Error(`Realtime request failed (${response.status}).`);
+  return response;
+}
+function mintRealtimeTicket(env, input) {
+  return call(env, "/ticket", {
+    room: input.room,
+    userId: input.userId,
+    origin: input.origin,
+    publish: false,
+    presence: true
+  }).then((response) => response.json());
+}
+async function publishGroupRev(env, room, rev) {
+  await call(env, "/publish", { room, event: "group-rev", data: { rev } });
+}
+
+// src/worker/players.ts
+var ROSTER_LIMIT = 200;
+var MAX_BATCH = 50;
+var MAX_USERNAME = 32;
+var readName = (value) => {
+  if (typeof value !== "string")
+    return null;
+  const name = cleanText(value.trim());
+  return name.length >= 1 && name.length <= 40 ? name : null;
+};
+var readUsername = (value) => {
+  if (typeof value !== "string")
+    return null;
+  const username = cleanText(value.trim());
+  return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username) ? username : null;
+};
+var readSkill = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
+var readTags = (value, allowed) => {
+  if (value === undefined)
+    return [];
+  if (!Array.isArray(value) || value.length > MAX_TAGS)
+    return null;
+  for (const item of value)
+    if (typeof item !== "string" || !allowed.includes(item))
+      return null;
+  return normalizeTags(value, allowed);
+};
+function readDrafts(body, allowedTags) {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return null;
+  const record = body;
+  const list = "players" in record ? record.players : [record];
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BATCH)
+    return null;
+  const drafts = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      return null;
+    const entry = item;
+    if (Object.keys(entry).some((key) => key !== "name" && key !== "username" && key !== "skill" && key !== "tags"))
+      return null;
+    const name = readName(entry.name);
+    const username = entry.username === undefined ? "" : readUsername(entry.username);
+    const skill = readSkill(entry.skill);
+    const tags = readTags(entry.tags, allowedTags);
+    if (!name || username === null || skill === null || !tags)
+      return null;
+    drafts.push({ name, username, skill, tags });
+  }
+  return drafts;
+}
+function playerStatements(db, groupId, sub, drafts, at, eloFor = (draft) => clampElo(draft.skill * 100)) {
+  const players = drafts.map((draft, index) => {
+    const elo = clampElo(eloFor(draft, index));
+    return {
+      id: crypto.randomUUID(),
+      name: draft.name,
+      username: draft.username,
+      skill: skillFromElo(elo),
+      elo,
+      tags: draft.tags,
+      createdAt: at + index,
+      updatedAt: at + index
+    };
+  });
+  const statements = players.map((player) => db.prepare("INSERT INTO players (id, owner_sub, group_id, name, username, skill, elo, base_elo, tags, sitting_out, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)").bind(player.id, sub, groupId, player.name, player.username ?? "", player.skill, player.elo, player.elo, JSON.stringify(player.tags), player.createdAt, player.updatedAt));
+  return { players, statements };
 }
 
 // src/worker/profiles.ts
@@ -2135,38 +2435,12 @@ var DEV_SECURITY_HEADERS = {
 };
 
 // src/worker/app.ts
-var ROSTER_LIMIT = 200;
-var MAX_BATCH = 50;
 var MAX_LABEL = 60;
 var MAX_REASON = 80;
 var SQUASH_KEEP = 500;
 var MATCH_ERROR = "A match needs two to eight teams, damage for every player, a winner and at least one player from your roster.";
 var LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`;
-var readName = (value) => {
-  if (typeof value !== "string")
-    return null;
-  const name = cleanText(value.trim());
-  return name.length >= 1 && name.length <= 40 ? name : null;
-};
-var MAX_USERNAME = 32;
-var readUsername = (value) => {
-  if (typeof value !== "string")
-    return null;
-  const username = cleanText(value.trim());
-  return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username) ? username : null;
-};
-var readSkill = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
 var readElo = (value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 1000 ? value : null;
-var readTags = (value, allowed) => {
-  if (value === undefined)
-    return [];
-  if (!Array.isArray(value) || value.length > MAX_TAGS)
-    return null;
-  for (const item of value)
-    if (typeof item !== "string" || !allowed.includes(item))
-      return null;
-  return normalizeTags(value, allowed);
-};
 var readRole = (value) => value === "editor" || value === "viewer" ? value : null;
 function readClaim(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -2214,30 +2488,6 @@ function readClaimDraft(body, user) {
       error: accountEmail ? "Your account email cannot be used for this request." : supplied ? "That does not look like an email address." : "Enter the email to connect before sending the request."
     };
   return { draft: { claim, note, email }, error: "" };
-}
-function readDrafts(body, allowedTags) {
-  if (!body || typeof body !== "object" || Array.isArray(body))
-    return null;
-  const record = body;
-  const list = "players" in record ? record.players : [record];
-  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BATCH)
-    return null;
-  const drafts = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object" || Array.isArray(item))
-      return null;
-    const entry = item;
-    if (Object.keys(entry).some((key) => key !== "name" && key !== "username" && key !== "skill" && key !== "tags"))
-      return null;
-    const name = readName(entry.name);
-    const username = entry.username === undefined ? "" : readUsername(entry.username);
-    const skill = readSkill(entry.skill);
-    const tags = readTags(entry.tags, allowedTags);
-    if (!name || username === null || skill === null || !tags)
-      return null;
-    drafts.push({ name, username, skill, tags });
-  }
-  return drafts;
 }
 function readMatchInput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -2698,6 +2948,65 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       return c.json({ ok: false, database: "unreachable" }, 503);
     }
   });
+  app.use("/api/gallery", async (c, next) => {
+    if (!allowRequest(`gallery:${clientKey(c.req.raw, hostPlatform(c.env))}`, 60, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    await next();
+  });
+  app.get("/api/gallery", async (c) => {
+    const db = c.env.DB;
+    if (!db)
+      return c.json({ error: "The gallery is still being set up." }, 503);
+    await ensureSchema(db);
+    const raw = (c.req.query("q") ?? "").trim();
+    const query = cleanText(raw).replace(/\s+/g, " ").slice(0, 40);
+    const offsetRaw = Number(c.req.query("offset") ?? 0);
+    const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? Math.min(offsetRaw, 500) : 0;
+    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const rows = await db.prepare(`SELECT g.id, g.name, g.visibility, g.owner_name, g.updated_at,
+                (SELECT COUNT(*) FROM players p
+                  WHERE p.group_id = g.id AND p.deleted_at IS NULL) AS player_count,
+                (SELECT COUNT(*) FROM group_members m
+                  WHERE m.group_id = g.id) + 1 AS member_count
+         FROM groups g
+         WHERE g.deleted_at IS NULL AND g.visibility IN ('public', 'transparent')
+           AND (? = '' OR g.name LIKE ? ESCAPE '\\'
+                OR g.owner_name LIKE ? ESCAPE '\\'
+                OR EXISTS (SELECT 1 FROM players p
+                            WHERE p.group_id = g.id AND p.deleted_at IS NULL
+                              AND p.name LIKE ? ESCAPE '\\')
+                OR EXISTS (SELECT 1 FROM group_tags t
+                            WHERE t.group_id = g.id AND t.label LIKE ? ESCAPE '\\'))
+         ORDER BY g.updated_at DESC, g.id ASC
+         LIMIT 24 OFFSET ?`).bind(query, pattern, pattern, pattern, pattern, offset).all();
+    const ids = rows.results.map((row) => row.id);
+    const labels = new Map;
+    if (ids.length > 0) {
+      const tags = await db.prepare(`SELECT group_id, label FROM group_tags
+           WHERE group_id IN (${ids.map(() => "?").join(", ")})
+           ORDER BY sort ASC, id ASC`).bind(...ids).all();
+      for (const tag of tags.results) {
+        const list = labels.get(tag.group_id) ?? [];
+        list.push(tag.label);
+        labels.set(tag.group_id, list);
+      }
+    }
+    return c.json({
+      groups: rows.results.map((row) => ({
+        id: row.id,
+        name: row.name,
+        ownerName: cleanText(row.owner_name || "") || "Owner",
+        visibility: row.visibility === "public" ? "public" : "transparent",
+        playerCount: row.player_count,
+        memberCount: row.member_count,
+        tags: labels.get(row.id) ?? [],
+        updatedAt: row.updated_at
+      })),
+      nextOffset: rows.results.length === 24 ? offset + 24 : null
+    });
+  });
   app.get("/api/session", async (c) => {
     const user = await authenticate(c.req.raw, c.env);
     let guest = null;
@@ -2823,12 +3132,117 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
   app.use("/api/groups/:groupId/*", guard);
   app.use("/api/groups/:groupId/*", async (c, next) => {
     const path = c.req.path;
-    const replay = c.req.method === "GET" && (path.endsWith("/matches") || path.endsWith("/profile"));
+    const replay = c.req.method === "GET" && (path.endsWith("/matches") || path.endsWith("/profile") || path.endsWith("/history"));
     if (replay && !allowRequest(`read:${c.get("user").sub}`, 120, 60000)) {
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests. Please try again shortly." }, 429);
     }
     await next();
+  });
+  app.use("/api/groups/:groupId/*", async (c, next) => {
+    await next();
+    if (!c.env.REALTIME)
+      return;
+    if (["GET", "HEAD", "OPTIONS"].includes(c.req.method))
+      return;
+    if (c.res.status < 200 || c.res.status >= 300)
+      return;
+    const groupId = c.get("groupId");
+    if (!groupId || c.req.path.endsWith("/realtime-ticket"))
+      return;
+    const work = (async () => {
+      const row = await c.get("db").prepare("SELECT rev FROM groups WHERE id = ?").bind(groupId).first();
+      if (!row)
+        return;
+      await publishGroupRev(c.env, await realtimeRoom(groupId), row.rev);
+    })().catch(() => {});
+    try {
+      c.executionCtx.waitUntil(work);
+    } catch {}
+  });
+  app.get("/api/me/profile", sessionGuard(authenticate), async (c) => {
+    const user = c.get("user");
+    if (!allowRequest(`me:${user.sub}`, 120, 60000)) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+    const db = c.get("db");
+    const rows = await db.prepare(`SELECT DISTINCT g.id AS group_id, g.name AS group_name, g.visibility,
+                p.id AS player_id, p.name, p.username, p.elo, p.tags
+         FROM group_player_requests r
+         JOIN groups g
+           ON g.id = r.group_id AND g.deleted_at IS NULL
+          AND g.visibility IN ('public', 'transparent')
+         JOIN players p
+           ON p.group_id = r.group_id AND p.deleted_at IS NULL
+          AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+         JOIN group_player_emails e
+           ON e.group_id = p.group_id AND e.player_id = p.id AND e.email = r.email
+         WHERE r.requester_sub = ? AND r.status = 'approved'
+         ORDER BY g.updated_at DESC, g.name ASC, p.name ASC
+         LIMIT 200`).bind(user.sub).all();
+    const labels = new Map;
+    const players = [];
+    for (const row of rows.results) {
+      let byId = labels.get(row.group_id);
+      if (!byId) {
+        byId = new Map((await loadTags(db, row.group_id)).map((tag) => [tag.id, tag.label]));
+        labels.set(row.group_id, byId);
+      }
+      players.push({
+        group: {
+          id: row.group_id,
+          name: row.group_name,
+          visibility: row.visibility === "transparent" ? "transparent" : "public"
+        },
+        player: {
+          id: row.player_id,
+          name: row.name,
+          username: row.username ?? "",
+          elo: row.elo,
+          tags: parseTags(row.tags, [...byId.keys()]).flatMap((id) => byId.get(id) ?? [])
+        }
+      });
+    }
+    return c.json({ players });
+  });
+  app.use("/api/bookmarks", sessionGuard(authenticate));
+  app.use("/api/bookmarks/*", sessionGuard(authenticate));
+  app.get("/api/bookmarks", async (c) => c.json({ bookmarks: await loadBookmarks(c.get("db"), c.get("user").sub) }));
+  app.post("/api/bookmarks/acknowledge", async (c) => {
+    await c.get("db").prepare(`UPDATE group_bookmarks SET noticed_at = ?
+         WHERE user_sub = ? AND lost_at IS NOT NULL AND noticed_at IS NULL`).bind(Date.now(), c.get("user").sub).run();
+    return c.json({ ok: true });
+  });
+  app.put("/api/bookmarks/:groupId", async (c) => {
+    const db = c.get("db");
+    const user = c.get("user");
+    const groupId = c.req.param("groupId");
+    const row = await db.prepare(`SELECT g.visibility, g.deleted_at, g.owner_sub,
+                m.user_sub AS member_sub
+         FROM groups g
+         LEFT JOIN group_members m
+           ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ?`).bind(user.sub, groupId).first();
+    const live = Boolean(row && row.deleted_at === null);
+    const listed = row !== null && (row.visibility === "public" || row.visibility === "transparent");
+    const member = Boolean(row && (row.owner_sub === user.sub || row.member_sub));
+    if (!live || !member && !listed)
+      return c.json({ error: "Group not found." }, 404);
+    const existing = await db.prepare("SELECT group_id FROM group_bookmarks WHERE user_sub = ? AND group_id = ?").bind(user.sub, groupId).first();
+    if (existing)
+      return c.json({ bookmarked: true });
+    const total = await db.prepare("SELECT COUNT(*) AS total FROM group_bookmarks WHERE user_sub = ?").bind(user.sub).first();
+    if ((total?.total ?? 0) >= MAX_BOOKMARKS)
+      return c.json({ error: `You can bookmark up to ${MAX_BOOKMARKS} groups.` }, 400);
+    await db.prepare(`INSERT INTO group_bookmarks (user_sub, group_id, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_sub, group_id) DO NOTHING`).bind(user.sub, groupId, Date.now()).run();
+    return c.json({ bookmarked: true }, 201);
+  });
+  app.delete("/api/bookmarks/:groupId", async (c) => {
+    await c.get("db").prepare("DELETE FROM group_bookmarks WHERE user_sub = ? AND group_id = ?").bind(c.get("user").sub, c.req.param("groupId")).run();
+    return c.json({ bookmarked: false });
   });
   app.get("/api/groups", async (c) => {
     const db = c.get("db");
@@ -2850,19 +3264,24 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
   });
   app.post("/api/groups", async (c) => {
     const body = await c.req.json().catch(() => null);
-    const name = body && typeof body === "object" && !Array.isArray(body) ? readGroupName(body.name) : null;
+    const record = body && typeof body === "object" && !Array.isArray(body) ? body : null;
+    const name = record ? readGroupName(record.name) : null;
+    const visibility = record?.visibility === undefined ? "private" : isGroupVisibility(record.visibility) ? record.visibility : null;
     if (!name)
       return c.json({ error: "Group names are 1 to 40 characters." }, 400);
+    if (!visibility)
+      return c.json({ error: "Choose who can see this group." }, 400);
     const db = c.get("db");
     const user = c.get("user");
     if (await countOwnedGroups(db, user.sub) >= MAX_GROUPS)
       return c.json({ error: `You can own up to ${MAX_GROUPS} groups.` }, 400);
     return c.json({
-      group: await createGroup(db, { sub: user.sub, name: user.name, email: user.email }, name)
+      group: await createGroup(db, { sub: user.sub, name: user.name, email: user.email }, name, visibility)
     }, 201);
   });
   app.get("/api/groups/:groupId", async (c) => {
-    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin, c.get("guest") ? "viewer" : undefined);
+    const visitor = c.get("visitor") || c.get("guest");
+    const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin, visitor ? "viewer" : undefined, visitor);
     return detail ? c.json({ group: detail }) : c.json({ error: "Group not found." }, 404);
   });
   app.patch("/api/groups/:groupId", async (c) => {
@@ -2870,8 +3289,15 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     if (!body || typeof body !== "object" || Array.isArray(body))
       return c.json({ error: "Nothing to update." }, 400);
     const patch = body;
-    if (Object.keys(patch).some((key) => key !== "name" && key !== "kFactor") || Object.keys(patch).length === 0)
+    const visibilityKeys = [
+      "visibility",
+      "allowCreateRequests",
+      "allowRepresentRequests"
+    ];
+    if (Object.keys(patch).some((key) => key !== "name" && key !== "kFactor" && !visibilityKeys.includes(key)) || Object.keys(patch).length === 0)
       return c.json({ error: "Nothing to update." }, 400);
+    if (visibilityKeys.some((key) => (key in patch)) && c.get("role") !== "owner")
+      return c.json({ error: "Only the group owner can change who can see it." }, 403);
     const sets = [];
     const values = [];
     if ("name" in patch) {
@@ -2886,6 +3312,20 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
         return c.json({ error: "K must be a whole number from 8 to 64." }, 400);
       sets.push("k_factor = ?");
       values.push(patch.kFactor);
+    }
+    if ("visibility" in patch) {
+      if (!isGroupVisibility(patch.visibility))
+        return c.json({ error: "Choose public, open to view or private." }, 400);
+      sets.push("visibility = ?");
+      values.push(patch.visibility);
+    }
+    for (const key of ["allowCreateRequests", "allowRepresentRequests"]) {
+      if (!(key in patch))
+        continue;
+      if (typeof patch[key] !== "boolean")
+        return c.json({ error: "That setting is on or off." }, 400);
+      sets.push(key === "allowCreateRequests" ? "allow_create_requests = ?" : "allow_represent_requests = ?");
+      values.push(patch[key] ? 1 : 0);
     }
     const db = c.get("db");
     const groupId = c.get("groupId");
@@ -2903,6 +3343,36 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
   app.get("/api/groups/:groupId/rev", async (c) => {
     const row = await c.get("db").prepare("SELECT rev FROM groups WHERE id = ? AND deleted_at IS NULL").bind(c.get("groupId")).first();
     return row ? c.json({ rev: row.rev }) : c.json({ error: "Group not found." }, 404);
+  });
+  app.post("/api/groups/:groupId/realtime-ticket", async (c) => {
+    if (c.get("guest") || c.get("visitor"))
+      return c.json({ error: "Join this group to see who is online." }, 403);
+    if (!c.env.REALTIME)
+      return c.json({ error: "Live presence is not available here." }, 503);
+    const origin = appOrigin(c.req.raw, c.env);
+    if (!origin)
+      return c.json({ error: "Live presence is not available here." }, 503);
+    const db = c.get("db");
+    const groupId = c.get("groupId");
+    const user = c.get("user");
+    const row = await db.prepare(`SELECT CASE WHEN g.owner_sub = ? THEN g.owner_name ELSE m.display_name END AS name
+         FROM groups g
+         LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ? AND g.deleted_at IS NULL`).bind(user.sub, user.sub, groupId).first();
+    try {
+      const ticket = await mintRealtimeTicket(c.env, {
+        room: await realtimeRoom(groupId),
+        userId: user.sub,
+        origin
+      });
+      c.header("Cache-Control", "private, no-store");
+      return c.json({
+        ...ticket,
+        name: (cleanText(row?.name ?? "") || "Member").slice(0, 80)
+      });
+    } catch {
+      return c.json({ error: "Live presence is unavailable right now." }, 503);
+    }
   });
   app.post("/api/groups/:groupId/tags", async (c) => {
     const body = await c.req.json().catch(() => null);
@@ -3029,6 +3499,8 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     return row ? c.json({ ok: true }) : c.json({ error: "Invite not found." }, 404);
   });
   app.get("/api/groups/:groupId/members", async (c) => {
+    if (c.get("visitor"))
+      return c.json({ error: "Only members can see who belongs to this group." }, 403);
     const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin);
     return detail ? c.json({ members: detail.members }) : c.json({ error: "Group not found." }, 404);
   });
@@ -3061,6 +3533,75 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       return c.json({ error: "Member not found." }, 404);
     await bumpRev(db, groupId).run();
     return c.json({ ok: true });
+  });
+  app.put("/api/groups/:groupId/player-assignments/:userId", async (c) => {
+    if (c.get("role") === "viewer")
+      return c.json({ error: "Only an editor can connect a member to a player." }, 403);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return c.json({ error: "Choose a player." }, 400);
+    const record = body;
+    if (Object.keys(record).some((key) => key !== "playerId"))
+      return c.json({ error: "Choose a player." }, 400);
+    const raw = record.playerId;
+    const playerId = raw === null || raw === "" ? null : typeof raw === "string" ? raw : undefined;
+    if (playerId === undefined)
+      return c.json({ error: "Choose a player." }, 400);
+    const db = c.get("db");
+    const groupId = c.get("groupId");
+    const user = c.get("user");
+    const userId = c.req.param("userId");
+    const target = await db.prepare(`SELECT g.owner_sub, g.owner_name, g.owner_email,
+                m.role AS member_role, m.display_name, m.email AS member_email
+         FROM groups g
+         LEFT JOIN group_members m ON m.group_id = g.id AND m.user_sub = ?
+         WHERE g.id = ? AND g.deleted_at IS NULL`).bind(userId, groupId).first();
+    if (!target)
+      return c.json({ error: "Group not found." }, 404);
+    const isOwner = target.owner_sub === userId;
+    if (!isOwner && !target.member_role)
+      return c.json({ error: "That person is not in this group." }, 404);
+    if (userId === user.sub && c.get("role") !== "owner")
+      return c.json({ error: "Ask the group owner to connect you to a player." }, 403);
+    let player = null;
+    if (playerId) {
+      player = await db.prepare("SELECT id, name FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(playerId, groupId).first();
+      if (!player)
+        return c.json({ error: "That player is no longer on this roster." }, 404);
+    }
+    const now = Date.now();
+    const held = await db.prepare(`SELECT DISTINCT p.id AS player_id, r.email
+         FROM group_player_requests r
+         JOIN players p
+           ON p.group_id = r.group_id AND p.deleted_at IS NULL
+          AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+         WHERE r.group_id = ? AND r.requester_sub = ? AND r.status = 'approved'`).bind(groupId, userId).all();
+    const statements = [
+      db.prepare("DELETE FROM group_player_requests WHERE group_id = ? AND requester_sub = ? AND status = 'approved'").bind(groupId, userId)
+    ];
+    for (const link of held.results)
+      statements.push(db.prepare(`DELETE FROM group_player_emails
+             WHERE group_id = ? AND player_id = ? AND email = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM group_player_requests r
+                 JOIN players p
+                   ON p.group_id = r.group_id
+                  AND (p.id = r.player_id OR (r.player_id IS NULL AND p.owner_sub = r.requester_sub))
+                 WHERE r.group_id = ? AND r.status = 'approved'
+                   AND r.email = ? AND p.id = ?
+               )`).bind(groupId, link.player_id, link.email, groupId, link.email, link.player_id));
+    if (player) {
+      const email = readEmail(isOwner ? target.owner_email : target.member_email);
+      if (!email)
+        return c.json({
+          error: "That account has no email on record yet, so no player can be connected to it."
+        }, 400);
+      statements.push(linkEmailStatement(db, groupId, player.id, email, user.sub, now), db.prepare(`INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, decided_by_sub, decided_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'link', ?, NULL, NULL, '', NULL, 'approved', ?, ?, ?, ?)`).bind(crypto.randomUUID(), groupId, userId, cleanText((isOwner ? target.owner_name : target.display_name) ?? "") || "Member", email, player.id, user.sub, now, now, now));
+    }
+    statements.push(bumpRev(db, groupId, now));
+    await db.batch(statements);
+    return c.json({ ok: true, player });
   });
   app.post("/api/invites/:token/accept", async (c) => {
     const db = c.get("db");
@@ -3111,6 +3652,99 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       request: requestId ? { id: requestId } : null
     });
   });
+  app.post("/api/groups/:groupId/join", async (c) => {
+    if (c.get("anonymous"))
+      return c.json({ error: "Sign in to join a group." }, 401);
+    const db = c.get("db");
+    const groupId = c.get("groupId");
+    const user = c.get("user");
+    if (!c.get("visitor")) {
+      const detail = await loadGroupDetail(db, groupId, user.sub);
+      return c.json({ group: detail, role: c.get("role"), joined: false });
+    }
+    const access = c.get("access");
+    if (access.visibility !== "public")
+      return c.json({ error: "This group is open to view, not to join." }, 403);
+    const body = await c.req.json().catch(() => null);
+    const record = body && typeof body === "object" && !Array.isArray(body) ? body : null;
+    if (!record)
+      return c.json({ error: "Nothing to join with." }, 400);
+    if (Object.keys(record).some((key) => !["player", "claim", "note", "email"].includes(key)) || record.player !== undefined && record.claim !== undefined)
+      return c.json({ error: "Choose one way to join." }, 400);
+    let draft = null;
+    if (record.player !== undefined) {
+      const allowed = (await loadTags(db, groupId)).map((tag) => tag.id);
+      const entry = record.player;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        return c.json({ error: "That player could not be read." }, 400);
+      const player = entry;
+      if (Object.keys(player).some((key) => key !== "name" && key !== "username" && key !== "tags"))
+        return c.json({ error: "That player could not be read." }, 400);
+      const name = readName(player.name);
+      const username = readUsername(player.username);
+      const tags = readTags(player.tags, allowed);
+      if (!name || !username || !tags)
+        return c.json({
+          error: "Your player needs a display name, a username and known tags."
+        }, 400);
+      draft = { name, username, skill: 5, tags };
+    }
+    let claim = null;
+    if (record.claim !== undefined) {
+      const parsed = readClaimDraft({ claim: record.claim, note: record.note, email: record.email }, user);
+      if (!parsed.draft)
+        return c.json({ error: parsed.error }, 400);
+      claim = parsed.draft;
+    }
+    const members = await db.prepare("SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?").bind(groupId).first();
+    if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+      return c.json({ error: "That group is full." }, 400);
+    if (draft) {
+      const roster = await db.prepare("SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).first();
+      if ((roster?.total ?? 0) + 1 > ROSTER_LIMIT)
+        return c.json({ error: "A roster holds up to 200 players." }, 400);
+    }
+    const now = Date.now();
+    const statements = [
+      viewerMemberStatement(db, groupId, user, now)
+    ];
+    let player = null;
+    let requestId = null;
+    if (draft) {
+      const accountEmail = typeof user.email === "string" && user.email.trim() ? user.email : null;
+      const supplied = typeof record.email === "string" ? record.email.trim() : "";
+      const email = readEmail(accountEmail ?? record.email);
+      if (!email)
+        return c.json({
+          error: accountEmail ? "Your account email cannot be used for this join." : supplied ? "That does not look like an email address." : "Enter the email to connect your player."
+        }, 400);
+      const average = await db.prepare("SELECT AVG(elo) AS average FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).first();
+      const seed = average?.average == null ? 500 : Math.round(average.average);
+      const built = playerStatements(db, groupId, user.sub, [draft], now, () => seed);
+      player = built.players[0];
+      statements.push(...built.statements);
+      statements.push(linkEmailStatement(db, groupId, player.id, email, user.sub, now), db.prepare(`INSERT INTO group_player_requests (id, group_id, requester_sub, requester_name, email, kind, player_id, name, username, note, invite_id, status, decided_by_sub, decided_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'create', NULL, ?, ?, '', NULL, 'approved', ?, ?, ?, ?)`).bind(crypto.randomUUID(), groupId, user.sub, cleanText(user.name ?? ""), email, player.name, player.username ?? "", user.sub, now, now, now));
+    } else if (claim) {
+      const filed = await filePlayerRequest(db, groupId, user, claim, now, null);
+      if (!filed.ok)
+        return c.json({ error: filed.error }, filed.status);
+      if (filed.request) {
+        requestId = filed.request.id;
+        statements.push(filed.request.statement);
+      }
+    }
+    statements.push(bumpRev(db, groupId, now));
+    await db.batch(statements);
+    const detail = await loadGroupDetail(db, groupId, user.sub);
+    return c.json({
+      group: detail,
+      role: "viewer",
+      joined: true,
+      player,
+      request: requestId ? { id: requestId } : null
+    }, 201);
+  });
   app.get("/api/groups/:groupId/player-requests", async (c) => {
     const db = c.get("db");
     const groupId = c.get("groupId");
@@ -3154,14 +3788,32 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       return c.json({ error: parsed.error }, 400);
     const db = c.get("db");
     const groupId = c.get("groupId");
+    const visitor = c.get("visitor");
+    if (visitor) {
+      const access = c.get("access");
+      if (access.visibility !== "transparent")
+        return c.json({ error: "Join this group to ask for a player." }, 403);
+      const allowed = parsed.draft.claim.kind === "create" ? access.allowCreateRequests : access.allowRepresentRequests;
+      if (!allowed)
+        return c.json({ error: "This group is not accepting player requests." }, 403);
+    }
     const now = Date.now();
     const filed = await filePlayerRequest(db, groupId, c.get("user"), parsed.draft, now, null);
     if (!filed.ok)
       return c.json({ error: filed.error }, filed.status);
-    if (!filed.request)
-      return c.json({ request: null });
-    await db.batch([filed.request.statement, bumpRev(db, groupId, now)]);
-    return c.json({ request: { id: filed.request.id } }, 201);
+    const membership = visitor ? viewerMemberStatement(db, groupId, c.get("user"), now) : null;
+    if (!filed.request) {
+      if (!membership)
+        return c.json({ request: null });
+      await db.batch([membership, bumpRev(db, groupId, now)]);
+      return c.json({ request: null, role: "viewer" }, 201);
+    }
+    await db.batch([
+      ...membership ? [membership] : [],
+      filed.request.statement,
+      bumpRev(db, groupId, now)
+    ]);
+    return c.json({ request: { id: filed.request.id }, role: visitor ? "viewer" : c.get("role") }, 201);
   });
   app.post("/api/groups/:groupId/player-requests/:requestId/approve", async (c) => {
     if (c.get("role") === "viewer")
@@ -3184,7 +3836,11 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       await db.prepare("UPDATE group_player_requests SET status = 'pending', decided_by_sub = NULL, decided_at = NULL, updated_at = ? WHERE id = ? AND group_id = ?").bind(Date.now(), id, groupId).run();
       return c.json({ error: applied.error }, applied.status);
     }
-    await db.batch([...applied.statements, bumpRev(db, groupId, now)]);
+    await db.batch([
+      viewerMemberStatement(db, groupId, { sub: row.requester_sub, name: row.requester_name, email: row.email }, now),
+      ...applied.statements,
+      bumpRev(db, groupId, now)
+    ]);
     return c.json({ ok: true, playerId: applied.playerId });
   });
   app.delete("/api/groups/:groupId/player-requests/:requestId", async (c) => {
@@ -3268,21 +3924,8 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const existing = await db.prepare("SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).first();
     if ((existing?.total ?? 0) + drafts.length > ROSTER_LIMIT)
       return c.json({ error: "A roster holds up to 200 players." }, 400);
-    const createdAt = Date.now();
-    const players = drafts.map((draft, index) => ({
-      id: crypto.randomUUID(),
-      name: draft.name,
-      username: draft.username,
-      skill: draft.skill,
-      elo: clampElo(draft.skill * 100),
-      tags: draft.tags,
-      createdAt: createdAt + index,
-      updatedAt: createdAt + index
-    }));
-    await db.batch([
-      ...players.map((player) => db.prepare("INSERT INTO players (id, owner_sub, group_id, name, username, skill, elo, base_elo, tags, sitting_out, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)").bind(player.id, c.get("user").sub, groupId, player.name, player.username ?? "", player.skill, player.elo, player.elo, JSON.stringify(player.tags), player.createdAt, player.updatedAt)),
-      bumpRev(db, groupId)
-    ]);
+    const { players, statements } = playerStatements(db, groupId, c.get("user").sub, drafts, Date.now());
+    await db.batch([...statements, bumpRev(db, groupId)]);
     return c.json({ players }, 201);
   });
   app.patch("/api/groups/:groupId/players/:playerId", async (c) => {
@@ -3292,12 +3935,12 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const patch = body;
     if (Object.keys(patch).some((key) => !["name", "username", "skill", "elo", "tags"].includes(key)))
       return c.json({
-        error: "Nothing to update. Sitting out is saved on each device, not in the group."
+        error: "Nothing to update. Availability is saved on each device, not in the group."
       }, 400);
     const db = c.get("db");
     const groupId = c.get("groupId");
     const id = c.req.param("playerId");
-    const current = await db.prepare("SELECT id, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
+    const current = await db.prepare("SELECT id, name, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
     if (!current)
       return c.json({ error: "Player not found." }, 404);
     const allowed = (await loadTags(db, groupId)).map((tag) => tag.id);
@@ -3364,10 +4007,28 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     if (adjusting) {
       const position = await nextPosition(db, groupId);
       const now = Date.now();
-      await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo: targetElo, reason }), now, now).run();
+      const eventId = crypto.randomUUID();
+      const to = targetElo;
+      await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(eventId, c.get("user").sub, groupId, position, "adjust", JSON.stringify({ playerId: id, elo: to, reason }), now, now).run();
       const players = await recompute(db, groupId, position);
       await bumpRev(db, groupId).run();
-      return c.json({ player: players.find((entry) => entry.id === id) ?? null });
+      const adjustment = {
+        id: eventId,
+        kind: "adjust",
+        position,
+        createdAt: now,
+        updatedAt: now,
+        playerId: id,
+        name: current.name,
+        reason,
+        eloBefore: current.elo,
+        eloAfter: to,
+        delta: to - current.elo
+      };
+      return c.json({
+        player: players.find((entry) => entry.id === id) ?? null,
+        adjustment
+      });
     }
     const row = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL").bind(id, groupId).first();
     if (!row)
@@ -3398,6 +4059,15 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const squash = await db.prepare("SELECT removed FROM group_squashes WHERE group_id = ?").bind(groupId).first();
     const profile = await loadPlayerProfile(db, groupId, c.req.param("playerId"), await matchViews(db, groupId), squash ? { removed: squash.removed } : null);
     return profile ? c.json({ profile }) : c.json({ error: "Player not found." }, 404);
+  });
+  app.get("/api/groups/:groupId/players/:playerId/history", async (c) => {
+    const db = c.get("db");
+    const groupId = c.get("groupId");
+    const id = c.req.param("playerId");
+    const player = await db.prepare("SELECT id FROM players WHERE id = ? AND group_id = ?").bind(id, groupId).first();
+    if (!player)
+      return c.json({ error: "Player not found." }, 404);
+    return c.json({ history: playerHistory(await matchViews(db, groupId), id) });
   });
   app.post("/api/groups/:groupId/players/:playerId/elo", async (c) => {
     const body = await c.req.json().catch(() => null);
@@ -3434,10 +4104,22 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const db = c.get("db");
     const groupId = c.get("groupId");
     const squash = await db.prepare("SELECT removed, squashed_at FROM group_squashes WHERE group_id = ?").bind(groupId).first();
+    const limitRaw = Number(c.req.query("limit") ?? 100);
+    const limit = Number.isInteger(limitRaw) ? Math.min(1000, Math.max(1, limitRaw)) : 100;
+    const beforeRaw = c.req.query("before");
+    const before = beforeRaw === undefined ? null : Number(beforeRaw);
+    const views = await matchViews(db, groupId);
+    const older = before !== null && Number.isInteger(before) ? views.filter((event) => event.position < before) : views;
+    const players = await loadPlayers(db, groupId, [], false);
     return c.json({
       kFactor: await getKFactor(db, groupId),
       squashed: squash ? { removed: squash.removed, at: squash.squashed_at } : null,
-      events: await matchViews(db, groupId)
+      events: older.slice(Math.max(0, older.length - limit)),
+      total: views.length,
+      bench: {
+        counts: matchSitOutCounts(views, players),
+        matchCount: views.filter((event) => event.kind === "match").length
+      }
     });
   });
   app.post("/api/groups/:groupId/matches", async (c) => {

@@ -5,5 +5,6 @@
     { "name": "index.js", "type": "esm", "path": "./dist/teammaker/index.js" }
   ],
   "assetsDirectory": "./dist/client",
-  "spa": true
+  "spa": true,
+  "realtime": true
 }

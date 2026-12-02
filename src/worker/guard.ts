@@ -152,9 +152,19 @@ export function groupGuard(
       // Joining a public group is the one self-service membership write. The
       // route itself checks the visibility and the body.
       const joining = c.req.method === 'POST' && after === '/join'
+      // A presence ticket is a read with a POST shape: any member, viewers
+      // included, may ask for one. The route refuses guests and visitors.
+      const ticketing = c.req.method === 'POST' && after === '/realtime-ticket'
       if ((sharing || deleting) && role !== 'owner')
         return c.json({ error: 'Only the group owner can do that.' }, 403)
-      if (!sharing && !deleting && !requesting && !joining && role === 'viewer')
+      if (
+        !sharing &&
+        !deleting &&
+        !requesting &&
+        !joining &&
+        !ticketing &&
+        role === 'viewer'
+      )
         return c.json({ error: 'You have view-only access to this group.' }, 403)
     }
 

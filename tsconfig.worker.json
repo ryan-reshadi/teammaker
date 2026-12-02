@@ -13,6 +13,7 @@
     "tests/sharing-browser.test.tsx",
     "tests/connections-browser.test.tsx",
     "tests/visibility-browser.test.tsx",
+    "tests/live-sync-browser.test.tsx",
     "tests/my-groups-browser.test.tsx",
     "tests/store.test.ts",
     "tests/rivals-layout.test.ts"

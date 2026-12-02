@@ -15,6 +15,11 @@ export type Env = {
   GOOGLE_CLIENT_SECRET?: string
   /** Signs the session cookie. Rotating it signs every visitor out. */
   SESSION_SECRET?: string
+  /**
+   * The Freebuff Sites realtime hub. Only a Sites deployment binds it; Vercel
+   * and a plain local dev server leave it undefined and fall back to polling.
+   */
+  REALTIME?: DurableObjectNamespace
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])

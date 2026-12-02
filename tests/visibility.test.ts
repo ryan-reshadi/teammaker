@@ -73,6 +73,49 @@ async function call(
   )
 }
 
+test('joining with a player honours the 200-player roster cap', async () => {
+  const owner = 'cap-owner'
+  const id = await createGroup(owner, { visibility: 'public' })
+  // Seed the roster to the cap directly: the add route refuses the 201st anyway,
+  // and the self-service join path is what this test is about.
+  const db = env.DB as unknown as {
+    prepare: (sql: string) => {
+      bind: (...values: unknown[]) => unknown
+    }
+    batch: (statements: unknown[]) => Promise<unknown>
+  }
+  const at = Date.now()
+  await db.batch(
+    Array.from({ length: 200 }, (_, index) =>
+      db
+        .prepare(
+          'INSERT INTO players (id, owner_sub, group_id, name, skill, elo, base_elo, tags, created_at, updated_at) VALUES (?, ?, ?, ?, 5, 500, 500, ?, ?, ?)',
+        )
+        .bind(
+          `cap-${index}`,
+          owner,
+          id,
+          `Player ${index}`,
+          '[]',
+          at + index,
+          at + index,
+        ),
+    ),
+  )
+
+  const joined = await call(
+    base(id, '/join'),
+    'cap-joiner',
+    'POST',
+    { player: { name: 'Over', username: 'over' } },
+    'joiner@example.test',
+  )
+  expect(joined.status).toBe(400)
+  expect(((await joined.json()) as { error: string }).error).toBe(
+    'A roster holds up to 200 players.',
+  )
+})
+
 type Detail = {
   id: string
   visibility: string

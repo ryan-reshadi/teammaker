@@ -11,7 +11,11 @@ import {
   skillFromElo,
   type RatingEventView,
 } from '../../shared/elo'
-import { playerHistory, sparklinePoints } from '../../shared/history'
+import {
+  playerHistory,
+  sparklinePoints,
+  type PlayerHistoryEntry,
+} from '../../shared/history'
 import { tagLabel } from '../../shared/roles'
 import type { GroupTag, Player } from '../../shared/types'
 import { readAddFormFolded, writeAddFormFolded } from '../localState'
@@ -40,6 +44,8 @@ type Props = {
   viewRevision: number
   players: Player[]
   events: RatingEventView[]
+  /** The player's whole kept history, fetched when their panel opens. */
+  onHistory?: (playerId: string) => Promise<PlayerHistoryEntry[]>
   kFactor: number
   tags: GroupTag[]
   /** The device's local sit-out set for this group. */
@@ -94,6 +100,7 @@ export function Roster({
   viewRevision,
   players,
   events,
+  onHistory,
   kFactor,
   tags,
   sitOutIds,
@@ -137,6 +144,29 @@ export function Roster({
     username: string
   } | null>(null)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
+  const [historyLoaded, setHistoryLoaded] = useState<{
+    id: string
+    entries: PlayerHistoryEntry[]
+  } | null>(null)
+
+  const toggleHistory = (id: string) =>
+    setHistoryFor(historyFor === id ? null : id)
+
+  /**
+   * The open panel asks the server for the player's whole history: the match
+   * list is paged now, so the loaded window is not the whole story. It asks
+   * again when the log grows, so a new match reaches the sparkline.
+   */
+  useEffect(() => {
+    if (!onHistory || historyFor === null) return
+    let live = true
+    void onHistory(historyFor)
+      .then((entries) => live && setHistoryLoaded({ id: historyFor, entries }))
+      .catch(() => live && setHistoryLoaded({ id: historyFor, entries: [] }))
+    return () => {
+      live = false
+    }
+  }, [onHistory, historyFor, events.length])
   const [emailDraft, setEmailDraft] = useState('')
   const [view, setView] = useState<RosterView>(() => readRosterView(groupId))
   const [filter, setFilter] = useState<RosterFilter>(EMPTY_FILTER)
@@ -701,7 +731,14 @@ export function Roster({
         <ul className="player-list">
           {visible.map((player) => {
             const band = skillFromElo(player.elo)
-            const history = playerHistory(events, player.id)
+            // Only the open panel shows history; computing it for every row on
+            // every render made typing in the add form janky on a large roster.
+            const history =
+              historyFor === player.id
+                ? historyLoaded?.id === player.id
+                  ? historyLoaded.entries
+                  : playerHistory(events, player.id)
+                : []
             const trend =
               history.length > 0
                 ? [history[0]!.eloBefore, ...history.map((entry) => entry.eloAfter)]
@@ -1157,9 +1194,7 @@ export function Roster({
                       aria-label={`Rating history for ${player.name}`}
                       aria-expanded={historyFor === player.id}
                       title="Rating history"
-                      onClick={() =>
-                        setHistoryFor(historyFor === player.id ? null : player.id)
-                      }
+                      onClick={() => toggleHistory(player.id)}
                     >
                       ↗
                     </button>

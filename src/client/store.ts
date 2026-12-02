@@ -6,8 +6,10 @@ import {
   skillFromElo,
   type MatchInput,
   type MatchesResponse,
+  type RatingEventView,
 } from '../shared/elo'
 import type { RivalsScan } from '../shared/rivals'
+import type { PlayerHistoryEntry } from '../shared/history'
 import type { Player } from '../shared/types'
 
 export type PlayerDraft = {
@@ -20,12 +22,22 @@ export type PlayerPatch = Partial<
   Pick<Player, 'name' | 'username' | 'skill' | 'elo' | 'tags'>
 >
 
+/**
+ * A player edit, plus the adjustment it logged when the rating moved. The
+ * adjustment is what the match log appends, so a rating edit no longer
+ * downloads the whole log again.
+ */
+export type PlayerUpdate = { player: Player; adjustment?: RatingEventView }
+
 export type Store = {
   players: () => Promise<Player[]>
   addPlayers: (drafts: PlayerDraft[]) => Promise<Player[]>
-  updatePlayer: (id: string, patch: PlayerPatch) => Promise<Player>
+  updatePlayer: (id: string, patch: PlayerPatch) => Promise<PlayerUpdate>
   removePlayer: (id: string) => Promise<void>
-  matches: () => Promise<MatchesResponse>
+  /** Newest page of the log; `before` walks older by position. */
+  matches: (options?: { before?: number; limit?: number }) => Promise<MatchesResponse>
+  /** One player's whole kept history, for the open panel. */
+  history: (playerId: string) => Promise<PlayerHistoryEntry[]>
   addMatch: (input: MatchInput) => Promise<Player[]>
   updateMatch: (id: string, input: MatchInput) => Promise<Player[]>
   moveMatch: (id: string, position: number) => Promise<Player[]>
@@ -149,7 +161,7 @@ function localStore(groupId: string): Store {
         key,
         players.map((player) => (player.id === id ? next : player)),
       )
-      return next
+      return { player: next }
     },
     async removePlayer(id) {
       writeLocal(
@@ -161,6 +173,9 @@ function localStore(groupId: string): Store {
       // Device-only mode has no match log by design: guests rate by hand and
       // nothing is replayed.
       return { kFactor: DEFAULT_K_FACTOR, events: [], squashed: null }
+    },
+    async history() {
+      return []
     },
     addMatch: unsupported,
     updateMatch: unsupported,
@@ -199,18 +214,28 @@ function remoteStore(groupId: string): Store {
       return playerList(`${base}/players`, json('POST', { players: drafts }))
     },
     async updatePlayer(id, patch) {
-      return (
-        await request<{ player: Player }>(
-          `${base}/players/${encodeURIComponent(id)}`,
-          json('PATCH', patch),
-        )
-      ).player
+      return request<PlayerUpdate>(
+        `${base}/players/${encodeURIComponent(id)}`,
+        json('PATCH', patch),
+      )
     },
     async removePlayer(id) {
       await request(`${base}/players/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
-    async matches() {
-      return request<MatchesResponse>(`${base}/matches`)
+    async matches(options) {
+      const query = new URLSearchParams()
+      if (options?.before !== undefined) query.set('before', String(options.before))
+      if (options?.limit !== undefined) query.set('limit', String(options.limit))
+      const suffix = query.toString()
+      return request<MatchesResponse>(
+        `${base}/matches${suffix ? `?${suffix}` : ''}`,
+      )
+    },
+    async history(playerId) {
+      const body = await request<{ history: PlayerHistoryEntry[] }>(
+        `${base}/players/${encodeURIComponent(playerId)}/history`,
+      )
+      return body.history
     },
     async addMatch(input) {
       return playerList(`${base}/matches`, json('POST', input))

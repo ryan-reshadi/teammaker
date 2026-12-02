@@ -7,6 +7,11 @@ import {
   useState,
 } from 'react'
 import { signInHref } from '../shared/auth'
+import {
+  connectRealtime,
+  type RealtimeStatus,
+} from './realtime'
+import { claimOwnRevision } from './syncRev'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -186,6 +191,11 @@ export function App() {
   const [fullRoster, setFullRoster] = useState(false)
   const [dragNotice, setDragNotice] = useState('')
   const [events, setEvents] = useState<RatingEventView[]>([])
+  const [eventTotal, setEventTotal] = useState(0)
+  const [benchCounts, setBenchCounts] = useState<{
+    counts: Record<string, number>
+    matchCount: number
+  } | null>(null)
   const [kFactor, setKFactor] = useState(DEFAULT_K_FACTOR)
   const [squashed, setSquashed] = useState<SquashInfo | null>(null)
   const [teamCount, setTeamCount] = useState(3)
@@ -199,6 +209,15 @@ export function App() {
   const [offline, setOffline] = useState(false)
   const [saved, setSaved] = useState('')
   const [live, setLive] = useState<{ text: string; warn?: boolean } | null>(null)
+  // The newest revision whose data has landed here, so a poll never reports
+  // this tab's own write as a teammate's. `ownWrites` counts local writes since
+  // then; `writing` holds the poll still while one is in flight.
+  const seenRev = useRef<number | null>(null)
+  const ownWrites = useRef(0)
+  const writing = useRef(0)
+  /** Members connected to the open group's room, this tab included. */
+  const [presence, setPresence] = useState<string[]>([])
+  const [realtime, setRealtime] = useState<RealtimeStatus | 'off'>('off')
   const [importable, setImportable] = useState<Player[]>([])
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
@@ -441,11 +460,16 @@ export function App() {
       })
   }, [profileRoute, meOpen, groupsOpen])
 
-  /** The match log arrives whole: every response carries all three fields. */
+  /**
+   * The log arrives as its newest page. `total` and `bench` cover the whole kept
+   * window, so the page the reader loaded never changes who should sit out.
+   */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
     setEvents(loaded.events)
     setKFactor(loaded.kFactor)
     setSquashed(loaded.squashed)
+    setBenchCounts(loaded.bench ?? null)
+    setEventTotal(loaded.total ?? loaded.events.length)
   }, [])
 
   /**
@@ -659,6 +683,7 @@ export function App() {
           if (!liveRequest) return
           if (response.ok && body?.group) {
             setGroup(body.group)
+            seenRev.current = body.group.rev
             // Snaps saved before groups lived on the account. Bring them into
             // this browser once; the server copy stays read-only.
             if (
@@ -696,8 +721,59 @@ export function App() {
     const body = (await response.json().catch(() => null)) as {
       group?: GroupDetail
     } | null
-    if (response.ok && body?.group) setGroup(body.group)
+    if (response.ok && body?.group) {
+      setGroup(body.group)
+      seenRev.current = body.group.rev
+    }
   }, [server, activeId])
+
+  /**
+   * Claims the revision a local write produced. `GET .../rev` is one small read:
+   * if it moved by no more than this tab's own completed writes the change is
+   * ours, and the poll can stay quiet. A bigger jump means a teammate wrote too,
+   * so nothing is claimed and the poll reloads (and says so truthfully).
+   */
+  const markOwnWrite = useCallback(async () => {
+    if (!server || !activeId) return
+    try {
+      const response = await fetch(
+        `/api/groups/${encodeURIComponent(activeId)}/rev`,
+        { cache: 'no-store' },
+      )
+      if (!response.ok) return
+      const body = (await response.json()) as { rev: number }
+      const claimed = claimOwnRevision({
+        seen: seenRev.current,
+        ownWrites: ownWrites.current,
+        rev: body.rev,
+      })
+      if (claimed !== null) {
+        seenRev.current = claimed
+        ownWrites.current = 0
+      }
+    } catch {
+      // The poll still sees the change; it just cannot tell whose it was.
+    }
+  }, [server, activeId])
+
+  /** One local write: the poll stands still until its revision is claimed. */
+  const ownWrite = useCallback(
+    async <T,>(run: () => Promise<T>): Promise<T> => {
+      writing.current += 1
+      ownWrites.current += 1
+      try {
+        const result = await run()
+        await markOwnWrite()
+        return result
+      } catch (problem) {
+        ownWrites.current = Math.max(0, ownWrites.current - 1)
+        throw problem
+      } finally {
+        writing.current -= 1
+      }
+    },
+    [markOwnWrite],
+  )
 
   /** True only once the new data has landed; false leaves the tab behind. */
   const reloadWorkspace = useCallback(async (): Promise<boolean> => {
@@ -723,6 +799,7 @@ export function App() {
       return
     }
     setGroup(null)
+    seenRev.current = null
     setPlayers([])
     setEvents([])
     setRounds([])
@@ -750,10 +827,9 @@ export function App() {
   useEffect(() => {
     if (!server || !activeId || !group) return
     let cancelled = false
-    let known = group.rev
     const tick = async () => {
       if (document.visibilityState !== 'visible') return
-      if (refreshing.current) return
+      if (refreshing.current || writing.current > 0) return
       try {
         const response = await fetch(
           `/api/groups/${encodeURIComponent(activeId)}/rev`,
@@ -766,7 +842,7 @@ export function App() {
         }
         if (!response.ok) return
         const body = (await response.json()) as { rev: number }
-        if (body.rev === known) return
+        if (body.rev === (seenRev.current ?? group.rev)) return
         refreshing.current = true
         let applied = false
         try {
@@ -783,14 +859,17 @@ export function App() {
           setLive({ text: 'Could not refresh — retrying', warn: true })
           return
         }
-        known = body.rev
+        seenRev.current = body.rev
         setLive({ text: 'Updated from a teammate' })
         window.setTimeout(() => setLive(null), 4000)
       } catch {
         // A missed poll is harmless; the next one retries.
       }
     }
-    const timer = window.setInterval(() => void tick(), 2500)
+    // The room is the fast path; the poll is the guarantee. While the socket is
+    // healthy it slows down, and it returns to full speed as soon as it is not.
+    const delay = realtime === 'connected' ? 15_000 : 2500
+    const timer = window.setInterval(() => void tick(), delay)
     const onFocus = () => void tick()
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
@@ -802,7 +881,50 @@ export function App() {
     }
     // Keyed by the group, not by its object: reloading one replaces that object,
     // and restarting here would cancel the notice the reload just earned.
-  }, [server, activeId, group?.id, reloadWorkspace, loseAccess])
+  }, [server, activeId, group?.id, realtime, reloadWorkspace, loseAccess])
+
+  // Live presence: a member-only room per group. D1 stays authoritative — a
+  // broadcast only names the revision to fetch, and every ready re-syncs.
+  const applyRevision = useCallback(
+    async (rev: number) => {
+      if (seenRev.current === rev) return
+      if (refreshing.current || writing.current > 0) return
+      refreshing.current = true
+      try {
+        if (await reloadWorkspace()) seenRev.current = rev
+        else setLive({ text: 'Could not refresh — retrying', warn: true })
+      } catch {
+        setLive({ text: 'Could not refresh — retrying', warn: true })
+      } finally {
+        refreshing.current = false
+      }
+    },
+    [reloadWorkspace],
+  )
+  // The socket must not reconnect just because a callback identity changed.
+  const applyRevisionRef = useRef(applyRevision)
+  useEffect(() => {
+    applyRevisionRef.current = applyRevision
+  }, [applyRevision])
+
+  useEffect(() => {
+    const member = Boolean(
+      remote && activeId && group && !group.visitor && !guestAccess,
+    )
+    if (!member || !activeId) {
+      setPresence([])
+      setRealtime('off')
+      return
+    }
+    const connection = connectRealtime({
+      groupId: activeId,
+      onStatus: setRealtime,
+      onPresence: (members) =>
+        setPresence(members.map((entry) => entry.name).filter(Boolean)),
+      onRevision: (rev) => void applyRevisionRef.current(rev),
+    })
+    return () => connection.close()
+  }, [remote, activeId, group?.id, group?.visitor, guestAccess])
 
   // A guest who signs in can bring the roster from this device.
   useEffect(() => {
@@ -818,18 +940,42 @@ export function App() {
     applyMatches(await store.matches())
   }, [store, applyMatches])
 
+  /** Stable identity: the roster refetches when this changes. */
+  const playerHistoryFor = useCallback(
+    (id: string) => (store ? store.history(id) : Promise.resolve([])),
+    [store],
+  )
+
+  /** Walks one page older from the oldest event already loaded. */
+  const loadOlderEvents = useCallback(async () => {
+    if (!store || events.length === 0) return
+    const oldest = events.reduce(
+      (lowest, event) => Math.min(lowest, event.position),
+      Infinity,
+    )
+    if (!Number.isFinite(oldest)) return
+    const loaded = await store.matches({ before: oldest })
+    const seen = new Set(events.map((event) => event.id))
+    setEvents([
+      ...loaded.events.filter((event) => !seen.has(event.id)),
+      ...events,
+    ])
+    setEventTotal(loaded.total ?? eventTotal)
+    if (loaded.bench) setBenchCounts(loaded.bench)
+  }, [store, events, eventTotal])
+
   const addPlayers = useCallback(
     async (drafts: PlayerDraft[]) => {
       if (!store || !canEdit) return
       try {
-        const created = await store.addPlayers(drafts)
+        const created = await ownWrite(() => store.addPlayers(drafts))
         setPlayers((previous) => [...previous, ...created])
         setError('')
       } catch (problemValue) {
         setError(message(problemValue))
       }
     },
-    [store, canEdit],
+    [store, canEdit, ownWrite],
   )
 
   const updatePlayer = useCallback(
@@ -841,19 +987,22 @@ export function App() {
         ),
       )
       try {
-        const next = await store.updatePlayer(id, patch)
+        const { player: next, adjustment } = await ownWrite(() =>
+          store.updatePlayer(id, patch),
+        )
         setPlayers((previous) =>
           previous.map((player) => (player.id === id ? next : player)),
         )
+        // A rated edit logs one adjustment and touches nothing else, so the log
+        // gains that row instead of downloading itself again.
+        if (adjustment) setEvents((previous) => [...previous, adjustment])
         setError('')
-        if (patch.skill !== undefined || patch.elo !== undefined)
-          await refreshMatches()
       } catch (problemValue) {
         setError(message(problemValue))
         setPlayers(await store.players())
       }
     },
-    [store, canEdit, refreshMatches],
+    [store, canEdit, ownWrite],
   )
 
   const removePlayer = useCallback(
@@ -861,7 +1010,7 @@ export function App() {
       if (!store || !canEdit) return
       setPlayers((previous) => previous.filter((player) => player.id !== id))
       try {
-        await store.removePlayer(id)
+        await ownWrite(() => store.removePlayer(id))
         setError('')
         await refreshMatches()
       } catch (problemValue) {
@@ -875,49 +1024,49 @@ export function App() {
   const saveMatch = useCallback(
     async (input: MatchInput, id?: string) => {
       if (!store || !canEdit) return
-      const next = id
-        ? await store.updateMatch(id, input)
-        : await store.addMatch(input)
+      const next = await ownWrite(() =>
+        id ? store.updateMatch(id, input) : store.addMatch(input),
+      )
       setPlayers(next)
       await refreshMatches()
       setError('')
     },
-    [store, canEdit, refreshMatches],
+    [store, canEdit, refreshMatches, ownWrite],
   )
 
   const removeMatch = useCallback(
     async (id: string) => {
       if (!store || !canEdit) return
-      const next = await store.removeMatch(id)
+      const next = await ownWrite(() => store.removeMatch(id))
       setPlayers(next)
       await refreshMatches()
       setError('')
     },
-    [store, canEdit, refreshMatches],
+    [store, canEdit, refreshMatches, ownWrite],
   )
 
   const moveMatch = useCallback(
     async (id: string, position: number) => {
       if (!store || !canEdit) return
-      const next = await store.moveMatch(id, position)
+      const next = await ownWrite(() => store.moveMatch(id, position))
       setPlayers(next)
       await refreshMatches()
       setError('')
     },
-    [store, canEdit, refreshMatches],
+    [store, canEdit, refreshMatches, ownWrite],
   )
 
   const changeKFactor = useCallback(
     async (k: number) => {
       if (!store || !canEdit) return
-      const next = await store.setKFactor(k)
+      const next = await ownWrite(() => store.setKFactor(k))
       setPlayers(next.players)
       setKFactor(next.kFactor)
       await refreshMatches()
       await reloadGroup()
       setError('')
     },
-    [store, canEdit, refreshMatches, reloadGroup],
+    [store, canEdit, refreshMatches, reloadGroup, ownWrite],
   )
 
   const toggleSit = useCallback(
@@ -1479,9 +1628,18 @@ export function App() {
     [groups],
   )
 
+  // The server's full-log counts win when there are matches; the local window is
+  // only what an older response or device-only mode can offer.
   const bench = useMemo(
-    () => sitOutCounts(events, rounds, players),
-    [events, rounds, players],
+    () =>
+      benchCounts && benchCounts.matchCount > 0
+        ? {
+            counts: benchCounts.counts,
+            source: 'matches' as const,
+            matchCount: benchCounts.matchCount,
+          }
+        : sitOutCounts(events, rounds, players),
+    [benchCounts, events, rounds, players],
   )
   const benchNote =
     bench.source === 'matches'
@@ -1736,6 +1894,14 @@ export function App() {
               <ShareIcon />
               <span>Share</span>
             </button>
+          )}
+          {realtime === 'connected' && presence.length > 0 && (
+            <span className="chip" title={presence.join(', ')}>
+              {presence.length === 1 ? '1 online' : `${presence.length} online`}
+            </span>
+          )}
+          {realtime === 'disconnected' && (
+            <span className="chip warn">Live paused — polling</span>
           )}
           {live && (
             <span className={live.warn ? 'chip warn' : 'chip good'}>
@@ -2002,6 +2168,7 @@ export function App() {
                     viewRevision={fullRoster ? 1 : 0}
                     players={players}
                     events={events}
+                    onHistory={playerHistoryFor}
                     kFactor={kFactor}
                     tags={activeGroup.tags}
                     sitOutIds={sitOuts}
@@ -2094,6 +2261,8 @@ export function App() {
                 events={events}
                 kFactor={kFactor}
                 squashed={squashed}
+                total={eventTotal}
+                onLoadOlder={loadOlderEvents}
                 remote={server}
                 canEdit={canEdit}
                 onSave={saveMatch}

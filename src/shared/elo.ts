@@ -403,6 +403,13 @@ export type MatchesResponse = {
   kFactor: number
   events: RatingEventView[]
   squashed: SquashInfo | null
+  /** Every event in the kept log, not only the returned window. */
+  total?: number
+  /**
+   * Bench counts over the whole log, so a window cannot change who is suggested
+   * to sit out. Absent from older responses, which fall back to the window.
+   */
+  bench?: { counts: Record<string, number>; matchCount: number }
 }
 
 export type MatchRoster = {

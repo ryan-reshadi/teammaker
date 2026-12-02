@@ -23,6 +23,9 @@ import { Select } from './Select'
 type Props = {
   players: Player[]
   events: RatingEventView[]
+  /** Every event in the kept log, not only the loaded page. */
+  total?: number
+  onLoadOlder?: () => Promise<void>
   kFactor: number
   squashed: SquashInfo | null
   remote: boolean
@@ -62,6 +65,8 @@ const term = (value: number) =>
 export function Matches({
   players,
   events,
+  total,
+  onLoadOlder,
   kFactor,
   squashed,
   remote,
@@ -307,7 +312,7 @@ export function Matches({
           <h2 id="matches-title">Matches</h2>
           <p className="sub">
             {events.length
-              ? `${events.length} logged · elo tunes from damage and the result`
+              ? `${total ?? events.length} logged · elo tunes from damage and the result`
               : 'Log damage after a match; elo follows.'}
           </p>
         </div>
@@ -656,6 +661,16 @@ export function Matches({
             )
           })}
         </ul>
+      )}
+
+      {(total ?? 0) > events.length && onLoadOlder && (
+        <button
+          type="button"
+          className="quiet load-older"
+          onClick={() => void run(onLoadOlder)}
+        >
+          Load older matches
+        </button>
       )}
 
       {squashed && (
