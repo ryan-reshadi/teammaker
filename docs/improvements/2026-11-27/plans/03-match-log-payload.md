@@ -1,6 +1,6 @@
 # Bound the match-log payload
 
-**Status:** proposed · **Severity:** S3 · **Confidence:** confirmed (shape measured) · **Effort:** L, phased
+**Status:** implemented (all three phases, 2026-12-02) · **Severity:** S3 · **Confidence:** confirmed (shape measured) · **Effort:** L, phased
 
 ## Problem
 
@@ -118,6 +118,29 @@ Ordered, by phase:
 - Assert a rating patch returns the new adjustment and the client does not issue
   a `/api/matches` request.
 - `bun run typecheck`, `bun test`.
+
+## Implementation result (2026-12-02)
+
+All three phases shipped together with the 2026-12-02 repairs.
+
+- `GET .../matches` takes `limit` (default 100, clamped 1–1000) and `before`
+  (the oldest position already held); `events` is the newest page and `total`
+  counts the whole kept log.
+- `bench: { counts, matchCount }` is computed on the server from every kept
+  event and the live roster, so a page can never change who is suggested to sit
+  out. The client falls back to local rounds only when no match exists (older
+  response or device-only mode).
+- `Matches` shows `total` and a **Load older matches** control that walks
+  backwards from the oldest loaded position.
+- History is `GET /api/groups/:groupId/players/:playerId/history`, not the
+  root-scoped `/api/players/:id/history` this plan sketched: every other route
+  resolves membership through `groupGuard`, and the group-scoped path inherits
+  that check, the archived-group rule and the read rate limit unchanged. It
+  returns the player's views from the kept log, oldest first, and the roster
+  fetches it when a panel opens (and again when the log grows).
+- Tests: `the log is paged, and its total and bench still cover everything kept`
+  in `tests/app.test.ts` covers paging, `total`, bench and history; the squash
+  tests now ask for `?limit=1000` because the default page is smaller.
 
 ## Out of scope
 
