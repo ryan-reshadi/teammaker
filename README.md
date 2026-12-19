@@ -401,8 +401,9 @@ cannot reach its ceiling shows the gap instead of hiding it.
   points. Untracked players occupy a full slot at the pre-match average of
   the tracked players. Their damage is recorded but does not set the odds
   or earn or cost the roster points.
-- **History.** Formulas 1–6 retain their original rules, including when an
-  earlier result is edited. Existing inflation is not removed retroactively.
+- **History.** The one-time [Elo migration](#recalculating-match-history)
+  applies formula 7 to earlier matches. Unconverted logs continue to use
+  their stored rules until the migration runs.
   Adding a player, seeding an unrated player or manually adjusting Elo can
   change a group's total. A group's ratings measure relative skill, and a
   player who rarely plays has fewer opportunities to correct a poor seed.
@@ -428,6 +429,36 @@ Run `bun scripts/compare-elo.ts` to compare v6 and v7 on the same seeded
 3v3 seasons. The simulation varies attendance, skill, initial ratings and
 damage noise. Its skill model assumes proportional damage. The results
 measure drift and learning under that assumption, not real-world accuracy.
+
+### Recalculating match history
+
+Deploy the formula 7 app first. Run the migration while nobody is editing
+the roster or match log. It covers every group with matches, including
+archived players. It needs the current database schema and group assignments.
+Use a SQLite file path in place of `--turso` for a local database. The Turso
+option reads `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` from the environment.
+
+```sh
+bun scripts/migrate-elo.ts --turso          # Read-only preview
+bun scripts/migrate-elo.ts --turso --apply  # Back up, write and verify
+bun scripts/migrate-elo.ts --turso          # Confirm no differences remain
+```
+
+The script replays the retained log from each player's `base_elo`, using the
+original match K or the group's historical K for unversioned matches. It
+preserves lineups, winners, damage, event order and manual rating targets.
+An absolute adjustment can now have a different delta because its starting
+rating changed. This explains why the roster change can differ from the
+points created by old matches. A nonzero `removed` count means an earlier
+compaction deleted events. Only the surviving log can be recalculated.
+
+One transaction saves the previous ratings, event payloads and result values
+in `elo_v7_backup` by group and revision, updates the affected rows and
+increments each changed group's revision once. A revision conflict or missing
+result slot stops the migration. Treat the backup as private match history.
+The script reads the stored data back and replays it again. A successful
+rerun reports zero for `converted`, `changedResults`, `changedPlayers` and
+`oldMatchNet`. Normal builds and application startup do not run this script.
 
 ## Migrating an existing workspace
 
@@ -713,6 +744,8 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 - `tests/elo.test.ts` — point conservation, rating limits, attendance,
   skill changes, uneven and mixed teams, random players, deterministic replay,
   edit/delete/reorder, K changes, squash behaviour and formula compatibility.
+- `tests/migrate-elo.test.ts` — historical replay, manual adjustments, backup,
+  repeat runs, missing data and transaction rollback.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, wider shapes and their ranking, pair rules, tag coverage
   ranking and availability suggestions.
