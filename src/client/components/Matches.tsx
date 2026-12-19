@@ -506,8 +506,9 @@ export function Matches({
               </button>
             )}
             <span className="hint">
-              Damage is normalized by the number of enemies faced, so uneven teams
-              are compared fairly.
+              {!editing && trackedCount === 1
+                ? 'This match will be logged without changing Elo. Rating changes need two roster players.'
+                : 'Damage is compared per enemy faced. New matches exchange Elo between roster players.'}
             </span>
           </div>
         </form>
@@ -589,16 +590,24 @@ export function Matches({
                               <span className={player.delta >= 0 ? 'good' : 'bad'}>
                                 {player.tracked ? signed(player.delta) : '—'}
                               </span>
-                              {player.breakdown && (
+                              {player.breakdown?.unrated ? (
+                                <span className="match-detail-breakdown">
+                                  Unrated · only one roster player
+                                </span>
+                              ) : player.breakdown && (
                                 <span
                                   className="match-detail-breakdown"
-                                  title={`K ${player.breakdown.k}: elo is K × (result + performance), rounded.`}
+                                  title={player.breakdown.balance === undefined
+                                    ? `K ${player.breakdown.k}. Result and performance are shown in Elo points.`
+                                    : `K ${player.breakdown.k}. Balance accounts for rounding and rating limits so gains equal losses.`}
                                 >
                                   expected win share{' '}
                                   {Math.round(player.breakdown.winShare * 100)}% · result{' '}
                                   {term(player.breakdown.result * player.breakdown.k)} ·
                                   performance{' '}
                                   {term(player.breakdown.performance * player.breakdown.k)}
+                                  {player.breakdown.balance !== undefined &&
+                                    ` · balance ${signed(player.breakdown.balance)}`}
                                 </span>
                               )}
                             </li>

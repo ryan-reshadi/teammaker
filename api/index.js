@@ -96,6 +96,7 @@ var FLAT_K_FORMULA = 4;
 var SHORT_HANDED_FORMULA = 5;
 var SHORT_HANDED_CREDIT = 200;
 var STRENGTH_FORMULA = 6;
+var CONSERVED_FORMULA = 7;
 var PROVISIONAL_MATCHES = 5;
 var PROVISIONAL_K_MULTIPLIER = 2;
 var MAX_EVENTS = 1000;
@@ -162,6 +163,8 @@ function isPlacement(places, teams) {
   return Array.isArray(places) && places.length === teams && places.every((place) => typeof place === "number" && Number.isInteger(place) && place >= 1 && place <= teams);
 }
 function eventFormula(payload) {
+  if (payload.formula === CONSERVED_FORMULA)
+    return CONSERVED_FORMULA;
   if (payload.formula === STRENGTH_FORMULA)
     return STRENGTH_FORMULA;
   if (payload.formula === SHORT_HANDED_FORMULA)
@@ -196,7 +199,8 @@ function priorMatchCounts(events) {
   }
   return counts;
 }
-function knownAverage(teams, ratings) {
+var UNRANKED_SEED = 500;
+function knownAverage(teams, ratings, zeroSeed) {
   let total = 0;
   let count = 0;
   for (const team of teams) {
@@ -206,7 +210,7 @@ function knownAverage(teams, ratings) {
       const elo = ratings.get(player.id);
       if (elo === undefined)
         continue;
-      total += elo;
+      total += elo === 0 ? zeroSeed : elo;
       count++;
     }
   }
@@ -219,17 +223,123 @@ function estimateRandomElo(averageKnown, damagePerEnemy, trackedDamagePerEnemy) 
   const shift = RANDOM_SWING * Math.tanh(Math.log(Math.max(factor, 0.000001)) / PERFORMANCE_TAU);
   return clampElo(averageKnown + shift);
 }
+function settleExchange(players) {
+  const changes = players.map(({ row, parts }) => {
+    const raw = parts.k * (parts.result + parts.performance);
+    const room = raw > 0 ? ELO_MAX - row.elo : row.elo - ELO_MIN;
+    return { row, parts, raw, amount: Math.min(room, Math.abs(raw)), remainder: 0 };
+  });
+  const gains = changes.filter((entry) => entry.raw > 0);
+  const losses = changes.filter((entry) => entry.raw < 0);
+  const total = (side) => side.reduce((sum, entry) => sum + entry.amount, 0);
+  const gained = total(gains);
+  const lost = total(losses);
+  const exchange = Math.min(gained, lost);
+  const distribute = (side, available, sign) => {
+    if (!available || !exchange)
+      return;
+    const stable = (value) => Math.round(value * 10000000000) / 10000000000;
+    let left = Math.round(stable(exchange));
+    for (const entry of side) {
+      const share = stable(entry.amount * (exchange / available));
+      const whole = Math.floor(share);
+      if (whole)
+        entry.row.delta = sign * whole;
+      entry.remainder = stable(share - whole);
+      left -= whole;
+    }
+    if (!left)
+      return;
+    side.sort((a, b) => b.remainder - a.remainder || sign * (a.row.elo - b.row.elo) || (a.row.id < b.row.id ? -1 : a.row.id === b.row.id ? 0 : 1));
+    for (let i = 0;i < left; i++)
+      side[i].row.delta += sign;
+  };
+  distribute(gains, gained, 1);
+  distribute(losses, lost, -1);
+  const updates = new Map;
+  for (const { row, parts, raw } of changes) {
+    row.eloAfter = row.elo + row.delta;
+    const balance = row.delta - Math.round(raw);
+    if (balance)
+      parts.balance = balance;
+    updates.set(row.id, row.eloAfter);
+  }
+  return updates;
+}
+function rateConserved(input, ratings, k, averageKnown, damagePerEnemy, referenceCount) {
+  const participants = [];
+  const estimate = clampElo(averageKnown);
+  const teams = input.teams.map((team, index) => ({
+    players: team.players.map((player, slot) => {
+      const prior = player.tracked ? ratings.get(player.id) : undefined;
+      const elo = prior === 0 ? UNRANKED_SEED : clampElo(prior ?? estimate);
+      const row = {
+        ...player,
+        id: player.tracked ? player.id : null,
+        elo,
+        eloBefore: elo,
+        eloAfter: elo,
+        delta: 0
+      };
+      if (player.tracked) {
+        const parts = { winShare: 0, result: 0, performance: 0, k };
+        row.breakdown = parts;
+        participants.push({ row, parts, rate: damagePerEnemy[index][slot] });
+      }
+      return row;
+    })
+  }));
+  const expected = expectationsFromStrengths(teams.map(({ players }) => teamStrength(players.reduce((sum, p) => sum + p.elo, 0), players.length, referenceCount)));
+  let sum = 0;
+  teams.forEach((team, index) => {
+    const share = expected[index];
+    for (const player of team.players) {
+      if (!player.breakdown)
+        continue;
+      player.breakdown.winShare = share;
+      player.breakdown.result = (index === input.winner ? 1 : 0) - share;
+      sum += player.breakdown.result;
+    }
+  });
+  const n = participants.length;
+  for (let i = 0;i < n; i++) {
+    const a = participants[i];
+    a.parts.result -= sum / n;
+    if (n === 1) {
+      a.parts.unrated = true;
+      if (ratings.get(a.row.id) === 0)
+        a.row.elo = a.row.eloBefore = 0;
+    }
+    for (let j = i + 1;j < n; j++) {
+      const b = participants[j];
+      if (a.rate + b.rate === 0)
+        continue;
+      const actual = a.rate / (a.rate + b.rate);
+      const predicted = a.row.elo / (a.row.elo + b.row.elo);
+      const credit = PERFORMANCE_WEIGHT * (actual - predicted) / (n - 1);
+      a.parts.performance += credit;
+      b.parts.performance -= credit;
+    }
+  }
+  return {
+    result: { teams, expected, winner: input.winner },
+    updates: settleExchange(participants)
+  };
+}
 function rateMatch(input, ratings, kFactor, options = {}) {
   const teams = input.teams;
   const updates = new Map;
-  const formula = options.formula ?? 1;
+  const formula = options.formula ?? input.formula ?? CONSERVED_FORMULA;
   const priorMatches = options.priorMatches;
   if (teams.length < 2 || teams.length > MAX_MATCH_TEAMS || teams.some((team) => team.players.length === 0) || !Number.isInteger(input.winner) || input.winner < 0 || input.winner >= teams.length)
     return { result: { teams: [], winner: input.winner, expected: [] }, updates };
   const sizes = teams.map((team) => team.players.length);
-  const enemiesFaced = sizes.map((_size, index) => sizes.reduce((sum, size, other) => other === index ? sum : sum + size, 0));
-  const averageKnown = knownAverage(teams, ratings);
+  const count = sizes.reduce((sum, size) => sum + size, 0);
+  const enemiesFaced = sizes.map((size) => count - size);
+  const averageKnown = knownAverage(teams, ratings, formula === CONSERVED_FORMULA ? UNRANKED_SEED : ELO_MIN);
   const damagePerEnemy = teams.map((team, index) => team.players.map((player) => player.damage / Math.max(1, enemiesFaced[index])));
+  if (formula === CONSERVED_FORMULA)
+    return rateConserved(input, ratings, kFactor, averageKnown, damagePerEnemy, count / teams.length);
   const trackedDamage = teams.flatMap((team, index) => team.players.map((player, slot) => player.tracked ? damagePerEnemy[index][slot] : null).filter((value) => value !== null));
   const trackedAverage = trackedDamage.length > 0 ? trackedDamage.reduce((sum, value) => sum + value, 0) / trackedDamage.length : 1;
   const weights = teams.map((team) => team.players.map((player) => player.tracked ? 1 : RANDOM_WEIGHT));
@@ -242,7 +352,7 @@ function rateMatch(input, ratings, kFactor, options = {}) {
   }));
   const strength = teams.map((team, index) => team.players.reduce((sum, _player, slot) => sum + weights[index][slot] * elos[index][slot], 0));
   const largest = Math.max(...sizes);
-  const referenceCount = sizes.reduce((sum, size) => sum + size, 0) / teams.length;
+  const referenceCount = count / teams.length;
   const expected = expectationsFromStrengths(formula === SHORT_HANDED_FORMULA ? strength.map((value, index) => value - (largest - sizes[index]) * SHORT_HANDED_CREDIT) : formula === STRENGTH_FORMULA ? strength.map((value, index) => teamStrength(value, sizes[index], referenceCount)) : strength);
   const placed = formula === PLACEMENT_FORMULA && isPlacement(input.places, teams.length) ? placementScores(input.places) : null;
   const pool = teams.reduce((sum, team, index) => sum + team.players.reduce((teamSum, _player, slot) => teamSum + weights[index][slot] * damagePerEnemy[index][slot], 0), 0);
@@ -297,13 +407,13 @@ function rateMatch(input, ratings, kFactor, options = {}) {
 function replay(events, roster, kFactor, legacyK = kFactor) {
   const elos = new Map;
   for (const player of roster)
-    elos.set(player.id, clampElo(player.baseElo));
+    elos.set(player.id, player.baseElo === 0 ? 0 : clampElo(player.baseElo));
   const outcomes = new Map;
   const matchesPlayed = new Map;
   const ordered = [...events].sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const event of ordered) {
     if (event.kind === "adjust") {
-      const before = elos.get(event.payload.playerId) ?? clampElo(event.payload.elo);
+      const before = clampElo(elos.get(event.payload.playerId) ?? event.payload.elo);
       const after = clampElo(event.payload.elo);
       elos.set(event.payload.playerId, after);
       outcomes.set(event.id, {
@@ -2805,7 +2915,7 @@ async function compactLog(db, groupId, keep = SQUASH_KEEP) {
   const oldest = `(SELECT id FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC LIMIT ${cut})`;
   const statements = [];
   for (const player of players.results) {
-    const anchor = clampElo(elos.get(player.id) ?? player.base_elo);
+    const anchor = elos.get(player.id) ?? player.base_elo;
     if (anchor === player.base_elo)
       continue;
     statements.push(db.prepare("UPDATE players SET base_elo = ? WHERE id = ? AND group_id = ?").bind(anchor, player.id, groupId));
@@ -4141,7 +4251,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     await pinLegacyK(db, groupId, kFactor);
     const payload = {
       ...input,
-      formula: STRENGTH_FORMULA,
+      formula: CONSERVED_FORMULA,
       k: kFactor
     };
     await db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, c.get("user").sub, groupId, position, "match", JSON.stringify(payload), now, now).run();

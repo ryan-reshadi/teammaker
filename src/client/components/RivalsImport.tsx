@@ -557,8 +557,10 @@ export function RivalsImport({
           Reject screenshot
         </button>
         <span className="hint">
-          Review every row: OCR can misread names and damage, and nothing is
-          submitted until this form is valid.
+          {outcome?.ok && outcome.input.teams.flatMap((team) => team.players)
+            .filter((player) => player.tracked).length === 1
+            ? 'Only one roster player is matched. This match will be logged without changing Elo.'
+            : 'Check each name and damage value before logging the match.'}
         </span>
       </div>
     </div>

@@ -371,25 +371,41 @@ cannot reach its ceiling shows the gap instead of hiding it.
 - **Scale.** 100–1000, where 100 points is one point on the 1–10 control. Creating
   a player at 1–10 sets their elo to rating × 100; the control mirrors the current
   band, and changing it snaps the elo to the new band's anchor.
-- **One match, two terms.** The result term is ordinary Elo on the weighted
-  rating sums, so a five-stack is favoured over a four-stack. The performance
-  term is centred on zero and compares each player's share of the match's
-  size-normalized damage with the share their rating predicts. It carries 0.6 of
-  K while the result carries the full K. Damage is also compared with the whole
-  lobby; beating more than half of everyone is a floor on the term.
-- **More than two teams.** Each team is rated against every other team and the
-  head-to-head expectations are normalized to share out one win, so a settled
-  three-way lobby is zero-sum like a duel.
-- **Uneven teams.** Damage is divided by the number of enemies faced before
-  shares are compared. A team with fewer players than the largest team in the
-  match is compared on the builder's size-weighted strength, so being a player
-  down is never mistaken for being the favourite on ratings alone, and a new
-  match's win odds agree with the builder's. Events written before this formula
-  keep the 200-elo handicap per missing player they were rated with, so their
-  stored ratings replay unchanged.
-- **Randoms.** An unnamed player records damage but has no rating row; their
-  rating is inferred from the lobby and weighted at half a player. They are
-  never updated.
+- **New matches use formula 7.** The roster players who played exchange whole
+  points. Their gains and losses sum to exactly zero, including on uneven
+  teams and at the rating limits. A benched player keeps their rating. A
+  match with only one roster player still counts toward their record but
+  leaves Elo unchanged. No inactivity adjustment or attendance bonus applies.
+- **Result.** The builder's size-weighted team strengths determine the
+  expected win shares. For each roster player, take 1 for a win or 0 for a
+  loss and subtract the team's expected share. Subtract the average of those
+  differences over the roster players in the match. This accounts for teams
+  that have different numbers of tracked players.
+- **Performance.** Compare every pair of roster players, including teammates.
+  Divide each player's damage by their number of enemies. For each pair,
+  subtract the player's share of their combined Elo from their share of
+  combined damage per enemy. Two zeroes contribute zero. The other player
+  receives the opposite term. Average each player's terms across the other
+  roster players and multiply by 0.6. A player with twice a peer's rating
+  meets expectations by dealing twice their damage per enemy. Consistently
+  exceeding expectations earns credit even on a losing team.
+- **Limits and rounding.** Multiply the sum of the two terms by K. Cap each
+  change at the available room on the 100–1000 scale. If gains exceed losses,
+  scale down gains proportionally, and vice versa. Both sides distribute
+  the same rounded total, giving leftover points to the largest fractional
+  remainders. The match details show a balance correction when this changes
+  an individually rounded delta. If nobody has room to give or receive
+  points, ratings stay put.
+- **Newcomers and randoms.** A newly approved player at 0 is unrated until
+  their first rated match. Formula 7 seeds them at 500 before exchanging
+  points. Untracked players occupy a full slot at the pre-match average of
+  the tracked players. Their damage is recorded but does not set the odds
+  or earn or cost the roster points.
+- **History.** Formulas 1–6 retain their original rules, including when an
+  earlier result is edited. Existing inflation is not removed retroactively.
+  Adding a player, seeding an unrated player or manually adjusting Elo can
+  change a group's total. A group's ratings measure relative skill, and a
+  player who rarely plays has fewer opportunities to correct a poor seed.
 - **K.** A per-group setting from 8 to 64, default 32, applying to new matches
   only. Changing it freezes the K that produced existing ratings and never
   replays the log.
@@ -403,6 +419,11 @@ cannot reach its ceiling shows the gap instead of hiding it.
 - **Deleting players.** Removing a player archives them (`players.deleted_at`)
   rather than erasing the row, so every replay seeds them as before and nobody
   else's elo moves.
+
+Run `bun scripts/compare-elo.ts` to compare v6 and v7 on the same seeded
+3v3 seasons. The simulation varies attendance, skill, initial ratings and
+damage noise. Its skill model assumes proportional damage. The results
+measure drift and learning under that assumption, not real-world accuracy.
 
 ## Migrating an existing workspace
 
@@ -644,7 +665,7 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
 
 ## Tests
 
-`bun test` runs these suites (329 tests):
+`bun test` runs these suites:
 
 - `tests/visibility.test.ts` — the visibility levels and read access: private
   stays 401/404, public and open answer signed in and signed out with no member
@@ -685,9 +706,9 @@ a write your role does not allow (or a foreign origin), 400 for invalid input,
   biggest-rival tie-break, three-team and random handling) and the squash fold
   (summary plus window equals the whole log, repeated cuts compose, a corrupt
   baseline is ignored, and a replay can rebuild the views a fold consumes).
-- `tests/elo.test.ts` — the scale, even and uneven matches, the short-handed
-  handicap, random inference, deterministic replay, edit/delete/reorder, K
-  changes, squash behaviour and formula compatibility.
+- `tests/elo.test.ts` — point conservation, rating limits, attendance,
+  skill changes, uneven and mixed teams, random players, deterministic replay,
+  edit/delete/reorder, K changes, squash behaviour and formula compatibility.
 - `tests/balance.test.ts` — team sizes, known splits, brute-force cross-checks,
   capped searches, wider shapes and their ranking, pair rules, tag coverage
   ranking and availability suggestions.

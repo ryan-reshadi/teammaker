@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  CONSERVED_FORMULA,
   DEFAULT_K_FACTOR,
   ELO_MAX,
   ELO_MIN,
@@ -77,7 +78,11 @@ describe('the elo scale', () => {
   })
 })
 
-describe('a single match', () => {
+// Keep the original fixtures as compatibility tests for unmarked events.
+const rateLegacy = (input: MatchInput, ratings: Map<string, number>, k: number) =>
+  rateMatch(input, ratings, k, { formula: 1 })
+
+describe('a single legacy match', () => {
   test('an even match moves the winners up and the losers down by the same amount', () => {
     const { input, ratings } = match([
       [
@@ -89,7 +94,7 @@ describe('a single match', () => {
         { elo: 500, damage: 100 },
       ],
     ])
-    const { result, updates } = rateMatch(input, ratings, 32)
+    const { result, updates } = rateLegacy(input, ratings, 32)
     expect(updates.get('p0')).toBe(516)
     expect(updates.get('p1')).toBe(516)
     expect(updates.get('p2')).toBe(484)
@@ -106,7 +111,7 @@ describe('a single match', () => {
       ],
       1,
     )
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     const loss = result.teams[0]!.players[0]!
     expect(loss.delta).toBe(-18)
     expect(loss.breakdown?.winShare).toBeCloseTo(0.25637, 4)
@@ -132,7 +137,7 @@ describe('a single match', () => {
         { elo: 500, damage: 100 },
       ],
     ])
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     const carry = result.teams[1]!.players[0]!
     const others = result.teams[1]!.players.slice(1)
     expect(carry.delta).toBeGreaterThanOrEqual(-2)
@@ -152,7 +157,7 @@ describe('a single match', () => {
       winners.map((damage) => ({ elo: 600, damage })),
       losers.map((damage) => ({ elo: 500, damage })),
     ])
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     const bottom = result.teams[0]!.players[4]!
     const top = result.teams[0]!.players[0]!
     expect(bottom.delta).toBeGreaterThan(0)
@@ -165,7 +170,7 @@ describe('a single match', () => {
       [900, 700, 500, 300, 50].map((damage) => ({ elo: 600, damage })),
       losers.map((damage) => ({ elo: 500, damage })),
     ])
-    const quiet = rateMatch(behind.input, behind.ratings, 32).result.teams[0]!.players[4]!
+    const quiet = rateLegacy(behind.input, behind.ratings, 32).result.teams[0]!.players[4]!
     expect(quiet.delta).toBeLessThan(0)
   })
 
@@ -180,7 +185,7 @@ describe('a single match', () => {
         { elo: 500, damage: 0 },
       ],
     ])
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     expect(result.teams[1]!.players[1]!.delta).toBeLessThan(-30)
     expect(result.teams[1]!.players[0]!.delta).toBeGreaterThan(-3)
   })
@@ -206,7 +211,7 @@ describe('a single match', () => {
       ],
       0,
     )
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     const four = result.teams[0]!.players
     const five = result.teams[1]!.players
     expect(new Set(four.map((player) => player.delta)).size).toBe(1)
@@ -231,7 +236,7 @@ describe('a single match', () => {
       ],
       0,
     )
-    const { result, updates } = rateMatch(input, ratings, 32)
+    const { result, updates } = rateLegacy(input, ratings, 32)
     const random = result.teams[0]!.players[1]!
     expect(random.tracked).toBe(false)
     expect(random.id).toBeNull()
@@ -273,8 +278,8 @@ describe('a single match', () => {
         { elo: 500, damage: 250, name: 'c' },
       ],
     ])
-    const randomResult = rateMatch(withRandom.input, withRandom.ratings, 32)
-    const knownResult = rateMatch(allKnown.input, allKnown.ratings, 32)
+    const randomResult = rateLegacy(withRandom.input, withRandom.ratings, 32)
+    const knownResult = rateLegacy(allKnown.input, allKnown.ratings, 32)
     // A 400-damage random is only half a player in the rating sums, so that
     // team is the bigger underdog even though both line-ups dealt the same.
     expect(randomResult.result.expected[0]).toBeLessThan(knownResult.result.expected[0])
@@ -293,7 +298,7 @@ describe('a single match', () => {
         { elo: 500, damage: 100 },
       ],
     ])
-    const { updates } = rateMatch(input, ratings, 64)
+    const { updates } = rateLegacy(input, ratings, 64)
     expect(updates.get('p0')).toBe(1000)
     expect(updates.get('p1')).toBe(100)
   })
@@ -314,19 +319,19 @@ describe('a single match', () => {
         { elo: 500, damage: 100 },
       ],
     ])
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     expect(result.expected[0]).toBeLessThan(result.expected[1]!)
   })
 })
 
-describe('multi-team matches', () => {
+describe('legacy multi-team matches', () => {
   test('a three-team match shares one win between the field and stays zero-sum', () => {
     const { input, ratings } = match([
       [{ elo: 500, damage: 100, name: 'a' }],
       [{ elo: 500, damage: 100, name: 'b' }],
       [{ elo: 500, damage: 100, name: 'c' }],
     ])
-    const { result, updates } = rateMatch(input, ratings, 32)
+    const { result, updates } = rateLegacy(input, ratings, 32)
     expect(result.expected).toHaveLength(3)
     for (const value of result.expected) expect(value).toBeCloseTo(1 / 3, 5)
     expect(updates.get('a')).toBe(521)
@@ -355,7 +360,7 @@ describe('multi-team matches', () => {
       ],
       0,
     )
-    const { result } = rateMatch(input, ratings, 32)
+    const { result } = rateLegacy(input, ratings, 32)
     // One player against two pairs is a heavy underdog, so the win pays well.
     expect(result.expected[0]).toBeCloseTo(0.0355, 3)
     for (const team of result.teams)
@@ -365,7 +370,7 @@ describe('multi-team matches', () => {
 
     // The same solo player's share is set by damage per enemy, not raw damage:
     // 50 over four enemies is a quarter of the rate and earns a smaller swing.
-    const raw = rateMatch(
+    const raw = rateLegacy(
       { ...input, teams: [{ players: [{ ...input.teams[0]!.players[0]!, damage: 50 }] }, ...input.teams.slice(1)] },
       ratings,
       32,
@@ -377,16 +382,16 @@ describe('multi-team matches', () => {
 
   test('rejects fewer than two or more than eight teams and a winner out of range', () => {
     const solo = match([[{ elo: 500, damage: 100 }]])
-    expect(rateMatch(solo.input, solo.ratings, 32).result.teams).toHaveLength(0)
+    expect(rateLegacy(solo.input, solo.ratings, 32).result.teams).toHaveLength(0)
     const crowd = match(Array.from({ length: 9 }, () => [{ elo: 500, damage: 100 }]))
-    expect(rateMatch(crowd.input, crowd.ratings, 32).result.teams).toHaveLength(0)
+    expect(rateLegacy(crowd.input, crowd.ratings, 32).result.teams).toHaveLength(0)
     const three = match([
       [{ elo: 500, damage: 100 }],
       [{ elo: 500, damage: 100 }],
       [{ elo: 500, damage: 100 }],
     ])
     expect(
-      rateMatch({ ...three.input, winner: 3 }, three.ratings, 32).result.teams,
+      rateLegacy({ ...three.input, winner: 3 }, three.ratings, 32).result.teams,
     ).toHaveLength(0)
   })
 
@@ -397,12 +402,178 @@ describe('multi-team matches', () => {
       ]),
       5,
     )
-    const { result, updates } = rateMatch(input, ratings, 32)
+    const { result, updates } = rateLegacy(input, ratings, 32)
     expect(result.teams).toHaveLength(8)
     for (const value of result.expected) expect(value).toBeCloseTo(1 / 8, 5)
     expect(updates.get('t5')).toBeGreaterThan(500)
     for (let index = 0; index < 8; index++)
       if (index !== 5) expect(updates.get(`t${index}`)).toBeLessThan(500)
+  })
+})
+
+describe('conserved Elo for new matches', () => {
+  const field = (damage: number[], elos = damage.map(() => 500)) => {
+    const seats = damage.map((damage, i) => ({ damage, elo: elos[i]! }))
+    return match([seats.slice(0, seats.length / 2), seats.slice(seats.length / 2)])
+  }
+  const total = (ratings: Map<string, number>) =>
+    [...ratings.values()].reduce((sum, elo) => sum + elo, 0)
+
+  test('the same evidence cannot inflate the active players past a benched peer', () => {
+    const play = (formula: 6 | 7) => {
+      const ratings = new Map<string, number>(
+        Array.from({ length: 7 }, (_, i) => [`p${i}`, 500] as const),
+      )
+      // Everyone active takes every seat 20 times, for 60 wins and 60 losses.
+      for (let round = 0; round < 120; round++) {
+        const { input } = field([100, 100, 100, 100, 100, 0])
+        input.teams.flatMap((team) => team.players).forEach((player, i) => {
+          player.id = `p${(round + i) % 6}`
+        })
+        const { updates } = rateMatch(input, ratings, 32, { formula })
+        for (const [id, elo] of updates) ratings.set(id, elo)
+        if (formula === CONSERVED_FORMULA) expect(total(ratings)).toBe(3500)
+      }
+      return ratings
+    }
+    expect(total(play(STRENGTH_FORMULA))).toBeGreaterThan(4000)
+    const next = play(CONSERVED_FORMULA)
+    expect(next.get('p6')).toBe(500)
+    expect(total(next)).toBe(3500)
+  })
+
+  test('higher expectations prevent farming a permanent bonus for beating the median', () => {
+    const { input, ratings } = field([200, 200, 100, 100], [900, 900, 100, 100])
+    const old = rateMatch(input, ratings, 32, { formula: STRENGTH_FORMULA })
+    expect([...old.updates.values()]).toEqual([907, 907, 103, 103])
+    const current = rateMatch(input, ratings, 32)
+    expect(current.updates.get('p0')).toBeLessThan(900)
+    expect(current.updates.get('p2')).toBeGreaterThan(100)
+    expect(total(current.updates)).toBe(2000)
+  })
+
+  test('teammates who win equally often separate by performance and can trade places', () => {
+    const { input, ratings } = field([300, 100, 200, 200])
+    const series = () => {
+      for (let i = 0; i < 60; i++) {
+        input.winner = i % 2
+        const { updates } = rateMatch(input, ratings, 32)
+        for (const [id, elo] of updates) ratings.set(id, elo)
+      }
+    }
+    series()
+    expect(ratings.get('p0')!).toBeGreaterThan(ratings.get('p1')!)
+    input.teams[0]!.players[0]!.damage = 100
+    input.teams[0]!.players[1]!.damage = 300
+    series()
+    expect(ratings.get('p0')!).toBeLessThan(ratings.get('p1')!)
+    expect(total(ratings)).toBe(2000)
+  })
+
+  test('damage per enemy proportional to Elo gives no performance bonus', () => {
+    const { input, ratings } = match([
+      [{ elo: 600, damage: 240 }],
+      [{ elo: 500, damage: 100 }, { elo: 400, damage: 80 }],
+    ])
+    const { result, updates } = rateMatch(input, ratings, 32)
+    expect(result.expected).toEqual(expectationsFromStrengths([
+      teamStrength(600, 1, 1.5), teamStrength(900, 2, 1.5),
+    ]))
+    for (const row of result.teams.flatMap((team) => team.players))
+      expect(row.breakdown!.performance).toBeCloseTo(0, 12)
+    expect(total(updates)).toBe(1500)
+    expect(updates.get('p0')).toBeGreaterThan(600)
+  })
+
+  test('random slots have neutral pregame strength and cannot create or absorb points', () => {
+    const { input, ratings } = match([
+      [{ elo: 500, damage: 100 }, { elo: 500, damage: 0, tracked: false, name: 'r' }],
+      [{ elo: 500, damage: 100 }, { elo: 500, damage: 100 }],
+    ])
+    const initial = rateMatch(input, ratings, 32)
+    expect(initial.result.expected).toEqual([0.5, 0.5])
+    expect(total(initial.updates)).toBe(1500)
+    expect(initial.updates.has('r')).toBe(false)
+    input.teams[0]!.players[1]!.damage = 10000
+    expect(rateMatch(input, ratings, 32).updates).toEqual(initial.updates)
+    for (const player of input.teams[1]!.players) player.tracked = false
+    const solo = rateMatch(input, ratings, 32)
+    expect([...solo.updates]).toEqual([['p0', 500]])
+    expect(solo.result.teams[0]!.players[0]!.breakdown?.unrated).toBe(true)
+  })
+
+  test('integer transfers respect both rating limits and explain each point', () => {
+    for (const k of [8, 31, 32, 33, 64]) {
+      for (const base of [[500, 500], [999, 500], [500, 101], [1000, 100], [100, 100]]) {
+        const { input, ratings } = field([1000, 0], base)
+        const { result, updates } = rateMatch(input, ratings, k)
+        expect(total(updates)).toBe(total(ratings))
+        for (const row of result.teams.flatMap((team) => team.players)) {
+          const parts = row.breakdown!
+          expect(row.eloAfter).toBeGreaterThanOrEqual(ELO_MIN)
+          expect(row.eloAfter).toBeLessThanOrEqual(ELO_MAX)
+          expect(Math.round(k * (parts.result + parts.performance)) + (parts.balance ?? 0))
+            .toBe(row.delta)
+        }
+      }
+    }
+  })
+
+  test('reordering the same participants does not reassign a spare point', () => {
+    const { input, ratings } = field([200, 300, 300, 100, 300, 0])
+    input.winner = 1
+    const original = rateMatch(input, ratings, 32)
+    input.teams.reverse()
+    for (const team of input.teams) team.players.reverse()
+    input.winner = 0
+    expect(rateMatch(input, ratings, 32).updates).toEqual(original.updates)
+  })
+
+  test('mixed teams conserve whole points at every supported team count', () => {
+    for (let count = 2; count <= 8; count++) {
+      for (let winner = 0; winner < count; winner++) {
+        const { input, ratings } = match(
+          Array.from({ length: count }, (_, team) =>
+            Array.from({ length: team + 1 }, (_, slot) => ({
+              name: `${team}:${slot}`,
+              elo: [100, 101, 450, 999, 1000][(team + slot) % 5]!,
+              damage: (team * 117 + slot * 159) % 500,
+              tracked: slot % 3 !== 2,
+            })),
+          ),
+          winner,
+        )
+        const { updates } = rateMatch(input, ratings, 33)
+        expect(updates.size).toBe(ratings.size)
+        expect(total(updates)).toBe(total(ratings))
+        for (const value of updates.values()) {
+          expect(Number.isInteger(value)).toBe(true)
+          expect(value).toBeGreaterThanOrEqual(ELO_MIN)
+          expect(value).toBeLessThanOrEqual(ELO_MAX)
+        }
+      }
+    }
+  })
+
+  test('mixed replay keeps v6 inflation frozen and applies v7 only after the old event', () => {
+    const { input, ratings } = field([100, 100, 100, 100, 100, 0])
+    const roster = [...ratings.keys()].map((id) => ({ id, name: id, baseElo: 500 }))
+    roster.push({ id: 'bench', name: 'Bench', baseElo: 0 })
+    const event = (formula: 6 | 7): RatingEvent => ({
+      kind: 'match', position: formula, id: String(formula), createdAt: 0, updatedAt: 0,
+      payload: { ...input, formula, k: 32 },
+    })
+    const old = replay([event(6)], roster, 8)
+    const mixed = replay([event(6), event(7)], roster, 64)
+    expect(old.outcomes.get('6')).toEqual(mixed.outcomes.get('6'))
+    expect(total(old.elos)).toBe(3006)
+    expect(total(mixed.elos)).toBe(3006)
+    expect(mixed.elos.get('bench')).toBe(0)
+    expect(replay([event(7), event(6)], roster, 8)).toEqual(mixed)
+    const debut = event(7)
+    if (debut.kind !== 'match') throw new Error('Expected a match')
+    debut.payload.teams[0]!.players[0]!.id = 'bench'
+    expect(total(replay([debut], roster, 32).elos)).toBe(3500)
   })
 })
 
@@ -832,7 +1003,7 @@ describe('provisional K and formula versions', () => {
       priorMatches: new Map([['p0', 5], ['p1', 5]]),
     })
     expect(settled.result.teams[0]!.players[0]!.delta).toBe(16)
-    const legacy = rateMatch(input, ratings, 32)
+    const legacy = rateLegacy(input, ratings, 32)
     expect(legacy.result.teams[0]!.players[0]!.delta).toBe(16)
   })
 

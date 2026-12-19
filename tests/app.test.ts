@@ -744,7 +744,7 @@ test('editing a stamped match keeps its formula and K after the account K change
     201,
   )
   const second = ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!
-  expect(await stored(second.id)).toMatchObject({ formula: 6, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 7, k: 8 })
   expect(second.teams![1]!.players[0]!.delta).toBe(4)
   const settled = { ada: await eloOf('Ada'), bo: await eloOf('Bo') }
 
@@ -758,7 +758,7 @@ test('editing a stamped match keeps its formula and K after the account K change
       })
     ).status,
   ).toBe(200)
-  expect(await stored(second.id)).toMatchObject({ formula: 6, k: 8 })
+  expect(await stored(second.id)).toMatchObject({ formula: 7, k: 8 })
   expect({ ada: await eloOf('Ada'), bo: await eloOf('Bo') }).toEqual(settled)
   expect(
     ((await (await call('/api/matches', 'jules')).json()) as Logged).events[1]!.teams![1]!
@@ -805,9 +805,11 @@ test('a match can have more than two teams', async () => {
   expect(log.events).toHaveLength(1)
   expect(log.events[0]!.winner).toBe(2)
   expect(log.events[0]!.teams).toHaveLength(3)
-  expect(log.events[0]!.teams![0]!.players[0]!.delta).toBe(-11)
-  expect(log.events[0]!.teams![2]!.players[0]!.delta).toBe(21)
-  expect(await eloOf('Ana')).toBe(489)
+  // 21 points split into losses of 10 and 11, with the tie broken by player id.
+  const deltas = log.events[0]!.teams!.map((team) => team.players[0]!.delta)
+  expect(deltas.slice(0, 2).sort((a, b) => a - b)).toEqual([-11, -10])
+  expect(deltas[2]).toBe(21)
+  expect(await eloOf('Ana')).toBe(500 + deltas[0]!)
   expect(await eloOf('Cal')).toBe(521)
 
   // Editing the winner of a three-team match replays the whole field.
@@ -817,7 +819,7 @@ test('a match can have more than two teams', async () => {
   })
   expect(edited.status).toBe(200)
   expect(await eloOf('Ana')).toBe(521)
-  expect(await eloOf('Cal')).toBe(489)
+  expect([await eloOf('Ben'), await eloOf('Cal')].sort()).toEqual([489, 490])
 
   // A winner past the last team, and more teams than the app supports, are invalid.
   expect((await call('/api/matches', 'iris', 'POST', { ...body, winner: 3 })).status).toBe(

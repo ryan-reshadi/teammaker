@@ -13,7 +13,7 @@ export const ELO_PER_SKILL = 100
 export const DEFAULT_K_FACTOR = 32
 export const MIN_K_FACTOR = 8
 export const MAX_K_FACTOR = 64
-/** New events carry this marker and their own K; unmarked events are v1. */
+/** Version 2 introduced a formula marker and per-event K. Unmarked events are v1. */
 export const RATING_FORMULA = 2
 /**
  * Placement-aware result term: a team is rated on where it finished instead of
@@ -46,9 +46,11 @@ export const SHORT_HANDED_CREDIT = 200
  * short-handed formula stays.
  */
 export const STRENGTH_FORMULA = 6
+/** New matches exchange whole points between the roster players who played. */
+export const CONSERVED_FORMULA = 7
 
 /** Every formula a stored event can carry; 1 is unmarked (the legacy shape). */
-export type RatingFormula = 1 | 2 | 3 | 4 | 5 | 6
+export type RatingFormula = 1 | 2 | 3 | 4 | 5 | 6 | 7
 export const PROVISIONAL_MATCHES = 5
 export const PROVISIONAL_K_MULTIPLIER = 2
 /**
@@ -214,6 +216,7 @@ export function isPlacement(places: unknown, teams: number): places is number[] 
  * it always did, which is what keeps every stored rating unchanged.
  */
 export function eventFormula(payload: MatchInput): RatingFormula {
+  if (payload.formula === CONSERVED_FORMULA) return CONSERVED_FORMULA
   if (payload.formula === STRENGTH_FORMULA) return STRENGTH_FORMULA
   if (payload.formula === SHORT_HANDED_FORMULA) return SHORT_HANDED_FORMULA
   if (payload.formula === FLAT_K_FORMULA) return FLAT_K_FORMULA
@@ -283,7 +286,7 @@ export type MatchInput = {
    * Only the placement formula reads the finishing order below, and only the
    * pre-v4 formulas read the provisional window.
    */
-  formula?: 2 | 3 | 4 | 5 | 6
+  formula?: Exclude<RatingFormula, 1>
   /**
    * Finishing place per team, 1 for first; equal values are a tie. Ignored
    * unless the event carries the placement formula.
@@ -297,10 +300,14 @@ export type MatchInput = {
 export type MatchBreakdown = {
   /** The team's expected win share going in, 0 to 1. */
   winShare: number
-  /** outcome - winShare: the result half of the update, before K. */
+  /** Outcome minus win share, centered over tracked players from v7 onward. */
   result: number
   /** The performance half of the update, before K. */
   performance: number
+  /** Whole points added to the independently rounded delta to settle the exchange. */
+  balance?: number
+  /** Only one roster player was present, so there was no one to trade points with. */
+  unrated?: boolean
   /** The K this player's update was rated with. */
   k: number
 }
@@ -422,8 +429,15 @@ export type MatchRoster = {
   baseElo: number
 }
 
-/** The weighted mean elo of the tracked players in the match. */
-function knownAverage(teams: MatchTeamInput[], ratings: ReadonlyMap<string, number>): number {
+/** An approved player request has a zero placeholder until first rated. */
+const UNRANKED_SEED = 500
+
+/** The mean elo of the tracked players in the match. */
+function knownAverage(
+  teams: MatchTeamInput[],
+  ratings: ReadonlyMap<string, number>,
+  zeroSeed: number,
+): number {
   let total = 0
   let count = 0
   for (const team of teams) {
@@ -431,7 +445,7 @@ function knownAverage(teams: MatchTeamInput[], ratings: ReadonlyMap<string, numb
       if (!player.tracked) continue
       const elo = ratings.get(player.id)
       if (elo === undefined) continue
-      total += elo
+      total += elo === 0 ? zeroSeed : elo
       count++
     }
   }
@@ -455,30 +469,142 @@ export function estimateRandomElo(
   return clampElo(averageKnown + shift)
 }
 
+type Participant = {
+  row: MatchPlayerResult
+  parts: MatchBreakdown
+  rate: number
+}
+
 /**
- * Rates one match from the current ratings, for two to `MAX_MATCH_TEAMS` teams.
- *
- * The result term is ordinary Elo on the weighted rating sums, so a five-stack
- * is favoured over a four-stack. With more than two teams each team is measured
- * against every other team and the expectations are normalized to share out one
- * win, so the field is zero-sum and a three-way lobby does not deflate ratings.
- * The performance term is centred on zero and compares each player's share of
- * the match's (size-normalized) damage with the share their rating predicts, so
- * a strong player on a losing team nets close to nothing instead of the full
- * loss. Damage is also measured against the entire lobby: out-damaging more than
- * half of everyone in the match is a floor on the term, so a bottom fragger on
- * the winning team who still beat most of the field is never treated as a
- * below-par performer and does not lose rating for it.
- *
- * A placement event rates each team on its place instead of the winner flag: the
- * result term becomes the share of the field that team finished above, so second
- * of three against equals is one win and one loss, which is exactly par.
- *
- * A short-handed team is rated with a handicap per missing player, so
- * outnumbering counts for more than the rating gap it hides. New matches carry
- * the effective-strength formula instead: every team is compared on the same
- * size-weighted strength the builder shows. The handicap stays for the events
- * that were rated with it, so their stored deltas replay unchanged.
+ * Both sides must exchange the same integer total, even when a player hits
+ * 100 or 1000. Limit the exchange to what both sides can cover, scale the
+ * larger side down proportionally and apportion spare points by remainder.
+ * Break exact ties toward the less extreme rating, then by stable roster id.
+ */
+function settleExchange(players: Participant[]): Map<string, number> {
+  const changes = players.map(({ row, parts }) => {
+    const raw = parts.k * (parts.result + parts.performance)
+    const room = raw > 0 ? ELO_MAX - row.elo : row.elo - ELO_MIN
+    return { row, parts, raw, amount: Math.min(room, Math.abs(raw)), remainder: 0 }
+  })
+  const gains = changes.filter((entry) => entry.raw > 0)
+  const losses = changes.filter((entry) => entry.raw < 0)
+  const total = (side: typeof changes) => side.reduce((sum, entry) => sum + entry.amount, 0)
+  const gained = total(gains)
+  const lost = total(losses)
+  const exchange = Math.min(gained, lost)
+  const distribute = (side: typeof changes, available: number, sign: number) => {
+    if (!available || !exchange) return
+    // A different order of additions must not break a mathematical tie.
+    const stable = (value: number) => Math.round(value * 1e10) / 1e10
+    let left = Math.round(stable(exchange))
+    for (const entry of side) {
+      const share = stable(entry.amount * (exchange / available))
+      const whole = Math.floor(share)
+      if (whole) entry.row.delta = sign * whole
+      entry.remainder = stable(share - whole)
+      left -= whole
+    }
+    if (!left) return
+    side.sort((a, b) =>
+      b.remainder - a.remainder ||
+      sign * (a.row.elo - b.row.elo) ||
+      (a.row.id! < b.row.id! ? -1 : a.row.id === b.row.id ? 0 : 1),
+    )
+    for (let i = 0; i < left; i++) side[i]!.row.delta += sign
+  }
+  distribute(gains, gained, 1)
+  distribute(losses, lost, -1)
+  const updates = new Map<string, number>()
+  for (const { row, parts, raw } of changes) {
+    row.eloAfter = row.elo + row.delta
+    const balance = row.delta - Math.round(raw)
+    if (balance) parts.balance = balance
+    updates.set(row.id!, row.eloAfter)
+  }
+  return updates
+}
+
+/** v7. The result compares teams, while performance compares individuals. */
+function rateConserved(
+  input: MatchInput,
+  ratings: ReadonlyMap<string, number>,
+  k: number,
+  averageKnown: number,
+  damagePerEnemy: number[][],
+  referenceCount: number,
+): { result: MatchResult; updates: Map<string, number> } {
+  const participants: Participant[] = []
+  const estimate = clampElo(averageKnown)
+  const teams = input.teams.map((team, index) => ({
+    players: team.players.map((player, slot) => {
+      // An unknown occupies a full slot at the pre-match average. Using the
+      // outcome's damage here would leak performance into the win prediction.
+      const prior = player.tracked ? ratings.get(player.id) : undefined
+      const elo = prior === 0 ? UNRANKED_SEED : clampElo(prior ?? estimate)
+      const row: MatchPlayerResult = {
+        ...player,
+        id: player.tracked ? player.id : null,
+        elo,
+        eloBefore: elo,
+        eloAfter: elo,
+        delta: 0,
+      }
+      if (player.tracked) {
+        const parts = { winShare: 0, result: 0, performance: 0, k }
+        row.breakdown = parts
+        participants.push({ row, parts, rate: damagePerEnemy[index]![slot]! })
+      }
+      return row
+    }),
+  }))
+  const expected = expectationsFromStrengths(teams.map(({ players }) =>
+    teamStrength(players.reduce((sum, p) => sum + p.elo, 0), players.length, referenceCount),
+  ))
+
+  // Team residuals sum to zero across teams, but repeating each residual
+  // once per tracked player breaks that invariant on uneven or mixed teams.
+  let sum = 0
+  teams.forEach((team, index) => {
+    const share = expected[index]!
+    for (const player of team.players) {
+      if (!player.breakdown) continue
+      player.breakdown.winShare = share
+      player.breakdown.result = (index === input.winner ? 1 : 0) - share
+      sum += player.breakdown.result
+    }
+  })
+  const n = participants.length
+  for (let i = 0; i < n; i++) {
+    const a = participants[i]!
+    a.parts.result -= sum / n
+    if (n === 1) {
+      a.parts.unrated = true
+      if (ratings.get(a.row.id!) === 0) a.row.elo = a.row.eloBefore = 0
+    }
+    // A pair exchanges credit only for damage above the share predicted by
+    // their ratings. A common multiplier on all damage leaves every pair
+    // unchanged. Two zeroes give no evidence about relative skill.
+    for (let j = i + 1; j < n; j++) {
+      const b = participants[j]!
+      if (a.rate + b.rate === 0) continue
+      const actual = a.rate / (a.rate + b.rate)
+      const predicted = a.row.elo / (a.row.elo + b.row.elo)
+      const credit = PERFORMANCE_WEIGHT * (actual - predicted) / (n - 1)
+      a.parts.performance += credit
+      b.parts.performance -= credit
+    }
+  }
+  return {
+    result: { teams, expected, winner: input.winner },
+    updates: settleExchange(participants),
+  }
+}
+
+/**
+ * Direct calls rate a new match by default. Replay explicitly selects the
+ * stored formula, including v1 for unmarked events. Keep the v1–6 arithmetic
+ * below the v7 branch intact so historical matches retain their deltas.
  */
 export function rateMatch(
   input: MatchInput,
@@ -492,7 +618,7 @@ export function rateMatch(
 ): { result: MatchResult; updates: Map<string, number> } {
   const teams = input.teams
   const updates = new Map<string, number>()
-  const formula = options.formula ?? 1
+  const formula = options.formula ?? input.formula ?? CONSERVED_FORMULA
   const priorMatches = options.priorMatches
   if (
     teams.length < 2 ||
@@ -507,14 +633,17 @@ export function rateMatch(
   const sizes = teams.map((team) => team.players.length)
   // A player faces everyone outside their own team, so with two teams this is
   // simply the other team's size.
-  const enemiesFaced = sizes.map((_size, index) =>
-    sizes.reduce((sum, size, other) => (other === index ? sum : sum + size), 0),
+  const count = sizes.reduce((sum, size) => sum + size, 0)
+  const enemiesFaced = sizes.map((size) => count - size)
+  const averageKnown = knownAverage(
+    teams, ratings, formula === CONSERVED_FORMULA ? UNRANKED_SEED : ELO_MIN,
   )
-  const averageKnown = knownAverage(teams, ratings)
 
   const damagePerEnemy = teams.map((team, index) =>
     team.players.map((player) => player.damage / Math.max(1, enemiesFaced[index]!)),
   )
+  if (formula === CONSERVED_FORMULA)
+    return rateConserved(input, ratings, kFactor, averageKnown, damagePerEnemy, count / teams.length)
   const trackedDamage = teams.flatMap((team, index) =>
     team.players
       .map((player, slot) => (player.tracked ? damagePerEnemy[index]![slot]! : null))
@@ -563,8 +692,7 @@ export function rateMatch(
   // The size-aware formula compares the builder's effective strength instead,
   // so a match and the builder never disagree about who is favoured.
   const largest = Math.max(...sizes)
-  const referenceCount =
-    sizes.reduce((sum, size) => sum + size, 0) / teams.length
+  const referenceCount = count / teams.length
   const expected = expectationsFromStrengths(
     formula === SHORT_HANDED_FORMULA
       ? strength.map(
@@ -691,7 +819,9 @@ export function replay(
   legacyK = kFactor,
 ): ReplayResult {
   const elos = new Map<string, number>()
-  for (const player of roster) elos.set(player.id, clampElo(player.baseElo))
+  // A match elsewhere in the group must not move a benched, unrated player.
+  for (const player of roster)
+    elos.set(player.id, player.baseElo === 0 ? 0 : clampElo(player.baseElo))
   const outcomes = new Map<string, RatingOutcome>()
   const matchesPlayed = new Map<string, number>()
   const ordered = [...events].sort(
@@ -700,7 +830,7 @@ export function replay(
 
   for (const event of ordered) {
     if (event.kind === 'adjust') {
-      const before = elos.get(event.payload.playerId) ?? clampElo(event.payload.elo)
+      const before = clampElo(elos.get(event.payload.playerId) ?? event.payload.elo)
       const after = clampElo(event.payload.elo)
       elos.set(event.payload.playerId, after)
       outcomes.set(event.id, {

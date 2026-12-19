@@ -3,13 +3,12 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
   DEFAULT_K_FACTOR,
-  STRENGTH_FORMULA,
+  CONSERVED_FORMULA,
   MAX_DAMAGE,
   MAX_EVENTS,
   MAX_MATCH_PLAYERS,
   MAX_MATCH_TEAMS,
   PROVISIONAL_MATCHES,
-  clampElo,
   eventFormula,
   isKFactor,
   priorMatchCounts,
@@ -905,7 +904,7 @@ export async function compactLog(
   const oldest = `(SELECT id FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC LIMIT ${cut})`
   const statements: Statement[] = []
   for (const player of players.results) {
-    const anchor = clampElo(elos.get(player.id) ?? player.base_elo)
+    const anchor = elos.get(player.id) ?? player.base_elo
     if (anchor === player.base_elo) continue
     statements.push(
       db
@@ -3192,7 +3191,7 @@ export function createApp(
     await pinLegacyK(db, groupId, kFactor)
     const payload: MatchInput = {
       ...input,
-      formula: STRENGTH_FORMULA,
+      formula: CONSERVED_FORMULA,
       k: kFactor,
     }
     await db
@@ -3246,7 +3245,7 @@ export function createApp(
       )
       if (!(await trackedIdsExist(db, groupId, tracked, true)))
         return c.json({ error: "Those players are no longer on this group's roster." }, 400)
-      let marker: { formula?: 2 | 3 | 4 | 5 | 6; k?: number } = {}
+      let marker: Pick<MatchInput, 'formula' | 'k'> = {}
       try {
         const existing = JSON.parse(row.payload) as MatchInput
         const version = eventFormula(existing)
