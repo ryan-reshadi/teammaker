@@ -848,7 +848,8 @@ function matchSitOutCounts(events, players) {
     if (event.kind !== "match")
       continue;
     const played = new Set;
-    for (const team of event.teams)
+    const teams = "payload" in event ? event.payload.teams : event.teams;
+    for (const team of teams)
       for (const player of team.players)
         if (player.tracked && player.id)
           played.add(player.id);
@@ -2930,17 +2931,18 @@ async function makeRoom(db, groupId) {
   const { removed } = await compactLog(db, groupId);
   return removed > 0;
 }
-async function matchViews(db, groupId) {
-  const events = await loadEvents(db, groupId);
-  const rows = await db.prepare("SELECT event_id, slot, player_id, name, elo_before, elo_after, delta FROM rating_results WHERE group_id = ?").bind(groupId).all();
+async function matchViews(db, groupId, page) {
+  const events = page?.visible ?? await loadEvents(db, groupId);
+  if (!events.length)
+    return [];
+  const rows = await db.prepare(`SELECT event_id, slot, player_id, name, elo_before, elo_after, delta
+       FROM rating_results WHERE group_id = ? AND event_id IN (
+         SELECT id FROM rating_events WHERE group_id = ? AND position BETWEEN ? AND ?
+       )`).bind(groupId, groupId, events[0].position, events[events.length - 1].position).all();
   const results = new Map(rows.results.map((row) => [`${row.event_id}|${row.slot}`, row]));
-  const kFactor = await getKFactor(db, groupId);
-  const legacyK = await getLegacyK(db, groupId, kFactor);
-  const priorMatches = new Map;
-  const rated = new Map;
-  for (const event of events) {
-    if (event.kind !== "match")
-      continue;
+  const legacyK = page && events.some((event) => event.kind === "match" && (eventFormula(event.payload) === 1 || !isKFactor(event.payload.k))) ? await getLegacyK(db, groupId, page.kFactor) : DEFAULT_K_FACTOR;
+  const priors = page && events.some((event) => event.kind === "match" && usesProvisionalK(eventFormula(event.payload))) ? priorMatchCounts(page.log) : undefined;
+  const breakdown = (event) => {
     const ratings = new Map;
     event.payload.teams.forEach((team, teamIndex) => team.players.forEach((player, slot) => {
       if (!player.tracked)
@@ -2951,21 +2953,11 @@ async function matchViews(db, groupId) {
     }));
     const formula = eventFormula(event.payload);
     const eventK = formula !== 1 && isKFactor(event.payload.k) ? event.payload.k : legacyK;
-    const { result } = rateMatch(event.payload, ratings, eventK, {
+    return rateMatch(event.payload, ratings, eventK, {
       formula,
-      priorMatches
-    });
-    rated.set(event.id, result);
-    if (result.teams.length === 0)
-      continue;
-    const seen = new Set;
-    for (const team of event.payload.teams)
-      for (const player of team.players)
-        if (player.tracked)
-          seen.add(player.id);
-    for (const id of seen)
-      priorMatches.set(id, (priorMatches.get(id) ?? 0) + 1);
-  }
+      priorMatches: priors?.get(event.id)
+    }).result;
+  };
   return events.map((event) => {
     if (event.kind === "adjust") {
       const row = results.get(`${event.id}|0`);
@@ -2983,6 +2975,7 @@ async function matchViews(db, groupId) {
         delta: row?.delta ?? 0
       };
     }
+    const rated = page ? breakdown(event) : undefined;
     const teams = event.payload.teams.map((team, teamIndex) => ({
       players: team.players.map((player, slot) => {
         const row = results.get(`${event.id}|${teamIndex}:${slot}`);
@@ -2995,7 +2988,7 @@ async function matchViews(db, groupId) {
           eloBefore: row?.elo_before ?? 0,
           eloAfter: row?.elo_after ?? 0,
           delta: row?.delta ?? 0,
-          breakdown: rated.get(event.id)?.teams[teamIndex]?.players[slot]?.breakdown
+          breakdown: rated?.teams[teamIndex]?.players[slot]?.breakdown
         };
       })
     }));
@@ -4218,17 +4211,20 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const limit = Number.isInteger(limitRaw) ? Math.min(1000, Math.max(1, limitRaw)) : 100;
     const beforeRaw = c.req.query("before");
     const before = beforeRaw === undefined ? null : Number(beforeRaw);
-    const views = await matchViews(db, groupId);
-    const older = before !== null && Number.isInteger(before) ? views.filter((event) => event.position < before) : views;
+    const log = await loadEvents(db, groupId);
+    const older = before !== null && Number.isInteger(before) ? log.filter((event) => event.position < before) : log;
+    const visible = older.slice(-limit);
+    const kFactor = await getKFactor(db, groupId);
+    const events = await matchViews(db, groupId, { log, visible, kFactor });
     const players = await loadPlayers(db, groupId, [], false);
     return c.json({
-      kFactor: await getKFactor(db, groupId),
+      kFactor,
       squashed: squash ? { removed: squash.removed, at: squash.squashed_at } : null,
-      events: older.slice(Math.max(0, older.length - limit)),
-      total: views.length,
+      events,
+      total: log.length,
       bench: {
-        counts: matchSitOutCounts(views, players),
-        matchCount: views.filter((event) => event.kind === "match").length
+        counts: matchSitOutCounts(log, players),
+        matchCount: log.filter((event) => event.kind === "match").length
       }
     });
   });

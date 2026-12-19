@@ -1813,15 +1813,22 @@ test(
   'the log is paged, and its total and bench still cover everything kept',
   async () => {
     const user = 'paged-log'
-    const { players } = await seedLog(user, 250)
+    // The first visible event uses v2 and must count all 150 earlier
+    // appearances, even though none of those breakdowns is requested.
+    const { players } = await seedLog(user, 250, 150)
     type Page = {
-      events: { id: string; position: number }[]
+      events: {
+        id: string
+        position: number
+        teams: { players: { breakdown: { k: number } }[] }[]
+      }[]
       total: number
       bench: { counts: Record<string, number>; matchCount: number }
     }
     const newest = (await (await call('/api/matches', user)).json()) as Page
     expect(newest.events).toHaveLength(100)
     expect(newest.events[0]!.position).toBe(150)
+    expect(newest.events[0]!.teams[0]!.players[0]!.breakdown.k).toBe(32)
     expect(newest.total).toBe(250)
     // Everyone on the seeded roster played every match, so nobody sat out — and
     // that answer comes from the whole log, not from this page.
@@ -1836,6 +1843,11 @@ test(
     const oldest = (await (await call('/api/matches?before=50', user)).json()) as Page
     expect(oldest.events).toHaveLength(50)
     expect(oldest.events[0]!.position).toBe(0)
+
+    const empty = (await (await call('/api/matches?before=0', user)).json()) as Page
+    expect(empty.events).toEqual([])
+    expect(empty.total).toBe(250)
+    expect(empty.bench).toEqual(newest.bench)
 
     // A player's panel does not depend on which page the list happens to hold.
     const ada = players[0]!

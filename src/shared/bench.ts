@@ -1,4 +1,4 @@
-import type { RatingEventView } from './elo'
+import type { RatingEvent, RatingEventView } from './elo'
 import type { Player, Round } from './types'
 
 export type BenchCounts = {
@@ -14,14 +14,15 @@ export type BenchCounts = {
  * archived, so they stop appearing here while their history stays in the log.
  */
 export function matchSitOutCounts(
-  events: RatingEventView[],
+  events: readonly (RatingEvent | RatingEventView)[],
   players: Player[],
 ): Record<string, number> {
   const counts: Record<string, number> = {}
   for (const event of events) {
     if (event.kind !== 'match') continue
     const played = new Set<string>()
-    for (const team of event.teams)
+    const teams = 'payload' in event ? event.payload.teams : event.teams
+    for (const team of teams)
       for (const player of team.players)
         if (player.tracked && player.id) played.add(player.id)
     for (const player of players) {

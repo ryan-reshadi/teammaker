@@ -416,6 +416,10 @@ cannot reach its ceiling shows the gap instead of hiding it.
   history is gone. The cut moves past an older-formula match only when replaying
   it from the new window start would change its K, and a full log with no safe
   cut refuses the write instead.
+- **Reading the log.** Only the requested page loads result rows and
+  reconstructs Elo breakdowns. Bench counts and historical provisional K
+  still account for earlier appearances. Profiles and player histories read
+  the stored outcomes without recalculating the matches.
 - **Deleting players.** Removing a player archives them (`players.deleted_at`)
   rather than erasing the row, so every replay seeds them as before and nobody
   else's elo moves.
