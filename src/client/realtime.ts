@@ -46,15 +46,26 @@ const send = (socket: WebSocket | null, message: object): boolean => {
   }
 }
 
-const named = (value: unknown): string[] => {
-  const list = Array.isArray(value) ? value : []
-  return list.flatMap((entry) => {
-    if (!entry || typeof entry !== 'object') return []
-    const data = (entry as { data?: unknown }).data
-    if (!data || typeof data !== 'object') return []
-    const name = (data as { name?: unknown }).name
-    return typeof name === 'string' && name ? [name.slice(0, 80)] : []
-  })
+/**
+ * Turn one wire member into a presence entry. A member without a usable name
+ * has no presence to show, so the caller removes it instead of listing it.
+ */
+const parseMember = (value: unknown): PresenceMember | null => {
+  if (!value || typeof value !== 'object') return null
+  const member = value as { connectionId?: unknown; data?: unknown }
+  if (typeof member.connectionId !== 'string' || !member.connectionId)
+    return null
+  const data = member.data
+  if (!data || typeof data !== 'object') return null
+  const name = (data as { name?: unknown }).name
+  if (typeof name !== 'string' || !name) return null
+  return { connectionId: member.connectionId, name: name.slice(0, 80) }
+}
+
+const connectionIdOf = (value: unknown): string | null => {
+  if (!value || typeof value !== 'object') return null
+  const id = (value as { connectionId?: unknown }).connectionId
+  return typeof id === 'string' && id ? id : null
 }
 
 /**
@@ -75,10 +86,17 @@ export function connectRealtime({
   let timer: ReturnType<typeof setTimeout> | undefined
   let renewal: ReturnType<typeof setTimeout> | undefined
   let pending: AbortController | undefined
+  // One entry per connection, keyed by connectionId, as the hub sends it.
+  const members = new Map<string, PresenceMember>()
+  const emitPresence = () => onPresence([...members.values()])
 
   const retire = (connection: WebSocket | null) => {
     clearTimeout(renewal)
     renewal = undefined
+    if (members.size > 0) {
+      members.clear()
+      onPresence([])
+    }
     if (!connection) return
     connection.onmessage = connection.onclose = connection.onerror = null
     if (socket === connection) socket = null
@@ -142,6 +160,7 @@ export function connectRealtime({
         }
         if (message.type === 'ready') {
           retry = 0
+          members.clear()
           const expires = Number(message.expiresInMs)
           const expiresInMs = Number.isFinite(expires)
             ? Math.max(1_000, Math.min(300_000, expires))
@@ -156,34 +175,23 @@ export function connectRealtime({
           onStatus('connected')
           if (name) send(connection, { type: 'presence', data: { name } })
         }
-        if (message.type === 'presence') onPresence(
-          Array.isArray(message.members)
-            ? message.members.flatMap((entry) => {
-                if (!entry || typeof entry !== 'object') return []
-                const member = entry as {
-                  connectionId?: unknown
-                  data?: unknown
-                }
-                const presence = member.data as { name?: unknown } | null
-                if (typeof member.connectionId !== 'string') return []
-                if (!presence || typeof presence.name !== 'string' || !presence.name)
-                  return []
-                return [
-                  {
-                    connectionId: member.connectionId,
-                    name: presence.name.slice(0, 80),
-                  },
-                ]
-              })
-            : [],
-        )
+        if (message.type === 'presence') {
+          members.clear()
+          const list = Array.isArray(message.members) ? message.members : []
+          for (const entry of list) {
+            const member = parseMember(entry)
+            if (member) members.set(member.connectionId, member)
+          }
+          emitPresence()
+        }
         if (message.type === 'presence_update') {
-          onPresence(
-            message.member ? named([message.member]).map((label, index) => ({
-              connectionId: String(index),
-              name: label,
-            })) : [],
-          )
+          const id = connectionIdOf(message.member)
+          if (id) {
+            const member = parseMember(message.member)
+            if (member) members.set(id, member)
+            else members.delete(id)
+            emitPresence()
+          }
         }
         if (message.type === 'broadcast' && message.event === 'group-rev') {
           const data = message.data as { rev?: unknown } | null
