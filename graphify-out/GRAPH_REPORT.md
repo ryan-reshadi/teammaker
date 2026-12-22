@@ -1,17 +1,17 @@
-# Graph Report - teammaker  (2026-12-19)
+# Graph Report - teammaker  (2026-12-22)
 
 ## Corpus Check
-- 171 files · ~259,325 words
+- 172 files · ~261,494 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 5, .jsonc 3, .tar 2)
 
 ## Summary
-- 2533 nodes · 5434 edges · 154 communities (136 shown, 18 thin omitted)
+- 2543 nodes · 5451 edges · 137 communities (124 shown, 13 thin omitted)
 - Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 207 edges (avg confidence: 0.88)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `014954de`
+- Built from commit: `f788927f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -23,13 +23,13 @@
 - app.ts
 - live-sync-browser.test.tsx
 - Matches.tsx
-- elo.ts
+- elo.test.ts
 - layout.ts
-- rosterView.ts
-- pipeline.py
-- session.ts
-- App.tsx
 - Roster.tsx
+- pipeline.py
+- google.ts
+- App.tsx
+- elo.ts
 - pipeline.ts
 - test_pipeline.py
 - compilerOptions
@@ -38,9 +38,9 @@
 - profile.ts
 - connections-browser.test.tsx
 - TextLine
-- createApp
+- compare-elo.ts
 - app.test.ts
-- store.ts
+- skillFromElo
 - rivals-browser.test.tsx
 - ocr.mjs
 - db.ts
@@ -49,20 +49,20 @@
 - image.ts
 - types.ts
 - roles.ts
-- balance.ts
+- solve
 - rateMatch
 - .fetch
 - rivals-layout.test.ts
 - reader.ts
-- RivalsImport.tsx
+- Guest rating changes are discarded
 - test_pipeline.py
 - package.json
 - localState.ts
-- Improvements — Teammaker — 2026-11-27
+- miniflare
 - Bound the match-log payload
 - balance.ts
 - normalizeBaseline
-- guard.ts
+- solver_bench.ts
 - scripts
 - refine_rows
 - ref_bun_test
@@ -72,19 +72,17 @@
 - _confirm_score
 - Handler
 - decode
-- google.ts
+- ref_bun_test
 - Props
 - profile.test.ts
-- libsql.test.ts
+- solver_truth.ts
 - compactLog
 - vercel.json
-- groups.ts
-- LibsqlClient
+- settleExchange
 - LibsqlStatement
 - profile.ts
-- Statement
+- migrate-elo.ts
 - Props
-- serve-node.ts
 - scenery_above_table
 - visibility-browser.test.tsx
 - character
@@ -92,12 +90,8 @@
 - remoteStore
 - vite.config.ts
 - animations
-- customTeams-browser.test.tsx
-- A failed live reload is reported as an update and never retried
 - identity.ts
 - Build
-- auth.test.ts
-- build
 - A squash can delete almost the whole match log
 - Build.tsx
 - customTeams.ts
@@ -111,20 +105,18 @@
 - Profile.tsx
 - TagsDialog
 - Repository guidance
-- roster-controls-browser.test.tsx
+- Matches.tsx
 - visibility.test.ts
 - ServerTests
 - Guest mode never loads the workspace
 - normalizeBaseline
 - sharing-browser.test.tsx
 - environment
-- worker/auth.ts
-- Roster.tsx
+- auth.test.ts
 - Props
 - Props
 - ui
 - MyGroups.tsx
-- rivals.test.ts
 - items
 - generate-image.ts
 - Props
@@ -134,7 +126,7 @@
 - pack-spritesheet.ts
 - appOrigin
 - variables
-- Env
+- bookmarks.test.ts
 - groups.test.ts
 - realtime.test.ts
 - An elo edit announces a revision before the adjustment exists
@@ -147,7 +139,6 @@
 - bench.test.ts
 - exampleStyleGuide
 - _confirm_score
-- react
 - namingConventions
 - package.json
 - server.js
@@ -156,18 +147,10 @@
 - connectRealtime
 - run
 - walk
-- serve-node.ts
+- preview-replay.ts
 - worker/realtime.ts
-- pairRules.ts
-- DomNode
-- rosterView.test.ts
 - Improvements — Teammaker — 2026-11-29
-- FullRoster
-- Executor
-- RolePicker.tsx
 - Select
-- Props
-- Clickable
 
 ## God Nodes (most connected - your core abstractions)
 1. `createApp()` - 98 edges
@@ -175,8 +158,8 @@
 3. `createApp()` - 53 edges
 4. `Roster()` - 33 edges
 5. `solve()` - 28 edges
-6. `registerGoogleRoutes()` - 27 edges
-7. `RivalsImport()` - 27 edges
+6. `RivalsImport()` - 27 edges
+7. `registerGoogleRoutes()` - 27 edges
 8. `Player` - 26 edges
 9. `Database` - 24 edges
 10. `skillFromElo()` - 24 edges
@@ -196,15 +179,15 @@
 ## Import Cycles
 - None detected.
 
-## Communities (154 total, 18 thin omitted)
+## Communities (137 total, 13 thin omitted)
 
 ### Community 0 - "index.js"
 Cohesion: 0.11
 Nodes (33): applyPlayerRequest(), call(), countEvents(), countOwnedGroups(), createApp(), createGroup(), ensureGroupForUser(), filePlayerRequest() (+25 more)
 
 ### Community 1 - "problem"
-Cohesion: 0.18
-Nodes (22): api(), GroupSettingsDialog(), remove(), save(), JoinGroupDialog(), submitClaim(), submitCreate(), JoinPanel() (+14 more)
+Cohesion: 0.19
+Nodes (21): api(), GroupSettingsDialog(), remove(), save(), JoinGroupDialog(), submitClaim(), submitCreate(), JoinPanel() (+13 more)
 
 ### Community 2 - "captures.py"
 Cohesion: 0.08
@@ -215,124 +198,124 @@ Cohesion: 0.23
 Nodes (11): baseName(), Capture, Counts, lines, log(), NAMES, record(), run() (+3 more)
 
 ### Community 4 - "app.ts"
-Cohesion: 0.07
-Nodes (44): AdjustInput, MatchPlayerInput, MatchTeamInput, MAX_EVENTS, ReplayResult, viewsFromOutcomes(), normalizeTags(), cleanText() (+36 more)
+Cohesion: 0.05
+Nodes (101): matchSitOutCounts(), priorMatchCounts(), usesProvisionalK(), foldProfile(), viewsFromOutcomes(), normalizeTags(), ROLE_IDS, cleanText() (+93 more)
 
 ### Community 5 - "live-sync-browser.test.tsx"
 Cohesion: 0.11
 Nodes (19): api(), asUser(), bodyText(), DomNode, env, Field, mount(), Mounted (+11 more)
 
 ### Community 6 - "Matches.tsx"
-Cohesion: 0.09
-Nodes (25): cloneTeams(), emptyTeams(), formatWhen(), Matches(), addRandom(), addTracked(), remove(), reset() (+17 more)
+Cohesion: 0.14
+Nodes (13): cloneTeams(), emptyTeams(), formatWhen(), Matches(), addRandom(), addTracked(), remove(), reset() (+5 more)
 
-### Community 7 - "elo.ts"
-Cohesion: 0.06
-Nodes (59): compare(), equal, formulas, mean(), occasionalGames, schedule(), varied, convert() (+51 more)
+### Community 7 - "elo.test.ts"
+Cohesion: 0.15
+Nodes (15): ELO_MAX, ELO_MIN, estimateRandomElo(), FLAT_K_FORMULA, isPlacement(), knownAverage(), median(), PLACEMENT_FORMULA (+7 more)
 
 ### Community 8 - "layout.ts"
-Cohesion: 0.09
-Nodes (37): analyze(), bandBox(), bands(), centreY(), classify(), cluster(), clusterCentre(), colorRuns() (+29 more)
+Cohesion: 0.08
+Nodes (38): analyze(), bandBox(), bands(), centreY(), classify(), clusterCentre(), colorRuns(), ColourRun (+30 more)
 
-### Community 9 - "rosterView.ts"
-Cohesion: 0.20
-Nodes (17): chooseSort(), DEFAULT_VIEW, FIELD_LABELS, filterPlayers(), readAll(), readRosterView(), ROSTER_FIELDS, RosterDensity (+9 more)
+### Community 9 - "Roster.tsx"
+Cohesion: 0.06
+Nodes (44): FullRoster(), dropOn(), moveBy(), moveOnto(), parseNames(), Roster(), addBulk(), chooseSort() (+36 more)
 
 ### Community 10 - "pipeline.py"
-Cohesion: 0.09
-Nodes (16): crop(), damage_column(), ScoreRead, analyze_image(), _centre_y(), _issue(), _offset(), _read_score() (+8 more)
+Cohesion: 0.10
+Nodes (15): crop(), damage_column(), ScoreRead, analyze_image(), _centre_y(), _issue(), _offset(), _read_score() (+7 more)
 
-### Community 11 - "session.ts"
-Cohesion: 0.12
-Nodes (26): AccountsClaims, accountsCookie(), base64url(), CookieOptions, decoder, encoder, fromBase64url(), hmacKey() (+18 more)
+### Community 11 - "google.ts"
+Cohesion: 0.07
+Nodes (56): GoogleCredentials, defaultGoogleDeps, ExchangeInput, freebuffSignOut(), GoogleDeps, Handshake, handshakeCookie(), JWKS (+48 more)
 
 ### Community 12 - "App.tsx"
-Cohesion: 0.07
-Nodes (35): api(), App(), addTag(), createGroupAction(), deleteGroupAction(), deleteTag(), finishJoin(), renameTag() (+27 more)
+Cohesion: 0.06
+Nodes (46): Approach, Evidence, api(), App(), addTag(), createGroupAction(), deleteGroupAction(), deleteTag() (+38 more)
 
-### Community 13 - "Roster.tsx"
-Cohesion: 0.12
-Nodes (11): ChevronsIcon(), GridIcon(), PersonIcon(), parseNames(), Roster(), addBulk(), commitDetails(), editorKeyDown() (+3 more)
+### Community 13 - "elo.ts"
+Cohesion: 0.10
+Nodes (20): AdjustEventView, AdjustInput, AdjustOutcome, ELO_PER_SKILL, EloRosterPlayer, MatchBreakdown, MatchOutcome, MatchPlayerInput (+12 more)
 
 ### Community 14 - "pipeline.ts"
-Cohesion: 0.13
-Nodes (25): cropBitmap(), upscaleBitmap(), Row, sameScoreBox(), scoreRegions(), TeamColor, toHsv(), analyzeImage() (+17 more)
+Cohesion: 0.15
+Nodes (23): cropBitmap(), upscaleBitmap(), damageColumn(), masks(), toHsv(), analyzeImage(), centreY(), confirmScore() (+15 more)
 
 ### Community 15 - "test_pipeline.py"
-Cohesion: 0.11
-Nodes (7): FakeReader, DocumentTests, ExtractionTests, MultiPlayerTests, row_by_name(), run(), ScoreTests
+Cohesion: 0.07
+Nodes (14): read_score_number(), scan_image(), TextLine, build(), FakeReader, _font(), _frac(), DocumentTests (+6 more)
 
 ### Community 16 - "compilerOptions"
 Cohesion: 0.08
 Nodes (21): compilerOptions, types, extends, include, compilerOptions, jsx, lib, module (+13 more)
 
 ### Community 17 - "layout.py"
-Cohesion: 0.11
-Nodes (19): analyze(), _band_box(), _bands(), _classify(), _cluster(), _color_runs(), _column_spans(), Layout (+11 more)
+Cohesion: 0.10
+Nodes (21): analyze(), _band_box(), _bands(), _classify(), _clean_number(), _cluster(), _color_runs(), _column_spans() (+13 more)
 
 ### Community 18 - "package.json"
-Cohesion: 0.12
-Nodes (16): dependencies, @freebuff/auth@0.1.0, hono@^4.13.0, @hono/node-server@^2.1.11, @libsql/client@^0.18.0, onnxruntime-web@^1.31.1, @paddleocr/paddleocr-js@^0.4.2, react@^19.2.0 (+8 more)
+Cohesion: 0.13
+Nodes (15): dependencies, @freebuff/auth@0.1.0, hono@^4.13.0, @hono/node-server@^2.1.11, @libsql/client@^0.18.0, onnxruntime-web@^1.31.1, @paddleocr/paddleocr-js@^0.4.2, react@^19.2.0 (+7 more)
 
 ### Community 19 - "profile.ts"
 Cohesion: 0.17
 Nodes (4): api(), row(), api(), row()
 
 ### Community 20 - "connections-browser.test.tsx"
-Cohesion: 0.08
-Nodes (36): Changes, api(), apiJoin(), approveRequest(), asUser(), bodyText(), ButtonLike, calls (+28 more)
+Cohesion: 0.06
+Nodes (42): A failed live reload is reported as an update and never retried, Changes, Desired behaviour, Out of scope, Problem, Risks and rollback, Verification, api() (+34 more)
 
 ### Community 21 - "TextLine"
 Cohesion: 0.09
 Nodes (9): _bbox(), _clamp(), EngineUnavailable, _from_ocr(), _from_predict(), PaddleTextReader, TextReader, create_server() (+1 more)
 
-### Community 22 - "createApp"
-Cohesion: 0.12
-Nodes (37): skillFromElo(), foldProfile(), applyPlayerRequest(), createApp(), resolveGuest(), filePlayerRequest(), findEvent(), getKFactor() (+29 more)
+### Community 22 - "compare-elo.ts"
+Cohesion: 0.22
+Nodes (9): compare(), equal, formulas, mean(), occasionalGames, schedule(), varied, CONSERVED_FORMULA (+1 more)
 
 ### Community 23 - "app.test.ts"
 Cohesion: 0.10
-Nodes (24): FLAT_K_FORMULA, MatchRoster, RATING_FORMULA, app, Breakdown, call(), DATA_ROUTES, groupFor() (+16 more)
+Nodes (23): MatchRoster, RATING_FORMULA, app, Breakdown, call(), DATA_ROUTES, groupFor(), groupIds (+15 more)
 
-### Community 24 - "store.ts"
-Cohesion: 0.10
-Nodes (29): Changes, Approach, Changes, Desired behaviour, Evidence, Guest rating changes are discarded, Out of scope, Problem (+21 more)
+### Community 24 - "skillFromElo"
+Cohesion: 0.21
+Nodes (12): Approach, Considered and rejected, localKey(), localStore(), readLocal(), withElo(), writeLocal(), clampElo() (+4 more)
 
 ### Community 25 - "rivals-browser.test.tsx"
 Cohesion: 0.14
 Nodes (18): button(), cleanScan, click(), env, issueScan, OcrMode, openImport(), pasteScreenshot() (+10 more)
 
 ### Community 26 - "ocr.mjs"
-Cohesion: 0.15
-Nodes (8): child, OCR, probe, python, ROOT, TARGETS, VENV, clean()
+Cohesion: 0.20
+Nodes (7): child, OCR, probe, python, ROOT, TARGETS, VENV
 
 ### Community 27 - "db.ts"
-Cohesion: 0.17
-Nodes (16): asString(), backfill, backfillIdentities(), bootstrap(), Database, ensureColumns(), ensureGroupColumns(), GROUP_COLUMNS (+8 more)
+Cohesion: 0.18
+Nodes (15): asString(), backfill, backfillIdentities(), bootstrap(), ensureColumns(), ensureGroupColumns(), GROUP_COLUMNS, groupIndexes (+7 more)
 
 ### Community 28 - "rivals.ts"
-Cohesion: 0.10
-Nodes (31): buildImportInput(), draftFromScan(), draftStatuses(), ImportChoice, ImportRow, issueText(), rowCandidates(), buildRivalsMatchInput() (+23 more)
+Cohesion: 0.06
+Nodes (65): percent(), Props, RivalsImport(), acceptFile(), cancelScan(), chooseFile(), clearPreview(), reset() (+57 more)
 
 ### Community 29 - "my-groups-browser.test.tsx"
-Cohesion: 0.11
-Nodes (25): api(), asUser(), bodyText(), ButtonLike, env, findBookmark(), findButton(), findTab() (+17 more)
+Cohesion: 0.08
+Nodes (27): api(), asUser(), bodyText(), ButtonLike, Clickable, DomNode, env, findBookmark() (+19 more)
 
 ### Community 30 - "image.ts"
-Cohesion: 0.16
-Nodes (15): Box, decodeScreenshot(), DEFAULT_MAX_BYTES, DEFAULT_MAX_DIMENSION, DEFAULT_MIN_DIMENSION, JPEG_MAGIC, PNG_MAGIC, ScanFailure (+7 more)
+Cohesion: 0.24
+Nodes (9): decodeScreenshot(), DEFAULT_MAX_BYTES, DEFAULT_MAX_DIMENSION, DEFAULT_MIN_DIMENSION, JPEG_MAGIC, PNG_MAGIC, ScanFailure, sniffType() (+1 more)
 
 ### Community 31 - "types.ts"
-Cohesion: 0.06
-Nodes (31): Assumptions worth checking before implementation, Decisions taken (user answers, 2026-11-30), Group visibility, gallery and user profiles — overview, Non-goals, Shared plumbing, The three levels, Desired behaviour, Problem (+23 more)
+Cohesion: 0.05
+Nodes (33): Assumptions worth checking before implementation, Decisions taken (user answers, 2026-11-30), Group visibility, gallery and user profiles — overview, Non-goals, Shared plumbing, The three levels, Changes, Desired behaviour (+25 more)
 
 ### Community 32 - "roles.ts"
 Cohesion: 0.19
 Nodes (12): byId, Role, ROLE_COUNT, RoleCoverage, roleCoverage(), roleGapScore(), roleLabel(), roleMask() (+4 more)
 
-### Community 33 - "balance.ts"
-Cohesion: 0.11
-Nodes (22): started, suite, tagged, time(), wall, bruteMinSpread(), walk(), cases (+14 more)
+### Community 33 - "solve"
+Cohesion: 0.17
+Nodes (14): byRoleFirst(), byTightness(), now(), solve(), bounds(), compatible(), correctSizes(), record() (+6 more)
 
 ### Community 34 - "rateMatch"
 Cohesion: 0.20
@@ -343,48 +326,48 @@ Cohesion: 0.19
 Nodes (13): bucket(), digest(), encoder, fetch(), FreebuffRealtime, input(), json(), origin() (+5 more)
 
 ### Community 36 - "rivals-layout.test.ts"
-Cohesion: 0.13
-Nodes (12): cleanNumber(), DamageColumn, damageColumn(), digits(), handleTail(), Hsv, join(), parseRow() (+4 more)
+Cohesion: 0.12
+Nodes (13): cleanNumber(), cluster(), DamageColumn, digits(), handleTail(), Hsv, join(), parseRow() (+5 more)
 
 ### Community 37 - "reader.ts"
-Cohesion: 0.18
-Nodes (11): Bitmap, toImageData(), TextLine, TextReader, bbox(), BrowserTextReader, clamp(), DEFAULT_MODELS (+3 more)
+Cohesion: 0.13
+Nodes (18): Bitmap, Box, toImageData(), cancelError(), checkAborted(), ScanOptions, scanScreenshot(), TextLine (+10 more)
 
-### Community 38 - "RivalsImport.tsx"
-Cohesion: 0.12
-Nodes (21): percent(), RivalsImport(), acceptFile(), cancelScan(), chooseFile(), clearPreview(), reset(), runScan() (+13 more)
+### Community 38 - "Guest rating changes are discarded"
+Cohesion: 0.20
+Nodes (9): Changes, Desired behaviour, Evidence, Guest rating changes are discarded, Out of scope, Problem, Risks and rollback, Verification (+1 more)
 
 ### Community 39 - "test_pipeline.py"
-Cohesion: 0.13
-Nodes (14): _clean_number(), DamageColumn, _digits(), _join(), parse_row(), read_score_number(), RowText, TextLine (+6 more)
+Cohesion: 0.18
+Nodes (9): DamageColumn, _join(), parse_row(), RowText, Reading a failure, Real RIVALS captures, Running it, The sidecar (+1 more)
 
 ### Community 40 - "package.json"
-Cohesion: 0.14
-Nodes (14): devDependencies, miniflare@5.20261110.0-beta, @types/bun@^1.3.0, @types/react@^19.2.0, @types/react-dom@^19.2.0, typescript@^5.9.0, vite@^8.3.0, @vitejs/plugin-react@^6.1.0 (+6 more)
+Cohesion: 0.15
+Nodes (13): devDependencies, @cloudflare/workers-types@^5.20261019.0, @types/bun@^1.3.0, @types/react-dom@^19.2.0, typescript@^5.9.0, vite@^8.3.0, @vitejs/plugin-react@^6.1.0, wrangler@^4.151.0 (+5 more)
 
 ### Community 41 - "localState.ts"
-Cohesion: 0.25
-Nodes (18): Approach, importLegacyRounds(), legacyTag(), read(), readCollapsed(), readGuestTags(), readLocalRounds(), readSitOuts() (+10 more)
+Cohesion: 0.23
+Nodes (19): Approach, importLegacyRounds(), legacyTag(), read(), readAddFormFolded(), readCollapsed(), readGuestTags(), readLocalRounds() (+11 more)
 
-### Community 42 - "Improvements — Teammaker — 2026-11-27"
-Cohesion: 0.20
-Nodes (10): Backlog, Checks run, Considered and rejected, Findings, Improvements — Teammaker — 2026-11-27, Limits of this pass, Plans written, What this project is (+2 more)
+### Community 42 - "miniflare"
+Cohesion: 0.28
+Nodes (8): miniflare@5.20261110.0-beta, miniflare, app, call(), Card, createGroup(), gallery(), runtime
 
 ### Community 43 - "Bound the match-log payload"
-Cohesion: 0.17
-Nodes (12): Approach, Bound the match-log payload, Desired behaviour, Evidence, Open questions, Out of scope, Phase 1 — stop refetching the whole log for one adjustment, Phase 2 — window the detail and move the aggregate to the server (+4 more)
+Cohesion: 0.18
+Nodes (11): Approach, Bound the match-log payload, Desired behaviour, Evidence, Open questions, Out of scope, Phase 1 — stop refetching the whole log for one adjustment, Phase 2 — window the detail and move the aggregate to the server (+3 more)
 
 ### Community 44 - "balance.ts"
-Cohesion: 0.09
-Nodes (28): scope, WorkerRequest, WorkerResponse, pending, WorkerRequest, WorkerResponse, indexPairRules(), SolverOptions (+20 more)
+Cohesion: 0.16
+Nodes (17): indexPairRules(), SolverPlayer, byScore(), Candidate, movedPlayers(), now(), optimize(), canBench() (+9 more)
 
 ### Community 45 - "normalizeBaseline"
 Cohesion: 0.12
 Nodes (16): API, Current limits, Data model, Deploying to Vercel, Guarantees and limits, Guest mode vs shared, How optimizing works, How the balancing works (+8 more)
 
-### Community 46 - "guard.ts"
-Cohesion: 0.26
-Nodes (12): hono, appOrigin(), ensureSchema(), GroupAccess, roleFor(), AppContext, Authenticate, groupGuard() (+4 more)
+### Community 46 - "solver_bench.ts"
+Cohesion: 0.29
+Nodes (5): started, suite, tagged, time(), wall
 
 ### Community 47 - "scripts"
 Cohesion: 0.15
@@ -399,8 +382,8 @@ Cohesion: 0.33
 Nodes (8): app, base(), call(), createGroup(), joinWithPlayer(), represented(), Row, runtime
 
 ### Community 50 - "types.ts"
-Cohesion: 0.10
-Nodes (30): AccountMenu(), nameOf(), VISIBILITY_CHOICES, visibilityLabel(), MePage(), visibilityLabel(), Claim, ClaimPayload (+22 more)
+Cohesion: 0.11
+Nodes (26): Approach, AccountMenu(), nameOf(), NewGroupDialog(), submit(), VISIBILITY_CHOICES, MePage(), visibilityLabel() (+18 more)
 
 ### Community 51 - "presentation.test.ts"
 Cohesion: 0.29
@@ -418,17 +401,17 @@ Nodes (14): CPU speed, Docker, `GET /health`, Injecting a reader, Interface, Lim
 Cohesion: 0.16
 Nodes (4): decode(), ImageError, sniff_type(), FailureTests
 
-### Community 56 - "google.ts"
-Cohesion: 0.15
-Nodes (20): defaultGoogleDeps, ExchangeInput, freebuffSignOut(), GoogleDeps, Handshake, handshakeCookie(), JWKS, redirectUri() (+12 more)
+### Community 56 - "ref_bun_test"
+Cohesion: 0.33
+Nodes (3): claimOwnRevision(), app, runtime
 
 ### Community 58 - "profile.test.ts"
 Cohesion: 0.18
 Nodes (8): MatchPlayerResult, deriveProfile(), percent(), rank(), match(), profileOf(), Seat, seat()
 
-### Community 59 - "libsql.test.ts"
-Cohesion: 0.22
-Nodes (6): app, call(), DATA_ROUTES, groupByEnv, groupFor(), groupPath()
+### Community 59 - "solver_truth.ts"
+Cohesion: 0.40
+Nodes (5): bruteMinSpread(), walk(), cases, Player, teamSizes()
 
 ### Community 60 - "compactLog"
 Cohesion: 0.27
@@ -438,10 +421,6 @@ Nodes (12): compactLog(), eventFormula(), getKFactor(), getLegacyK(), loadEmailM
 Cohesion: 0.20
 Nodes (9): maxDuration, buildCommand, functions, api/index.js, headers, installCommand, outputDirectory, rewrites (+1 more)
 
-### Community 62 - "groups.ts"
-Cohesion: 0.09
-Nodes (28): Approach, Changes, ROLE_IDS, GroupDetail, GroupRole, GroupSummary, base64url(), BookmarkRow (+20 more)
-
 ### Community 64 - "LibsqlStatement"
 Cohesion: 0.14
 Nodes (6): connectDatabase(), createLibsqlDatabase(), databaseFromExecutor(), LibsqlDatabase, LibsqlStatement, readEnv()
@@ -450,13 +429,9 @@ Nodes (6): connectDatabase(), createLibsqlDatabase(), databaseFromExecutor(), Li
 Cohesion: 0.10
 Nodes (21): RatingOutcome, accumulate(), Accumulated, copyBaseline(), emptyBaseline(), findPlayer(), PlayerProfile, PlayerProfileResponse (+13 more)
 
-### Community 66 - "Statement"
-Cohesion: 0.19
-Nodes (3): LibsqlDatabase, LibsqlStatement, Statement
-
-### Community 68 - "serve-node.ts"
-Cohesion: 0.31
-Nodes (5): bunSqliteExecutor(), createBunSqliteDatabase(), createLibsqlDatabase(), databaseFromExecutor(), Result
+### Community 66 - "migrate-elo.ts"
+Cohesion: 0.06
+Nodes (32): bunSqliteExecutor(), createBunSqliteDatabase(), convert(), Event, Group, groupsWithMatches(), migrateElo(), plan() (+24 more)
 
 ### Community 70 - "visibility-browser.test.tsx"
 Cohesion: 0.08
@@ -471,8 +446,8 @@ Cohesion: 0.20
 Nodes (10): accumulate(), deriveProfile(), emptyBaseline(), foldProfile(), foldProfileBaselines(), loadGroupDetail(), loadMemberPlayers(), loadPlayerProfile() (+2 more)
 
 ### Community 74 - "remoteStore"
-Cohesion: 0.27
-Nodes (4): json(), remoteStore(), playerList(), request()
+Cohesion: 0.13
+Nodes (14): Backlog, Checks run, Considered and rejected, Findings, Improvements — Teammaker — 2026-11-27, Limits of this pass, Plans written, What this project is (+6 more)
 
 ### Community 75 - "vite.config.ts"
 Cohesion: 0.39
@@ -482,45 +457,29 @@ Nodes (5): @cloudflare/vite-plugin@^1.64.0, @cloudflare/vite-plugin, vite, @vite
 Cohesion: 0.12
 Nodes (17): attack, death, hurt, idle, fps, frames, loop, fps (+9 more)
 
-### Community 77 - "customTeams-browser.test.tsx"
-Cohesion: 0.19
-Nodes (5): happy-dom@^21.0.4, happy-dom, RoundConfig, win, win
-
-### Community 78 - "A failed live reload is reported as an update and never retried"
-Cohesion: 0.22
-Nodes (8): A failed live reload is reported as an update and never retried, Approach, Desired behaviour, Evidence, Out of scope, Problem, Risks and rollback, Verification
-
 ### Community 79 - "identity.ts"
 Cohesion: 0.15
 Nodes (12): Anti-goals, Approaches, Constraints, Decided by the user, Goals, My calls, Non-goals, Roster layout: roomy rows and a readable rename editor (+4 more)
 
 ### Community 80 - "Build"
-Cohesion: 0.21
-Nodes (8): Build(), generate(), optimizeTeams(), toleranceHint(), ensureWorker(), optimizeInWorker(), request(), solveInWorker()
-
-### Community 82 - "auth.test.ts"
-Cohesion: 0.14
-Nodes (15): clean(), GoogleProfile, IdentityUser, linkableAccount(), NEW_ACCOUNT_PREFIX, resolveIdentity(), upsertUser(), ACCOUNTS_COOKIE (+7 more)
-
-### Community 83 - "build"
-Cohesion: 0.21
-Nodes (3): build(), _font(), _frac()
+Cohesion: 0.11
+Nodes (19): Build(), generate(), optimizeTeams(), toleranceHint(), scope, WorkerRequest, WorkerResponse, ensureWorker() (+11 more)
 
 ### Community 84 - "A squash can delete almost the whole match log"
 Cohesion: 0.20
 Nodes (10): A squash can delete almost the whole match log, Approach, Changes, Desired behaviour, Evidence, Open questions, Out of scope, Problem (+2 more)
 
 ### Community 85 - "Build.tsx"
-Cohesion: 0.17
-Nodes (12): TEAM_COLORS, teamColor(), countRoles(), TeamColumn(), DropDock(), Props, OptimizeGoals(), Props (+4 more)
+Cohesion: 0.10
+Nodes (23): TEAM_COLORS, teamColor(), countRoles(), TeamColumn(), DropDock(), Props, formatWhen(), History() (+15 more)
 
 ### Community 86 - "customTeams.ts"
 Cohesion: 0.16
-Nodes (17): assignPlayer(), BuilderMode, CustomArrangement, customArrangement(), emptyTeams(), reconcileTeams(), resizeTeams(), teamOfPlayer() (+9 more)
+Nodes (17): assignPlayer(), CustomArrangement, customArrangement(), emptyTeams(), reconcileTeams(), resizeTeams(), teamOfPlayer(), unassignPlayer() (+9 more)
 
 ### Community 87 - "client/realtime.ts"
-Cohesion: 0.15
-Nodes (11): connectRealtime(), open(), retire(), schedule(), Message, named(), Options, PresenceMember (+3 more)
+Cohesion: 0.11
+Nodes (15): connectionIdOf(), connectRealtime(), emitPresence(), open(), retire(), schedule(), Message, Options (+7 more)
 
 ### Community 88 - "Reconcile the README with the current tree"
 Cohesion: 0.22
@@ -535,8 +494,8 @@ Cohesion: 0.22
 Nodes (9): Adjustments bypass the 1000-event cap, Approach, Changes, Desired behaviour, Evidence, Out of scope, Problem, Risks and rollback (+1 more)
 
 ### Community 91 - "balance.ts"
-Cohesion: 0.12
-Nodes (16): formatWhen(), History(), Props, Arrangement, Candidate, IndexedPair, movedPlayers(), selectDiverse() (+8 more)
+Cohesion: 0.22
+Nodes (10): PairRuleSync, syncPairRules(), Candidate, IndexedPair, movedPlayers(), PairRule, selectDiverse(), SolverResponse (+2 more)
 
 ### Community 92 - "Stop recomputing every player's history"
 Cohesion: 0.22
@@ -558,37 +517,33 @@ Nodes (5): TagsDialog(), draftFor(), run(), saveAndClose(), update()
 Cohesion: 0.50
 Nodes (3): Commits, Project knowledge graph, Repository guidance
 
-### Community 97 - "roster-controls-browser.test.tsx"
-Cohesion: 0.16
-Nodes (7): chooseSort(), mountRoster(), players, setNativeValue(), tags, typeInto(), win
+### Community 97 - "Matches.tsx"
+Cohesion: 0.08
+Nodes (19): react, RematchDraft, rematchDraft(), RematchPlayer, RematchTeam, MatchEventView, SquashInfo, Player (+11 more)
 
 ### Community 98 - "visibility.test.ts"
 Cohesion: 0.27
 Nodes (9): addPlayers(), app, base(), call(), createGroup(), Detail, JoinBody, runtime (+1 more)
 
 ### Community 100 - "Guest mode never loads the workspace"
-Cohesion: 0.20
-Nodes (9): Approach, Desired behaviour, Evidence, Guest mode never loads the workspace, Open questions, Out of scope, Problem, Risks and rollback (+1 more)
+Cohesion: 0.15
+Nodes (12): Approach, Changes, Desired behaviour, Evidence, Guest mode never loads the workspace, Open questions, Out of scope, Problem (+4 more)
 
 ### Community 101 - "normalizeBaseline"
 Cohesion: 0.39
 Nodes (8): normalizeBaseline(), count(), finite(), normalizeBaseline(), readMark(), readRival(), readTallies(), readTeammate()
 
 ### Community 102 - "sharing-browser.test.tsx"
-Cohesion: 0.17
-Nodes (9): RivalsScan, currentUser, env, root, rootHost, runtime, text(), waitFor() (+1 more)
+Cohesion: 0.18
+Nodes (8): currentUser, env, root, rootHost, runtime, text(), waitFor(), win
 
 ### Community 103 - "environment"
 Cohesion: 0.13
 Nodes (15): description, platform, prop, tile, prompt, variables, prompt, variables (+7 more)
 
-### Community 104 - "worker/auth.ts"
-Cohesion: 0.14
-Nodes (20): @freebuff/auth, app, config, connectDatabase(), environment(), handler(), readEnv(), DEV_SECURITY_HEADERS (+12 more)
-
-### Community 105 - "Roster.tsx"
-Cohesion: 0.23
-Nodes (9): LEVELS, Props, SkillPicker(), RosterFilter, RatingEventView, playerHistory(), PlayerHistoryEntry, sparklinePoints() (+1 more)
+### Community 104 - "auth.test.ts"
+Cohesion: 0.08
+Nodes (39): @freebuff/auth, hono, app, config, connectDatabase(), environment(), handler(), readEnv() (+31 more)
 
 ### Community 108 - "ui"
 Cohesion: 0.14
@@ -597,10 +552,6 @@ Nodes (14): prompt, variables, prompt, variables, prompt, variables, ui, button 
 ### Community 109 - "MyGroups.tsx"
 Cohesion: 0.17
 Nodes (19): chipLabel(), day(), Gallery(), plural(), problem(), BookmarkIcon(), BookmarkButton(), day() (+11 more)
-
-### Community 110 - "rivals.test.ts"
-Cohesion: 0.24
-Nodes (10): choosePlayer(), edit(), markRandom(), setDamage(), setUsername(), players, row(), scan() (+2 more)
 
 ### Community 111 - "items"
 Cohesion: 0.17
@@ -634,9 +585,9 @@ Nodes (10): appOrigin(), authMode(), ensureSchema(), googleCredentials(), groupG
 Cohesion: 0.24
 Nodes (10): prompt, variables, prompt, variables, basic, boss, description, enemy (+2 more)
 
-### Community 120 - "Env"
-Cohesion: 0.12
-Nodes (18): miniflare, Env, app, runtime, app, Bookmark, call(), createGroup() (+10 more)
+### Community 120 - "bookmarks.test.ts"
+Cohesion: 0.27
+Nodes (8): app, Bookmark, call(), createGroup(), Group, invite(), list(), runtime
 
 ### Community 121 - "groups.test.ts"
 Cohesion: 0.31
@@ -675,24 +626,20 @@ Cohesion: 0.39
 Nodes (7): main(), parseArgs(), printHelp(), ProcessOptions, ProcessResult, processSprite(), readPngDimensions()
 
 ### Community 130 - "bench.test.ts"
-Cohesion: 0.31
-Nodes (6): BenchCounts, matchSitOutCounts(), savedRoundSitOutCounts(), sitOutCounts(), adjustment, players
+Cohesion: 0.25
+Nodes (7): Verification, BenchCounts, savedRoundSitOutCounts(), sitOutCounts(), Round, adjustment, players
 
 ### Community 131 - "exampleStyleGuide"
 Cohesion: 0.29
 Nodes (6): description, exampleStyleGuide, description, projectName, $schema, version
-
-### Community 133 - "react"
-Cohesion: 0.39
-Nodes (5): DragState, PressOptions, sameTarget(), targetAt(), usePlayerDrag()
 
 ### Community 134 - "namingConventions"
 Cohesion: 0.33
 Nodes (6): characters, examples, items, tiles, ui, namingConventions
 
 ### Community 135 - "package.json"
-Cohesion: 0.22
-Nodes (8): jose@^6.2.17, @cloudflare/workers-types@^5.20261019.0, name, private, type, version, @cloudflare/workers-types, jose
+Cohesion: 0.18
+Nodes (10): jose@^6.2.17, happy-dom@^21.0.4, @types/react@^19.2.0, name, private, type, version, happy-dom (+2 more)
 
 ### Community 136 - "server.js"
 Cohesion: 0.70
@@ -714,51 +661,39 @@ Nodes (4): run, fps, frames, loop
 Cohesion: 0.50
 Nodes (4): walk, fps, frames, loop
 
-### Community 142 - "serve-node.ts"
-Cohesion: 0.22
-Nodes (5): port, server, app, env, server
+### Community 142 - "preview-replay.ts"
+Cohesion: 0.11
+Nodes (10): clean(), args, db, proposedK, port, server, app, env (+2 more)
 
 ### Community 143 - "worker/realtime.ts"
 Cohesion: 0.43
 Nodes (6): call(), hub(), mintRealtimeTicket(), publishGroupRev(), realtimeRoom(), RealtimeTicket
 
-### Community 144 - "pairRules.ts"
-Cohesion: 0.47
-Nodes (4): PairRuleSync, syncPairRules(), PairRule, rules
-
-### Community 146 - "rosterView.test.ts"
-Cohesion: 0.22
-Nodes (6): EMPTY_FILTER, context, ranks, roster, tagged, tags
-
 ### Community 147 - "Improvements — Teammaker — 2026-11-29"
 Cohesion: 0.25
 Nodes (8): Carried over, still open, Checks run, Findings, Improvements — Teammaker — 2026-11-29, Limits of this pass, Plans written, What this project is, Where I would start
 
-### Community 148 - "FullRoster"
-Cohesion: 0.39
-Nodes (6): FullRoster(), dropOn(), moveBy(), moveOnto(), orderPlayers(), reconcileOrder()
-
 ### Community 151 - "Select"
-Cohesion: 0.67
-Nodes (3): CaretDownIcon(), Select(), SelectSize
+Cohesion: 0.16
+Nodes (14): CaretDownIcon(), Claim, ClaimPayload, ConnectDialog(), submit(), JoinSource(), PlayerClaimForm(), problem() (+6 more)
 
 ## Knowledge Gaps
-- **18 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `@freebuff/auth` connect `worker/auth.ts` to `index.js`, `app.ts`, `package.json`, `guard.ts`, `package.json`, `google.ts`?**
-  _High betweenness centrality (0.031) - this node is a cross-community bridge._
+- **Why does `@freebuff/auth` connect `auth.test.ts` to `index.js`, `app.ts`, `package.json`, `google.ts`, `package.json`?**
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `createApp()` (e.g. with `.batch()` and `.prepare()`) actually correct?**
   _`createApp()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `index.js` be split into smaller, more focused modules?**
   _Cohesion score 0.10510510510510511 - nodes in this community are weakly interconnected._
-- **Why does `playerHistory()` connect `Roster.tsx` to `app.ts`, `Improvements — Teammaker — 2026-11-27`, `Roster.tsx`, `Improvements — Teammaker — 2026-11-29`, `createApp`, `Stop recomputing every player's history`?**
-  _High betweenness centrality (0.029) - this node is a cross-community bridge._
+- **Why does `hono` connect `auth.test.ts` to `index.js`, `app.ts`, `package.json`, `google.ts`, `package.json`?**
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._
 - **Are the 24 inferred relationships involving `App()` (e.g. with `Approach` and `initialJoinToken()`) actually correct?**
   _`App()` has 24 INFERRED edges - model-reasoned connections that need verification._
 - **Should `captures.py` be split into smaller, more focused modules?**
   _Cohesion score 0.07764705882352942 - nodes in this community are weakly interconnected._
-- **Why does `createApp()` connect `createApp` to `bench.test.ts`, `app.ts`, `live-sync-browser.test.tsx`, `elo.ts`, `session.ts`, `serve-node.ts`, `worker/realtime.ts`, `connections-browser.test.tsx`, `app.test.ts`, `rivals-browser.test.tsx`, `db.ts`, `my-groups-browser.test.tsx`, `guard.ts`, `ref_bun_test`, `google.ts`, `libsql.test.ts`, `groups.ts`, `visibility-browser.test.tsx`, `auth.test.ts`, `visibility.test.ts`, `sharing-browser.test.tsx`, `worker/auth.ts`, `Roster.tsx`, `Env`, `groups.test.ts`, `realtime.test.ts`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+- **Why does `App()` connect `App.tsx` to `problem`, `bench.test.ts`, `live-sync-browser.test.tsx`, `Matches.tsx`, `Roster.tsx`, `connections-browser.test.tsx`, `Select`, `rivals-browser.test.tsx`, `my-groups-browser.test.tsx`, `Guest rating changes are discarded`, `localState.ts`, `types.ts`, `ref_bun_test`, `visibility-browser.test.tsx`, `Build`, `Build.tsx`, `customTeams.ts`, `client/realtime.ts`, `Profile.tsx`, `TagsDialog`, `sharing-browser.test.tsx`, `MyGroups.tsx`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
