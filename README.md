@@ -527,6 +527,12 @@ rating_results(event_id TEXT, owner_sub TEXT, group_id TEXT, slot TEXT,
 group_rating_meta(group_id TEXT PRIMARY KEY, legacy_k INTEGER, created_at INTEGER)
 group_squashes(group_id TEXT PRIMARY KEY, removed INTEGER, squashed_at INTEGER)
 
+-- Migration-only backup of the rows the Elo v7 script replaced. Private match
+-- history; only scripts/migrate-elo.ts reads or writes it.
+elo_v7_backup(group_id TEXT PRIMARY KEY, rev INTEGER NOT NULL,
+              saved_at INTEGER NOT NULL, players TEXT NOT NULL,
+              events TEXT NOT NULL, results TEXT NOT NULL)
+
 -- One JSON summary per player of what a squash removed, so a profile can keep
 -- lifetime numbers after the log is trimmed.
 group_player_profiles(group_id TEXT, player_id TEXT, stats TEXT,
@@ -558,6 +564,11 @@ but is no longer read or written; the API rejects it. `owner_sub` is the
 creator/audit column; every route scopes by `group_id` after checking
 membership. The old `settings`, `rating_meta` and `log_squashes` tables are read
 only during migration.
+
+`elo_v7_backup` exists only after `scripts/migrate-elo.ts --apply` runs. It
+holds one row per migrated group: the pre-migration ratings, event payloads and
+result values at that revision. No runtime route reads it; treat it as private
+match history and delete it once the migration is confirmed.
 
 `group_player_emails` is many-to-many on purpose: one player may be held by
 several emails (alternate accounts) and one email may sit on several players.
@@ -877,8 +888,10 @@ fallback.
   so their totals, teammates and rivals survive; a cut made before profiles
   existed cannot be recovered and is reported as missing.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.
-- Live updates are revision-polled (~2.5 s while the tab is visible). There is
-  no presence indicator, and simultaneous edits are last-write-wins.
+- Live updates use the group room and its **Live** presence chip where realtime
+  is bound. The revision poll stays as the guarantee: every 15 s while the room
+  is healthy, every 2.5 s otherwise, and at once when the tab regains focus (see
+  Live updates above). Simultaneous edits are last-write-wins.
 - Invite links are multi-use until revoked and can be copied again from the
   share menu; there is no expiry UI yet. A link created before the token was
   kept can be revoked but not re-copied. The token stays in the invite row so

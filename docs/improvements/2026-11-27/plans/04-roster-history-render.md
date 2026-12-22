@@ -1,6 +1,6 @@
 # Stop recomputing every player's history
 
-**Status:** proposed · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
+**Status:** implemented (`src/client/components/Roster.tsx`, lines 736-748) · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
 
 ## Problem
 
