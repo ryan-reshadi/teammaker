@@ -1099,20 +1099,23 @@ button.quiet {
 }
 
 /* The rating owns this line, so its ticks can be wide enough to hit. */
+.add-row .skill,
 .player-rating .skill {
   flex: 1;
   min-width: 0;
 }
 
+.add-row .skill-ticks,
 .player-rating .skill-ticks {
   flex: 1;
   gap: 3px;
 }
 
+.add-row .skill-tick,
 .player-rating .skill-tick {
   flex: 1;
-  max-width: 20px;
-  height: 20px;
+  max-width: 24px;
+  height: 26px;
 }
 
 .player-foot {
@@ -1743,7 +1746,17 @@ body.dragging-player {
   background: var(--accent);
 }
 
-.skill-tick:hover {
+.skill-tick:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.skill-tick:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.skill-tick:enabled:hover {
   background: #93a891;
   transform: scaleY(1.12);
 }
@@ -1751,7 +1764,7 @@ body.dragging-player {
 /* The tick that was just chosen presses down and settles, so a click that
    only recolours its neighbours still has a visible place. Fires on the
    checked tick alone, which is exactly the value being set. */
-.skill-tick[aria-checked='true'] {
+.skill-tick[aria-pressed='true'] {
   animation: tick-pop var(--dur-3) var(--ease-out);
 }
 
@@ -2692,10 +2705,6 @@ button.generate {
   .controls {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
-  }
-
-  .player-rating .skill-tick {
-    height: 22px;
   }
 
   .skill-ticks {

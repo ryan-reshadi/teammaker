@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 import {
-  clampElo,
+  projectedElo,
   skillFromElo,
   type RatingEventView,
 } from '../../shared/elo'
@@ -135,6 +135,7 @@ export function Roster({
   const [roleEditor, setRoleEditor] = useState<string | null>(null)
   const [eloEditor, setEloEditor] = useState<string | null>(null)
   const [eloDraft, setEloDraft] = useState('')
+  const [invalidElo, setInvalidElo] = useState<string | null>(null)
   const [bulk, setBulk] = useState(false)
   const [bulkText, setBulkText] = useState('')
   const [adding, setAdding] = useState(false)
@@ -463,16 +464,20 @@ export function Roster({
 
   const openElo = (player: Player) => {
     if (!canEdit) return
-    setEloDraft(String(player.elo))
+    setInvalidElo(null)
+    setEloDraft(player.elo ? String(player.elo) : '')
     setEloEditor(player.id)
   }
 
   const commitElo = (player: Player) => {
     if (!canEdit) return
-    const parsed = Number(eloDraft)
     setEloEditor(null)
-    if (!Number.isFinite(parsed)) return
-    const elo = clampElo(parsed)
+    if (!eloDraft.trim()) return
+    const elo = Number(eloDraft)
+    if (!Number.isInteger(elo) || elo < 100 || elo > 1000) {
+      setInvalidElo(player.id)
+      return
+    }
     if (elo !== player.elo) void onUpdate(player.id, { elo })
   }
 
@@ -752,7 +757,7 @@ export function Roster({
       ) : (
         <ul className="player-list">
           {visible.map((player) => {
-            const band = skillFromElo(player.elo)
+            const band = player.elo === 0 ? 0 : skillFromElo(player.elo)
             // Only the open panel shows history; computing it for every row on
             // every render made typing in the add form janky on a large roster.
             const history =
@@ -981,6 +986,7 @@ export function Roster({
                       <button
                         type="button"
                         className="sit-toggle compact-sit"
+                        aria-label={`Mark unavailable for this round: ${player.name}`}
                         aria-pressed={isSitting}
                         title={
                           isSitting
@@ -1167,6 +1173,7 @@ export function Roster({
                 <div className="player-rating">
                   <SkillPicker
                     value={band}
+                    readOnly={!canEdit}
                     onChange={(skill) => {
                       if (!canEdit) return
                       if (skill !== band) void onUpdate(player.id, { skill })
@@ -1183,6 +1190,7 @@ export function Roster({
                         step={1}
                         autoFocus
                         value={eloDraft}
+                        placeholder="Elo"
                         aria-label={`Elo for ${player.name}`}
                         onChange={(event) => setEloDraft(event.target.value)}
                         onBlur={() => commitElo(player)}
@@ -1222,6 +1230,12 @@ export function Roster({
                     </button>
                   </div>
                 </div>
+                {invalidElo === player.id && (
+                  <small role="alert">Rating unchanged. Enter a whole number from 100 to 1000.</small>
+                )}
+                {player.elo === 0 && (
+                  <small>Unrated · counts as {projectedElo(player.elo)} for balancing</small>
+                )}
                 <div className="player-foot">
                   <div className="player-roles">
                     {roleEditor === player.id && canEdit ? (
@@ -1304,6 +1318,7 @@ export function Roster({
                     <button
                       type="button"
                       className="sit-toggle"
+                      aria-label={`Mark unavailable for this round: ${player.name}`}
                       aria-pressed={isSitting}
                       title={
                         isSitting

@@ -198,6 +198,51 @@ test('failed adds retain the draft and invalid pastes never submit a partial lis
   await unmount(root, host)
 })
 
+test('a rating has one tab stop and browsing the ticks makes no writes', async () => {
+  win.localStorage.clear()
+  const changes: unknown[] = []
+  const { host, root } = await mountRoster('keyboard', {
+    onUpdate: async (id, patch) => { changes.push([id, patch]) },
+  })
+  const ticks = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Rating for Bo"] button')]
+  expect(ticks.filter((tick) => tick.tabIndex === 0)).toEqual([ticks[4]!])
+  await act(async () => {
+    ticks[4]!.focus()
+    ticks[4]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  })
+  expect(win.document.activeElement === (ticks[3] as unknown)).toBe(true)
+  expect(ticks[3]!.tabIndex).toBe(0)
+  expect(ticks[4]!.tabIndex).toBe(-1)
+  expect(changes).toEqual([])
+  await click(ticks[3]!)
+  expect(changes).toEqual([['b', { skill: 4 }]])
+  await unmount(root, host)
+  const viewer = await mountRoster('viewer', { canEdit: false })
+  expect(viewer.host.querySelectorAll('.skill-tick:enabled').length).toBe(0)
+  expect(viewer.host.querySelectorAll('.skill-tick:disabled').length).toBe(30)
+  await unmount(viewer.root, viewer.host)
+})
+
+test('blank, unchanged or invalid Elo edits never turn a new player into a 100', async () => {
+  win.localStorage.clear()
+  const changes: unknown[] = []
+  const { host, root } = await mountRoster('unranked', {
+    players: [player('p', 'Pat', 0), player('b', 'Bo', 500)],
+    onUpdate: async (id, patch) => { changes.push([id, patch]) },
+  })
+  expect(host.textContent).toContain('counts as 500')
+  for (const [name, value] of [['Pat', ''], ['Bo', ''], ['Bo', '89'], ['Bo', '575']] as const) {
+    await click(host.querySelector(`[aria-label^="Advanced elo for ${name}:"]`)!)
+    const input = host.querySelector<HTMLInputElement>('.elo-input')!
+    if (name === 'Pat') expect(input.value).toBe('')
+    await typeInto(input, value)
+    await act(async () => { input.blur() })
+    if (value === '89') expect(host.textContent).toContain('Rating unchanged')
+  }
+  expect(changes).toEqual([['b', { elo: 575 }]])
+  await unmount(root, host)
+})
+
 test('the find field narrows the roster and Escape restores it', async () => {
   win.localStorage.clear()
   const { host, root } = await mountRoster('filter-query')

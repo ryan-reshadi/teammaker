@@ -137,3 +137,13 @@ that exceed the 200-person roster. Device reads protect damaged lists from
 replacement. A failed device edit or removal leaves the last saved row intact.
 A failed shared edit followed by a failed roster refresh offers a retry.
 All 21 roster, device store and live sync tests passed, plus typecheck.
+
+## Rating controls
+
+Clearing the numeric editor or simply leaving a new unrated player used to
+convert the blank or zero to 100. Empty edits now cancel. Invalid numbers
+leave the rating alone with an explanation. The zero badge includes the
+500-point preview rule. The ten ticks share one Tab stop per player.
+Use arrows or Home and End to explore, then Space or Enter to apply.
+Viewers skip the disabled controls. Availability controls identify each player.
+All 21 roster and connection browser tests passed.
