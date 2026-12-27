@@ -207,6 +207,10 @@ Rounds and Matches. Generation controls stay with the builder.
   log** retries the read alone. The elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
+- **[Search log](docs/improvements/2026-12-27/log-explorer.md)** in Matches
+  finds entries by label, player, outcome, date or adjustment reason. Jump to
+  the original entry or, as an editor, review a filtered JSON export for the
+  import workbench. Labels are optional and placement matches are skipped.
 - **[Import matches](docs/improvements/2026-12-27/workbench.md)** in Matches
   opens the batch workbench for editors. Review local CSV or JSON, map
   players, resolve possible duplicates and undo draft changes before

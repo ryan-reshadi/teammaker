@@ -809,6 +809,8 @@ test('editing a placement match keeps its places and refuses a team-count change
     input: body,
   })
   expect(edited.status).toBe(200)
+  const page = await call('/api/matches', 'placed')
+  expect(await page.json()).toMatchObject({ events: [{ id: eventId, placement: true }] })
   const stored = JSON.parse(
     (
       await env.DB!.prepare(

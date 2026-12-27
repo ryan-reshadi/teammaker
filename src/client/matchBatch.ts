@@ -1,5 +1,5 @@
 import {
-  MAX_DAMAGE, MAX_MATCH_PLAYERS, MAX_MATCH_TEAMS,
+  MAX_DAMAGE, MAX_MATCH_PLAYERS, MAX_MATCH_TEAMS, PLACEMENT_FORMULA,
   type MatchInput, type RatingEventView,
 } from '../shared/elo'
 import { cleanText } from '../shared/text'
@@ -130,7 +130,8 @@ export function parseMatchBatch(source: string, players: readonly Player[]) {
     if ((entry.kind !== undefined && entry.kind !== 'match') ||
         !Array.isArray(input.teams) || input.teams.length < 2 || input.teams.length > MAX_MATCH_TEAMS)
       throw error(`Provide 2 to ${MAX_MATCH_TEAMS} teams.`)
-    if ('places' in input || typeof input.winner !== 'number' ||
+    if (entry.placement === true || input.placement === true || input.formula === PLACEMENT_FORMULA ||
+        'places' in input || typeof input.winner !== 'number' ||
         !Number.isInteger(input.winner) || input.winner < 0 || input.winner >= input.teams.length)
       throw error('Each result needs one winner. JSON uses a zero-based team index. Placement results cannot be imported.')
     if (input.label !== undefined && (typeof input.label !== 'string' || input.label.trim().length > 60))

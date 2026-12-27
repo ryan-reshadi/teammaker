@@ -1055,6 +1055,7 @@ async function matchViews(
       updatedAt: event.updatedAt,
       label: event.payload.label,
       winner: event.payload.winner,
+      ...(eventFormula(event.payload) === PLACEMENT_FORMULA ? { placement: true } : {}),
       teams,
     } satisfies MatchEventView
   })

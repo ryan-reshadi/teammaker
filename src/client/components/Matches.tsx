@@ -20,6 +20,7 @@ import {
 } from '../rematch'
 import { RivalsImport } from './RivalsImport'
 import { MatchIntelligence } from './MatchIntelligence'
+import { LogExplorer } from './LogExplorer'
 import { MatchWorkbench } from './MatchWorkbench'
 import { Select } from './Select'
 
@@ -106,6 +107,24 @@ export function Matches({
   const [busy, setBusy] = useState(false)
   const [logError, setLogError] = useState('')
   const [insights, setInsights] = useState(false)
+  const [exploring, setExploring] = useState(false)
+  const logRef = useRef<HTMLUListElement>(null)
+  const jumpToEvent = (id: string) => {
+    // Wait for the dialog to restore focus to its launcher before navigating.
+    window.requestAnimationFrame(() => {
+      const row = Array.from(logRef.current?.children ?? [])
+        .find(node => node.getAttribute('data-event-id') === id) as HTMLElement | undefined
+      if (!row) {
+        setLogError('The log changed. Reopen the explorer to find that entry.')
+        return
+      }
+      const details = row.querySelector('details')
+      if (details) details.open = true
+      const target = row.querySelector('summary') ?? row
+      target.focus({ preventScroll: true })
+      target.scrollIntoView?.({ block: 'center' })
+    })
+  }
   const [workbench, setWorkbench] = useState(false)
   const [error, setError] = useState('')
   const [kDraft, setKDraft] = useState(String(kFactor))
@@ -421,6 +440,8 @@ export function Matches({
       {remote && (
         <div className="match-tools" role="group" aria-label="Match tools">
           <button type="button" className="tool-button" aria-haspopup="dialog"
+            onClick={() => setExploring(true)}>Search log</button>
+          <button type="button" className="tool-button" aria-haspopup="dialog"
             onClick={() => setInsights(true)}>Match intelligence</button>
           {canEdit && <button type="button" className="tool-button" aria-haspopup="dialog"
             disabled={saving || busy || logNeedsReview || logBehind || !!uncertain || conflict}
@@ -429,6 +450,8 @@ export function Matches({
       )}
       {remote && insights && <MatchIntelligence events={events} players={players} total={logLength}
         onLoadMore={onLoadOlder} onClose={() => setInsights(false)} />}
+      {remote && exploring && <LogExplorer players={players} events={events} total={logLength}
+        canExport={canEdit} onLoadOlder={onLoadOlder} onJump={jumpToEvent} onClose={() => setExploring(false)} />}
       {remote && canEdit && workbench && <MatchWorkbench
         players={players} events={events} total={logLength} revision={revision} logBehind={logBehind}
         onCommit={(input, base) => onSave(input, undefined, base)}
@@ -678,12 +701,12 @@ export function Matches({
           onClick={() => void run(reviewChanges)}>Refresh group</button>
       )}
       {events.length > 0 && (
-        <ul className="match-log">
+        <ul className="match-log" ref={logRef}>
           {shown.map((event, offset) => {
             const index = logLength - 1 - offset
             if (event.kind === 'adjust') {
               return (
-                <li className="match-row adjustment" key={event.id}>
+                <li className="match-row adjustment" key={event.id} data-event-id={event.id} tabIndex={-1}>
                   <div className="match-row-head">
                     <span className="match-when">{formatWhen(event.createdAt)}</span>
                     <span className="match-title">
@@ -707,7 +730,7 @@ export function Matches({
               ),
             )
             return (
-              <li className="match-row" key={event.id}>
+              <li className="match-row" key={event.id} data-event-id={event.id}>
                 <details>
                   <summary>
                     <span className="match-when">{formatWhen(event.createdAt)}</span>

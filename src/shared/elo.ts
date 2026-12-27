@@ -379,6 +379,8 @@ export type ReplayResult = {
 export type MatchEventView = {
   id: string
   kind: 'match'
+  /** Legacy placement scores cannot round-trip through a single winner. */
+  placement?: boolean
   position: number
   createdAt: number
   updatedAt: number

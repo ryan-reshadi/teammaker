@@ -35,6 +35,7 @@ describe('local match import', () => {
     expect(reviewMatchBatch(matches, players, [])[0]!.input).toEqual(match)
     expect(reviewMatchBatch(parse([{ ...match, k: 64, formula: 7 }]), players, [])[0]!.input).toEqual(match)
     expect(() => parse([{ kind: 'adjust' }])).toThrow(/adjustment/)
+    expect(() => parse([{ kind: 'match', payload: { ...match, placement: true } }])).toThrow(/Placement/)
   })
 
   test('CSV groups in first appearance order and understands exact handles and escaped text', () => {
@@ -80,7 +81,8 @@ describe('local match import', () => {
     const badId = { ...match, teams: match.teams.map(team => ({
       players: team.players.map(player => ({ ...player, id: 123 })),
     })) }
-    for (const bad of [badId, { ...match, winner: null }, { ...match, winner: 2 }, { ...match, places: [1, 1] }])
+    for (const bad of [badId, { ...match, winner: null }, { ...match, winner: 2 },
+      { ...match, places: [1, 1] }, { ...event, placement: true }, { ...match, formula: 3 }])
       expect(() => parse([bad])).toThrow()
     expect(() => parseMatchBatch('x'.repeat(MAX_BATCH_BYTES + 1), players)).toThrow(/2 MB/)
     expect(() => parse(Array(MAX_BATCH_MATCHES + 1).fill(match))).toThrow(/at a time/)
