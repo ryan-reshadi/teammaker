@@ -223,6 +223,7 @@ export function App() {
   const [presence, setPresence] = useState<string[]>([])
   const [realtime, setRealtime] = useState<RealtimeStatus | 'off'>('off')
   const [importable, setImportable] = useState<Player[]>([])
+  const [importStatus, setImportStatus] = useState<'idle' | 'busy' | 'paused'>('idle')
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [dialog, setDialog] = useState<
@@ -319,6 +320,8 @@ export function App() {
     setSaved('')
     setLive(null)
     setLoadFailed(false)
+    setImportStatus('idle')
+    setImportable([])
     return () => { visit.active = false }
   }, [visit])
 
@@ -999,12 +1002,13 @@ export function App() {
 
   // A guest who signs in can bring the roster from this device.
   useEffect(() => {
-    if (!remote || !ready || !activeGroup?.id || !canEdit || players.length > 0) {
+    if (importStatus !== 'idle') return
+    if (!remote || !ready || loadFailed || !activeGroup?.id || !canEdit || players.length > 0) {
       setImportable((previous) => (previous.length === 0 ? previous : []))
       return
     }
     setImportable(readLocalPlayers())
-  }, [remote, ready, activeGroup?.id, canEdit, players.length])
+  }, [remote, ready, loadFailed, activeGroup?.id, canEdit, players.length, importStatus])
 
   const refreshMatches = useCallback(async () => {
     if (!store) return
@@ -1631,37 +1635,59 @@ export function App() {
     await reloadWorkspace()
   }
 
-  const importRoster = useCallback(async () => {
-    if (!activeGroup || !canEdit || !store) return
-    const guestList = readGuestTags()
-    let targetTags = activeGroup.tags
-    const byLabel = new Map(
-      targetTags.map((tag) => [tag.label.toLowerCase(), tag.id]),
-    )
-    if (remote) {
+  const importRoster = async () => {
+    if (!activeGroup || !remote || !canEdit || !store || !visit.active ||
+        !importable.length || importStatus === 'busy') return
+    if (players.length + importable.length > 200) {
+      setError('There are not enough open roster spots for this import.')
+      return
+    }
+    setImportStatus('busy')
+    try {
+      const guestList = readGuestTags()
+      const byLabel = new Map(
+        activeGroup.tags.map((tag) => [tag.label.toLowerCase(), tag.id]),
+      )
       for (const tag of guestList) {
+        if (!visit.active) return
         const label = tag.label.toLowerCase()
         if (byLabel.has(label)) continue
         const created = await api<{ tag: GroupTag }>(
           `${groupBase}/tags`,
           json('POST', { label: tag.label, short: tag.short }),
         )
-        targetTags = [...targetTags, created.tag]
-        byLabel.set(created.tag.label.toLowerCase(), created.tag.id)
+        byLabel.set(label, created.tag.id)
       }
-      await reloadGroup()
+      if (visit.active && guestList.length) await reloadGroup()
+      const guestLabel = new Map(guestList.map((tag) => [tag.id, tag.label.toLowerCase()]))
+      // Respect the same batch limit as ordinary adds. Only advance the
+      // in-memory cursor after the server confirms a batch for this visit.
+      for (let i = 0; i < importable.length; i += 50) {
+        if (!visit.active) return
+        const drafts = importable.slice(i, i + 50).map((player) => ({
+          name: player.name,
+          username: player.username,
+          skill: player.skill,
+          ...(player.elo === player.skill * 100 ? {} : { startingElo: player.elo }),
+          tags: player.tags
+            .map((tag) => byLabel.get(guestLabel.get(tag) ?? '') ?? '')
+            .filter(Boolean),
+        }))
+        if (!await addPlayers(drafts)) {
+          if (visit.active) setImportStatus('paused')
+          return
+        }
+        setImportable(importable.slice(i + 50))
+      }
+      setImportStatus('idle')
+    } catch (problem) {
+      if (!visit.active) return
+      setError(message(problem))
+      setImportStatus('paused')
+      // Earlier tags may already exist even though a later tag failed.
+      await reloadGroup().catch(() => {})
     }
-    const guestLabel = new Map(guestList.map((tag) => [tag.id, tag.label.toLowerCase()]))
-    const drafts = importable.map((player) => ({
-      name: player.name,
-      username: player.username,
-      skill: player.skill,
-      tags: player.tags
-        .map((tag) => byLabel.get(guestLabel.get(tag) ?? '') ?? '')
-        .filter(Boolean),
-    }))
-    if (await addPlayers(drafts)) setImportable([])
-  }, [activeGroup, canEdit, store, remote, groupBase, importable, addPlayers, reloadGroup])
+  }
 
   const finishJoin = (groupId: string) => {
     writeActiveGroupId(groupId)
@@ -2321,18 +2347,22 @@ export function App() {
               <p className="empty-state">Open a group to get started.</p>
             )}
 
-            {importable.length > 0 && activeGroup && (
+            {remote && canEdit && importable.length > 0 && activeGroup && (
               <div className="notice import">
-                <span>
-                  This device has {importable.length} saved{' '}
-                  {importable.length === 1 ? 'player' : 'players'}.
+                <span role="status">
+                  {importStatus === 'idle'
+                    ? `This device has ${importable.length} saved ${importable.length === 1 ? 'player' : 'players'}.`
+                    : `${importable.length} left to import. ${importStatus === 'paused'
+                      ? 'Check the roster before retrying. Keep this tab open to resume.'
+                      : 'Keep this tab open.'}`}
                 </span>
                 <button
                   type="button"
                   className="quiet"
+                  disabled={importStatus === 'busy'}
                   onClick={() => void importRoster()}
                 >
-                  Import into “{activeGroup.name}”
+                  {importStatus === 'busy' ? 'Importing…' : `Import into “${activeGroup.name}”`}
                 </button>
               </div>
             )}

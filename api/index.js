@@ -2399,6 +2399,7 @@ var readUsername = (value) => {
   return username.length <= MAX_USERNAME && !/[\u0000-\u001f\u007f]/.test(username) ? username : null;
 };
 var readSkill = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
+var readElo = (value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 1000 ? value : null;
 var readTags = (value, allowed) => {
   if (value === undefined)
     return [];
@@ -2421,7 +2422,7 @@ function readDrafts(body, allowedTags) {
     if (!item || typeof item !== "object" || Array.isArray(item))
       return null;
     const entry = item;
-    if (Object.keys(entry).some((key) => key !== "name" && key !== "username" && key !== "skill" && key !== "tags"))
+    if (Object.keys(entry).some((key) => key !== "name" && key !== "username" && key !== "skill" && key !== "tags" && key !== "startingElo"))
       return null;
     const name = readName(entry.name);
     const username = entry.username === undefined ? "" : readUsername(entry.username);
@@ -2429,11 +2430,14 @@ function readDrafts(body, allowedTags) {
     const tags = readTags(entry.tags, allowedTags);
     if (!name || username === null || skill === null || !tags)
       return null;
-    drafts.push({ name, username, skill, tags });
+    const startingElo = entry.startingElo === undefined ? skill * 100 : readElo(entry.startingElo);
+    if (startingElo === null || skillFromElo(startingElo) !== skill)
+      return null;
+    drafts.push({ name, username, skill, tags, startingElo });
   }
   return drafts;
 }
-function playerStatements(db, groupId, sub, drafts, at, eloFor = (draft) => clampElo(draft.skill * 100)) {
+function playerStatements(db, groupId, sub, drafts, at, eloFor = (draft) => draft.startingElo ?? clampElo(draft.skill * 100)) {
   const players = drafts.map((draft, index) => {
     const elo = clampElo(eloFor(draft, index));
     return {
@@ -2552,7 +2556,6 @@ var MAX_REASON = 80;
 var SQUASH_KEEP = 500;
 var MATCH_ERROR = "A match needs two to eight teams, damage for every player, a winner and at least one player from your roster.";
 var LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`;
-var readElo = (value) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 1000 ? value : null;
 var readRole = (value) => value === "editor" || value === "viewer" ? value : null;
 function readClaim(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))

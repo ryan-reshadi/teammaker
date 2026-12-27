@@ -29,6 +29,11 @@ export const readSkill = (value: unknown): number | null =>
     ? value
     : null
 
+export const readElo = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 1000
+    ? value
+    : null
+
 /** Absent tags mean none; unknown ids are rejected rather than dropped. */
 export const readTags = (
   value: unknown,
@@ -45,6 +50,7 @@ export type Draft = {
   name: string
   username: string
   skill: number
+  startingElo?: number
   tags: string[]
 }
 
@@ -64,7 +70,8 @@ export function readDrafts(
     if (
       Object.keys(entry).some(
         (key) =>
-          key !== 'name' && key !== 'username' && key !== 'skill' && key !== 'tags',
+          key !== 'name' && key !== 'username' && key !== 'skill' &&
+          key !== 'tags' && key !== 'startingElo',
       )
     )
       return null
@@ -74,7 +81,9 @@ export function readDrafts(
     const skill = readSkill(entry.skill)
     const tags = readTags(entry.tags, allowedTags)
     if (!name || username === null || skill === null || !tags) return null
-    drafts.push({ name, username, skill, tags })
+    const startingElo = entry.startingElo === undefined ? skill * 100 : readElo(entry.startingElo)
+    if (startingElo === null || skillFromElo(startingElo) !== skill) return null
+    drafts.push({ name, username, skill, tags, startingElo })
   }
   return drafts
 }
@@ -82,7 +91,7 @@ export function readDrafts(
 /**
  * The one insert shared by the roster route and public joining, so a new player
  * is validated and stored the same way everywhere. `eloFor` chooses the starting
- * rating: a roster add uses its skill band, a public joiner the group average.
+ * rating. A device import can carry exact Elo, public joins use the group average.
  */
 export function playerStatements(
   db: Database,
@@ -91,7 +100,7 @@ export function playerStatements(
   drafts: Draft[],
   at: number,
   eloFor: (draft: Draft, index: number) => number = (draft) =>
-    clampElo(draft.skill * 100),
+    draft.startingElo ?? clampElo(draft.skill * 100),
 ): { players: Player[]; statements: Statement[] } {
   const players: Player[] = drafts.map((draft, index) => {
     const elo = clampElo(eloFor(draft, index))

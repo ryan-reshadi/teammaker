@@ -16,6 +16,7 @@ export type PlayerDraft = {
   name: string
   username?: string
   skill: number
+  startingElo?: number
   tags?: string[]
 }
 export type PlayerPatch = Partial<
@@ -134,7 +135,9 @@ function localStore(groupId: string): Store {
       const players = readLocal(key).map(withElo)
       const now = Date.now()
       const created = drafts.map((draft, index) => {
-        const elo = eloFromSkill(Math.min(10, Math.max(1, Math.round(draft.skill))))
+        const elo = draft.startingElo === undefined
+          ? eloFromSkill(Math.min(10, Math.max(1, Math.round(draft.skill))))
+          : clampElo(draft.startingElo)
         return {
           id: crypto.randomUUID(),
           name: draft.name.trim().slice(0, 40),

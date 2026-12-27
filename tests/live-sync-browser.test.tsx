@@ -273,6 +273,46 @@ afterAll(async () => {
 
 // ── Journey ───────────────────────────────────────────────────────────────
 
+test('device import preserves exact Elo and retries only an unconfirmed batch', async () => {
+  const response = await api(OWNER, '/api/groups', 'POST', { name: 'Import target' })
+  const { group } = await jsonOf<{ group: { id: string } }>(response)
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  const source = JSON.stringify(Array.from({ length: 51 }, (_, index) => ({
+    id: String(index), name: `Guest ${index}`, username: '', tags: [],
+    skill: 5, elo: 523, createdAt: index, updatedAt: index,
+  })))
+  win.localStorage.setItem('teammaker.players.v1', source)
+  await mount(OWNER)
+  await waitForText('51 saved players')
+  const original = globalThis.fetch
+  const batches: number[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/players') && init?.method === 'POST') {
+      batches.push(JSON.parse(String(init.body)).players.length)
+      if (batches.length === 2) return Response.json({ error: 'Batch failed' }, { status: 503 })
+    }
+    return original(input, init)
+  }) as typeof fetch
+  const importButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.notice button'))
+    .find((button) => button.textContent?.includes('Import target'))
+  try {
+    await act(async () => { importButton()!.click() })
+    await waitForText('Batch failed')
+    expect(batches).toEqual([50, 1])
+    await act(async () => { importButton()!.click() })
+    await waitForText('Guest 50')
+    expect(batches).toEqual([50, 1, 1])
+    const saved = await api(OWNER, `/api/groups/${group.id}/players`)
+    const { players } = await jsonOf<{ players: { name: string; elo: number }[] }>(saved)
+    expect(players.length).toBe(51)
+    expect(new Set(players.map((p) => p.name)).size).toBe(51)
+    expect(players.every((p) => p.elo === 523)).toBe(true)
+    expect(win.localStorage.getItem('teammaker.players.v1')).toBe(source)
+  } finally {
+    globalThis.fetch = original
+  }
+}, 30_000)
+
 test('Custom undo restores a removed column or cleared roster and ends with the visit', async () => {
   const response = await api(OWNER, '/api/groups', 'POST', { name: 'Custom undo' })
   const { group } = await jsonOf<{ group: { id: string } }>(response)

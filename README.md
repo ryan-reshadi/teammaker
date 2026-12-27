@@ -94,7 +94,11 @@ Rounds and Matches. Generation controls stay with the builder.
   the exact elo and opens an advanced field that edits it directly. A player's
   name opens their profile, and the row's **Edit** action renames them, sets
   their username and manages their connected emails. "Add several at once"
-  pastes a newline- or comma-separated list (everyone joins at 5 / 500). The
+  pastes up to 50 names separated by newlines or commas (everyone joins at
+  5 / 500). When importing a device roster into an empty shared group, the
+  app keeps exact Elo and imports up to 50 players per request. Keep the
+  same group open until the import finishes. A retry skips confirmed batches
+  in this visit. The original roster stays on the device. The
   add-player form and that bulk link fold away under **Add a player** with its
   own chevron, remembered per group on this device. The header tracks player
   count, total elo, average and how many are unavailable on this device. Each placard folds to two compact lines: the name and elo on the

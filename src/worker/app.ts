@@ -102,6 +102,7 @@ import {
   playerStatements,
   type Draft,
   readDrafts,
+  readElo,
   readName,
   readSkill,
   readTags,
@@ -129,11 +130,6 @@ const MATCH_ERROR =
   'A match needs two to eight teams, damage for every player, a winner and at least one player from your roster.'
 /** The refusal shared by every route that would append to a full log. */
 const LOG_FULL_ERROR = `The log holds ${MAX_EVENTS} events. Delete one to add another.`
-
-const readElo = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 1000
-    ? value
-    : null
 
 const readRole = (value: unknown): 'editor' | 'viewer' | null =>
   value === 'editor' || value === 'viewer' ? value : null

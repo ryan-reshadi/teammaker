@@ -164,3 +164,15 @@ replacement or a switch back to generated teams. Undo filters current
 absences and removed players, with confirmation before skipping anyone.
 All 18 Custom and live sync tests passed. In Edge, undo after generating and
 after clearing restored the exact order of all nine players in three teams.
+
+## Device roster import
+
+The old importer sent a 51-player roster in one call and hit the 50-player
+limit. It also turned 523 Elo into 500. The importer now sends batches of
+up to 50 and the editor endpoint accepts an optional exact starting rating
+when it is an integer from 100 to 1,000 in the declared skill band.
+In the regression test the second request fails before reaching the Worker.
+A retry sends just the remaining player. The group ended with 51 unique
+names at 523, and the source roster stayed byte-for-byte unchanged.
+The retry cursor lasts for the current group visit. All 61 targeted tests
+passed. Rebuilt and reviewed the tracked API bundle.
