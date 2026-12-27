@@ -4,6 +4,7 @@ import { databaseFromExecutor } from '../src/server/libsql'
 import { createApp } from '../src/worker/app'
 import { RECEIPT_LIMIT } from '../src/worker/groupWrites'
 import { ensureSchema, type Database } from '../src/worker/db'
+import type { RatingPreview } from '../src/shared/elo'
 
 const origin = 'https://app.example.test'
 const revision = 'X-Group-Revision'
@@ -160,6 +161,67 @@ test('restoring into the last open slot is revision guarded and never displaces 
   await conflict(['POST', 'players/a/restore', undefined, 0, key], ['POST', 'players/b/restore', undefined, 0])
   expect((await owner('POST', 'players/a/restore', undefined, 1, key)).status).toBe(400)
   expect(sql.raw.query("SELECT COUNT(*) FROM players WHERE deleted_at IS NULL").values()).toEqual([[200]])
+})
+
+test('read-only correction previews match committed ratings across a manual adjustment and archive', async () => {
+  const logged = await owner('POST', 'matches', duel)
+  const { match } = await logged.json() as { match: { id: string } }
+  const path = 'matches/' + match.id
+  expect((await editor('PATCH', 'players/b', { elo: 630 })).status).toBe(200)
+  expect((await editor('POST', 'matches', { ...duel, label: 'Last', winner: 1 })).status).toBe(201)
+  expect((await editor('DELETE', 'players/a')).status).toBe(200)
+  const ratings = () => sql.raw.query("SELECT id, elo FROM players WHERE group_id='g' ORDER BY id")
+    .all() as { id: string; elo: number }[]
+  const check = async (change: object, base: number, replayed: number) => {
+    const before = snapshot()
+    const result = await editor('POST', path + '/preview', change, base, key)
+    expect(result.status).toBe(200)
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(snapshot()).toEqual(before)
+    const preview = await result.json() as RatingPreview
+    expect(preview.revision).toBe(base)
+    expect(preview.replayed).toBe(replayed)
+    const predicted = ratings()
+    for (const row of preview.changes) {
+      const player = predicted.find(p => p.id === row.id)!
+      expect(row.archived).toBe(row.id === 'a')
+      expect(player.elo).toBe(row.before)
+      expect(row.after).not.toBe(row.before)
+      player.elo = row.after
+    }
+    const commit = 'remove' in change
+      ? await editor('DELETE', path, undefined, base)
+      : await editor('PATCH', path, change, base)
+    expect(commit.status).toBe(200)
+    expect(ratings()).toEqual(predicted)
+    return preview.changes.map(item => item.id)
+  }
+  expect(await check({ input: { ...duel, label: 'Renamed' } }, 4, 3)).toEqual([])
+  expect(await check({ input: { ...duel, winner: 1 } }, 5, 3)).toContain('a')
+  expect(await check({ position: 2 }, 6, 3)).toContain('b')
+  expect(await check({ remove: true }, 7, 0)).toContain('a')
+})
+
+test('previews enforce access and validation, and a stale confirmation cannot overwrite a later write', async () => {
+  const db = databaseFromExecutor(sql)
+  sql.raw.run("INSERT INTO group_members (group_id,user_sub,role,created_at,updated_at) VALUES ('g','viewer','viewer',1,1)")
+  const { match } = await (await owner('POST', 'matches', duel)).json() as { match: { id: string } }
+  const path = 'matches/' + match.id
+  const preview = path + '/preview'
+  const change = { remove: true }
+  const before = snapshot()
+  expect((await client('viewer', db)('POST', preview, change, 1)).status).toBe(403)
+  expect((await client('owner', db, 'other')('POST', preview, change, 0)).status).toBe(404)
+  expect((await owner('POST', preview, change)).status).toBe(409)
+  expect((await owner('POST', preview, { ...change, input: duel }, 1)).status).toBe(400)
+  expect((await owner('POST', preview, { input: { ...duel, winner: -1 } }, 1)).status).toBe(400)
+  expect((await owner('POST', preview, change, 1)).status).toBe(200)
+  expect(snapshot()).toEqual(before)
+  expect((await editor('PATCH', path, { input: { ...duel, winner: 1 } }, 1)).status).toBe(200)
+  const updated = snapshot()
+  expect((await owner('POST', preview, change, 1)).status).toBe(409)
+  expect((await owner('DELETE', path, undefined, 1)).status).toBe(409)
+  expect(snapshot()).toEqual(updated)
 })
 
 test('two concurrent matches commit one complete set of ratings and one revision', async () => {

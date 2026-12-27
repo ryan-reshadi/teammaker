@@ -1,0 +1,54 @@
+dialog.rating-impact {
+  width: min(540px, calc(100% - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: clamp(14px, 4vw, 24px);
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  box-shadow: 0 24px 60px rgb(29 28 25 / 18%);
+}
+
+.rating-impact[open] { display: flex; flex-direction: column; gap: 14px; }
+.rating-impact::backdrop { background: rgb(29 28 25 / 48%); }
+.rating-impact header, .rating-impact footer {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rating-impact header > div { min-width: 0; }
+.rating-impact footer { justify-content: end; }
+.rating-impact button { min-height: 44px; flex: none; }
+.rating-impact h2 { font-size: clamp(22px, 4vw, 28px); }
+.rating-impact p { color: var(--muted); font-size: 13px; line-height: 1.45; margin: 0; }
+.rating-impact .impact-summary {
+  padding: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 10px;
+}
+.impact-summary strong { display: block; font-size: 17px; margin-bottom: 3px; }
+.impact-scroll {
+  min-height: 96px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline-offset: -2px;
+  font-variant-numeric: tabular-nums;
+}
+.impact-scroll table { width: 100%; border-collapse: collapse; font-size: clamp(12px, 3.5vw, 14px); }
+.impact-scroll :is(td, th) { padding: 9px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.impact-scroll :is(td, th):not(:first-child) { white-space: nowrap; }
+.impact-scroll thead th { position: sticky; top: 0; background: var(--card); color: var(--muted); }
+.impact-scroll th:first-child { text-align: left; width: 100%; }
+.impact-scroll small { display: block; color: var(--muted); }
+.impact-scroll .gain { color: var(--good); font-weight: 650; }
+.impact-scroll .loss, .rating-impact [role="alert"] { color: var(--danger); font-weight: 650; }
+.rating-impact .primary.remove-result { background: var(--danger); color: #fff; }
+@media (max-width: 420px) {
+  .rating-impact footer button { width: 100%; }
+}

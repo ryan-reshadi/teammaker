@@ -381,6 +381,7 @@ export type MatchEventView = {
   kind: 'match'
   /** Legacy placement scores cannot round-trip through a single winner. */
   placement?: boolean
+  places?: number[]
   position: number
   createdAt: number
   updatedAt: number
@@ -404,6 +405,14 @@ export type AdjustEventView = {
 }
 
 export type RatingEventView = MatchEventView | AdjustEventView
+
+/** A proposed correction, scoped to one revision of an existing match. */
+export type MatchCorrection = { input: MatchInput } | { position: number } | { remove: true }
+export type RatingPreview = {
+  revision: number
+  replayed: number
+  changes: { id: string; name: string; before: number; after: number; archived: boolean }[]
+}
 
 /** What the last squash took, so the match list can explain missing history. */
 export type SquashInfo = { removed: number; at: number }

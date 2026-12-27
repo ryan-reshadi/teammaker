@@ -2948,7 +2948,7 @@ function appendEvent(db, groupId, actor, event) {
   return db.prepare("INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(event.id, actor, groupId, event.position, event.kind, JSON.stringify(event.payload), event.createdAt, event.updatedAt);
 }
 var insertResultSql = "INSERT INTO rating_results (event_id, owner_sub, group_id, slot, player_id, name, elo_before, elo_after, delta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
-async function recompute(db, groupId, from, statements, planned, changed) {
+async function replayRatings(db, groupId, planned, changed) {
   const players = await db.prepare("SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at, base_elo, deleted_at FROM players WHERE group_id = ? ORDER BY created_at ASC, id ASC").bind(groupId).all();
   if (changed) {
     const row = players.results.find((player) => player.id === changed.id);
@@ -2958,14 +2958,42 @@ async function recompute(db, groupId, from, statements, planned, changed) {
   const events = Array.isArray(planned) ? planned : planned(await loadEvents(db, groupId, true));
   const kFactor = await getKFactor(db, groupId);
   const legacyK = await getLegacyK(db, groupId, kFactor);
-  const owner = await db.prepare("SELECT owner_sub FROM groups WHERE id = ?").bind(groupId).first();
-  const ownerSub = owner?.owner_sub ?? groupId;
   const roster = players.results.map((player) => ({
     id: player.id,
     name: player.name,
     baseElo: player.base_elo
   }));
   const { elos, outcomes } = replay(events, roster, kFactor, legacyK);
+  return { players, events, elos, outcomes };
+}
+async function previewRatings(c, events, from) {
+  const db = c.get("db");
+  const groupId = c.get("groupId");
+  const revision = c.get("access").rev;
+  const { players, elos } = await replayRatings(db, groupId, events);
+  const latest = await db.prepare("SELECT rev FROM groups WHERE id = ? AND deleted_at IS NULL").bind(groupId).first();
+  if (latest?.rev !== revision)
+    return c.json({ error: "Group changed during preview. Refresh and review again." }, 409);
+  const changes = [];
+  for (const player of players.results) {
+    const after = elos.get(player.id) ?? player.elo;
+    if (after !== player.elo)
+      changes.push({
+        id: player.id,
+        name: player.name,
+        before: player.elo,
+        after,
+        archived: player.deleted_at != null
+      });
+  }
+  changes.sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before));
+  c.header("Cache-Control", "no-store");
+  return c.json({ revision, changes, replayed: events.filter((e) => e.position >= from).length });
+}
+async function recompute(db, groupId, from, statements, planned, changed) {
+  const { players, events, elos, outcomes } = await replayRatings(db, groupId, planned, changed);
+  const owner = await db.prepare("SELECT owner_sub FROM groups WHERE id = ?").bind(groupId).first();
+  const ownerSub = owner?.owner_sub ?? groupId;
   for (const player of players.results) {
     const elo = elos.get(player.id) ?? player.elo;
     const skill = skillFromElo(elo);
@@ -3140,7 +3168,10 @@ async function matchViews(db, groupId, page) {
       updatedAt: event.updatedAt,
       label: event.payload.label,
       winner: event.payload.winner,
-      ...eventFormula(event.payload) === PLACEMENT_FORMULA ? { placement: true } : {},
+      ...eventFormula(event.payload) === PLACEMENT_FORMULA ? {
+        placement: true,
+        places: isPlacement(event.payload.places, teams.length) ? event.payload.places : undefined
+      } : {},
       teams
     };
   });
@@ -3377,7 +3408,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
   app.use("/api/groups/:groupId/*", guard);
   app.use("/api/groups/:groupId/*", async (c, next) => {
     const path = c.req.path;
-    const replay = c.req.method === "GET" && (path.endsWith("/matches") || path.endsWith("/profile") || path.endsWith("/history"));
+    const replay = c.req.method === "POST" && path.endsWith("/preview") || c.req.method === "GET" && (path.endsWith("/matches") || path.endsWith("/profile") || path.endsWith("/history"));
     if (replay && !allowRequest(`read:${c.get("user").sub}`, 120, 60000)) {
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests. Please try again shortly." }, 429);
@@ -3393,7 +3424,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     if (c.res.status < 200 || c.res.status >= 300)
       return;
     const groupId = c.get("groupId");
-    if (!groupId || c.req.path.endsWith("/realtime-ticket"))
+    if (!groupId || c.req.path.endsWith("/realtime-ticket") || c.req.method === "POST" && c.req.path.endsWith("/preview"))
       return;
     const work = (async () => {
       const row = await c.get("db").prepare("SELECT rev FROM groups WHERE id = ?").bind(groupId).first();
@@ -4481,10 +4512,13 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const players = await recompute(db, groupId, position, changes, (log) => [...log, event]);
     return c.json({ match: { id, position }, players }, 201);
   });
-  app.patch("/api/groups/:groupId/matches/:matchId", groupWrite, async (c) => {
+  const changeMatch = async (c) => {
     const db = c.get("db");
     const groupId = c.get("groupId");
     const id = c.req.param("matchId");
+    const preview = c.req.method === "POST";
+    if (preview && c.req.header("X-Group-Revision") !== String(c.get("access").rev))
+      return c.json({ error: "Refresh the group before previewing this change." }, 409);
     const row = await findEvent(db, groupId, id);
     if (!row || row.kind !== "match")
       return c.json({ error: "Match not found." }, 404);
@@ -4492,11 +4526,15 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     if (!body || typeof body !== "object" || Array.isArray(body))
       return c.json({ error: "Nothing to update." }, 400);
     const patch = body;
+    if (preview && patch.remove === true && Object.keys(patch).length === 1) {
+      const log = await loadEvents(db, groupId, true);
+      return previewRatings(c, log.filter((event) => event.id !== id), row.position);
+    }
     if (Object.keys(patch).some((key) => key !== "input" && key !== "position") || Object.keys(patch).length === 0)
       return c.json({ error: "Nothing to update." }, 400);
     if ("position" in patch && (typeof patch.position !== "number" || !Number.isInteger(patch.position)))
       return c.json({ error: "That position is not valid." }, 400);
-    const changes = c.get("changes");
+    const changes = preview ? [] : c.get("changes");
     let from = row.position;
     let edited;
     if ("input" in patch) {
@@ -4524,7 +4562,8 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
         }
       } catch {}
       edited = { ...input, ...marker };
-      changes.push(db.prepare("UPDATE rating_events SET payload = ?, updated_at = ? WHERE id = ? AND group_id = ?").bind(JSON.stringify(edited), Date.now(), id, groupId));
+      if (!preview)
+        changes.push(db.prepare("UPDATE rating_events SET payload = ?, updated_at = ? WHERE id = ? AND group_id = ?").bind(JSON.stringify(edited), Date.now(), id, groupId));
     }
     const move = patch.position;
     const log = await loadEvents(db, groupId, true);
@@ -4544,13 +4583,18 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
             return;
           from = Math.min(from, entry.position, position);
           entry.position = position;
-          changes.push(db.prepare("UPDATE rating_events SET position = ? WHERE id = ? AND group_id = ?").bind(position, entry.id, groupId));
+          if (!preview)
+            changes.push(db.prepare("UPDATE rating_events SET position = ? WHERE id = ? AND group_id = ?").bind(position, entry.id, groupId));
         });
       }
     }
+    if (preview)
+      return previewRatings(c, log, from);
     const players = await recompute(db, groupId, from, changes, log);
     return c.json({ ok: true, players });
-  });
+  };
+  app.patch("/api/groups/:groupId/matches/:matchId", groupWrite, changeMatch);
+  app.post("/api/groups/:groupId/matches/:matchId/preview", changeMatch);
   app.delete("/api/groups/:groupId/matches/:matchId", groupWrite, async (c) => {
     const db = c.get("db");
     const groupId = c.get("groupId");

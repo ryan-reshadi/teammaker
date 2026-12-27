@@ -207,6 +207,11 @@ Rounds and Matches. Generation controls stay with the builder.
   log** retries the read alone. The elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
+- **[Preview ratings](docs/improvements/2026-12-27/rating-preview.md)** when
+  editing a result shows how the correction would change current Elo, including
+  later matches and archived players. Earlier, Later and Delete open this
+  review before applying. Cancel keeps the draft. A group change requires
+  a fresh review.
 - **[Search log](docs/improvements/2026-12-27/log-explorer.md)** in Matches
   finds entries by label, player, outcome, date or adjustment reason. Jump to
   the original entry or, as an editor, review a filtered JSON export for the

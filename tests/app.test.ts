@@ -810,7 +810,16 @@ test('editing a placement match keeps its places and refuses a team-count change
   })
   expect(edited.status).toBe(200)
   const page = await call('/api/matches', 'placed')
-  expect(await page.json()).toMatchObject({ events: [{ id: eventId, placement: true }] })
+  expect(await page.json()).toMatchObject({ events: [{ id: eventId, placement: true, places: [2, 1] }] })
+  // Flipping the winner flag cannot change the historical finishing order.
+  const preview = await app.request(`https://app.example.test/api/groups/${groupId}/matches/${eventId}/preview`, {
+    method: 'POST',
+    headers: { 'test-user': 'placed', Origin: env.APP_ORIGIN!, 'Content-Type': 'application/json',
+      'X-Group-Revision': page.headers.get('X-Group-Revision')! },
+    body: JSON.stringify({ input: { ...body, winner: 1 } }),
+  }, env)
+  expect(preview.status).toBe(200)
+  expect(await preview.json()).toMatchObject({ changes: [], replayed: 1 })
   const stored = JSON.parse(
     (
       await env.DB!.prepare(

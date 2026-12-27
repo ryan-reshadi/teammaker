@@ -5,9 +5,11 @@ import {
   MAX_MATCH_TEAMS,
   MIN_K_FACTOR,
   MAX_K_FACTOR,
+  type MatchCorrection,
   type MatchEventView,
   type MatchInput,
   type RatingEventView,
+  type RatingPreview,
   type SquashInfo,
 } from '../../shared/elo'
 import type { RivalsScan } from '../../shared/rivals'
@@ -21,6 +23,7 @@ import {
 import { RivalsImport } from './RivalsImport'
 import { MatchIntelligence } from './MatchIntelligence'
 import { LogExplorer } from './LogExplorer'
+import { RatingImpact, type Proposal } from './RatingImpact'
 import { MatchWorkbench } from './MatchWorkbench'
 import { Select } from './Select'
 
@@ -41,8 +44,9 @@ type Props = {
   /** Viewers can read the log but cannot log, edit or re-rate anything. */
   canEdit: boolean
   onSave: (input: MatchInput, id?: string, revision?: number) => Promise<void>
-  onDelete: (id: string) => Promise<void>
-  onMove: (id: string, position: number) => Promise<void>
+  onPreview?: (id: string, change: MatchCorrection, revision: number) => Promise<RatingPreview>
+  onDelete: (id: string, revision?: number) => Promise<void>
+  onMove: (id: string, position: number, revision?: number) => Promise<void>
   onKFactor: (kFactor: number) => Promise<void>
   onRefresh: () => Promise<void>
   onReviewChanges?: () => Promise<boolean>
@@ -85,6 +89,7 @@ export function Matches({
   remote,
   canEdit,
   onSave,
+  onPreview,
   onDelete,
   onMove,
   onKFactor,
@@ -108,6 +113,8 @@ export function Matches({
   const [logError, setLogError] = useState('')
   const [insights, setInsights] = useState(false)
   const [exploring, setExploring] = useState(false)
+  const [proposal, setProposal] = useState<Proposal | null>(null)
+  const staleProposal = !!proposal && (proposal.conflict || proposal.base !== revision || logBehind)
   const logRef = useRef<HTMLUListElement>(null)
   const jumpToEvent = (id: string) => {
     // Wait for the dialog to restore focus to its launcher before navigating.
@@ -139,7 +146,7 @@ export function Matches({
   const available = players.filter((player) => !used.has(player.id))
   const trackedCount = teams.flat().filter((player) => player.tracked).length
   const staleEdit = editing !== null && !uncertain && editing.revision !== revision
-  const current = staleEdit && events.find(
+  const current = editing && events.find(
     (event): event is MatchEventView => event.kind === 'match' && event.id === editing?.id,
   )
   const saveBlocked = saving || busy || staleEdit || conflict || logNeedsReview ||
@@ -310,7 +317,22 @@ export function Matches({
     }
   }
 
-  const save = async (submit: React.FormEvent) => {
+  const preview = async (request: Proposal) => {
+    if (!onPreview) return
+    setProposal(request)
+    try {
+      const result = await onPreview(request.id, request.change, request.base)
+      // A cancelled or replaced request must never reopen the dialog.
+      setProposal(current => current === request ? { ...request, result } : current)
+    } catch (problem) {
+      setProposal(current => current === request ? {
+        ...request, conflict: problem instanceof WriteConflict,
+        error: problem instanceof Error ? problem.message : 'Could not preview this change.',
+      } : current)
+    }
+  }
+
+  const save = async (submit: React.FormEvent, inspect = false) => {
     submit.preventDefault()
     if (!remote || !canEdit || saveBlocked) return
     if (uncertain) return submitDraft(uncertain.input, uncertain.revision)
@@ -343,7 +365,7 @@ export function Matches({
       setError('A match needs some damage on the board.')
       return
     }
-    await submitDraft({
+    const input: MatchInput = {
       label: label.trim().slice(0, 60),
       winner,
       teams: teams.map((team, teamIndex) => ({
@@ -354,7 +376,13 @@ export function Matches({
           tracked: player.tracked,
         })),
       })),
-    }, editing ? editing.revision : revision)
+    }
+    if (inspect && editing && editing.revision !== undefined) {
+      setError('')
+      return preview({ id: editing.id, base: editing.revision, change: { input },
+        action: 'Save changes', label: input.label, placement: current?.placement })
+    }
+    await submitDraft(input, editing ? editing.revision : revision)
   }
 
   const run = async (action: () => Promise<void>) => {
@@ -372,6 +400,27 @@ export function Matches({
     } finally {
       setBusy(false)
     }
+  }
+
+  const changeRow = (event: MatchEventView, action: 'Move earlier' | 'Move later' | 'Delete match',
+    position?: number) => {
+    if (onPreview && revision !== undefined) {
+      void preview({ id: event.id, label: event.label, base: revision, action,
+        change: position === undefined ? { remove: true } : { position } })
+    } else if (position !== undefined) {
+      void run(() => onMove(event.id, position))
+    } else if (window.confirm('Delete this match and recalculate all later ratings?')) {
+      void run(() => onDelete(event.id))
+    }
+  }
+
+  const applyPreview = () => {
+    if (!proposal?.result || staleProposal || !canEdit || saving || busy) return
+    const { id, change, base } = proposal
+    setProposal(null)
+    if ('input' in change) void submitDraft(change.input, base)
+    else if ('remove' in change) void run(() => onDelete(id, base))
+    else void run(() => onMove(id, change.position, base))
   }
 
   const reviewChanges = async () => {
@@ -452,6 +501,10 @@ export function Matches({
         onLoadMore={onLoadOlder} onClose={() => setInsights(false)} />}
       {remote && exploring && <LogExplorer players={players} events={events} total={logLength}
         canExport={canEdit} onLoadOlder={onLoadOlder} onJump={jumpToEvent} onClose={() => setExploring(false)} />}
+      {remote && canEdit && proposal && <RatingImpact proposal={proposal} stale={staleProposal}
+        onClose={() => setProposal(null)} onApply={applyPreview}
+        onRefresh={() => { setProposal(null); void run(reviewChanges) }}
+        onRetry={() => void preview({ ...proposal, error: undefined })} />}
       {remote && canEdit && workbench && <MatchWorkbench
         players={players} events={events} total={logLength} revision={revision} logBehind={logBehind}
         onCommit={(input, base) => onSave(input, undefined, base)}
@@ -509,7 +562,7 @@ export function Matches({
               onRefresh={reviewChanges}
             />
           ) : (
-          <form className="match-form" onSubmit={save} ref={formRef}>
+          <form className="match-form" onSubmit={event => void save(event)} ref={formRef}>
           <fieldset className="match-fields" aria-label="Match details" disabled={saving || Boolean(uncertain)}>
           <div className="match-form-head">
             <input
@@ -525,7 +578,9 @@ export function Matches({
             )}
           </div>
 
-          <p className="hint">Select the winning team and enter damage for every player. Use 0 for no damage.</p>
+          <p className="hint">{current?.placement
+            ? 'The original finishing order and team count are fixed. Check players and damage before previewing.'
+            : 'Select the winning team and enter damage for every player. Use 0 for no damage.'}</p>
 
           <div className="match-teams">
             {teams.map((team, teamIndex) => (
@@ -533,7 +588,7 @@ export function Matches({
                 <div className="match-team-head">
                   <div className="match-team-actions">
                     <span className="match-team-name">Team {teamIndex + 1}</span>
-                    {teams.length > 2 && (
+                    {!current?.placement && teams.length > 2 && (
                       <button
                         type="button"
                         className="icon-button"
@@ -544,7 +599,9 @@ export function Matches({
                       </button>
                     )}
                   </div>
-                  <label className="winner-choice">
+                  {current?.placement ? (
+                    <span>{current.places ? 'Place ' + current.places[teamIndex] : 'Placement unavailable'}</span>
+                  ) : <label className="winner-choice">
                     <input
                       type="radio"
                       name="winner"
@@ -553,7 +610,7 @@ export function Matches({
                       onChange={() => setWinner(teamIndex)}
                     />
                     {winner === teamIndex ? 'Won' : 'Winner'}
-                  </label>
+                  </label>}
                 </div>
                 <ul className="match-player-list">
                   {team.map((player) => (
@@ -613,7 +670,7 @@ export function Matches({
             ))}
           </div>
 
-          <div className="match-teams-foot">
+          {!current?.placement && <div className="match-teams-foot">
             <button
               type="button"
               className="quiet"
@@ -622,7 +679,7 @@ export function Matches({
             >
               + Team
             </button>
-          </div>
+          </div>}
           </fieldset>
 
           {conflict || uncertain ? (
@@ -641,7 +698,8 @@ export function Matches({
                 <>
                   <div>
                     <strong>The group changed. Compare your draft with the saved match.</strong>
-                    <p>{current.label || 'Untitled match'} · Team {current.winner + 1} won</p>
+                    <p>{current.label || 'Untitled match'} · {current.placement
+                      ? 'Placement' : 'Team ' + (current.winner + 1) + ' won'}</p>
                     {current.teams.map((team, index) => (
                       <p key={index}>
                         Team {index + 1} · {team.players.map((player) =>
@@ -672,6 +730,10 @@ export function Matches({
             <button className="primary" disabled={saveBlocked}>
               {saving ? 'Saving…' : uncertain ? 'Retry unchanged' : editing ? 'Save changes' : 'Log match'}
             </button>
+            {editing && !uncertain && onPreview && revision !== undefined && (
+              <button type="button" className="quiet" aria-haspopup="dialog" disabled={saveBlocked}
+                onClick={event => void save(event, true)}>Preview ratings</button>
+            )}
             {(editing || trackedCount > 0) && (
               <button type="button" className="quiet" disabled={saving || busy} onClick={reset}>
                 {editing ? 'Cancel' : 'Clear entry'}
@@ -743,7 +805,7 @@ export function Matches({
                       </span>
                     </span>
                     <span className="match-score">
-                      Team {event.winner + 1} won
+                      {event.placement ? 'Placement' : 'Team ' + (event.winner + 1) + ' won'}
                     </span>
                     <span className="match-caret" aria-hidden="true">
                       +
@@ -754,7 +816,8 @@ export function Matches({
                       <div className="match-detail-team" key={teamIndex}>
                         <span className="match-detail-name">
                           Team {teamIndex + 1}
-                          {teamIndex === event.winner ? ' · won' : ''}
+                          {event.places ? ' · Place ' + event.places[teamIndex]
+                            : !event.placement && teamIndex === event.winner ? ' · won' : ''}
                         </span>
                         <ul>
                           {team.players.map((player, slot) => (
@@ -827,7 +890,8 @@ export function Matches({
                         type="button"
                         className="quiet"
                         disabled={index <= 0 || saving || busy}
-                        onClick={() => void run(() => onMove(event.id, index - 1))}
+                        aria-haspopup={onPreview && revision !== undefined ? 'dialog' : undefined}
+                        onClick={() => changeRow(event, 'Move earlier', index - 1)}
                       >
                         Earlier
                       </button>
@@ -835,7 +899,8 @@ export function Matches({
                         type="button"
                         className="quiet"
                         disabled={index >= logLength - 1 || saving || busy}
-                        onClick={() => void run(() => onMove(event.id, index + 1))}
+                        aria-haspopup={onPreview && revision !== undefined ? 'dialog' : undefined}
+                        onClick={() => changeRow(event, 'Move later', index + 1)}
                       >
                         Later
                       </button>
@@ -843,10 +908,8 @@ export function Matches({
                         type="button"
                         className="quiet"
                         disabled={saving || busy}
-                        onClick={() => {
-                          if (window.confirm('Delete this match and recalculate all later ratings?'))
-                            void run(() => onDelete(event.id))
-                        }}
+                        aria-haspopup={onPreview && revision !== undefined ? 'dialog' : undefined}
+                        onClick={() => changeRow(event, 'Delete match')}
                       >
                         Delete
                       </button>

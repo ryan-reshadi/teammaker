@@ -523,13 +523,60 @@ test('a lost POST retries unchanged, then a stale edit requires a comparison wit
     expect(document.querySelector('.match-review')?.textContent).toContain('Other version')
     expect(label.value).toBe('My version')
     await click('Keep my draft for this version')
-    await click('Save changes')
+    await click('Preview ratings')
+    await waitForText('2 ratings change')
+    const saved = await jsonOf<{ events: { label: string }[] }>(await api(OWNER, path + '/matches'))
+    expect(saved.events[0]!.label).toBe('Other version')
+    await act(async () => { document.querySelector<HTMLButtonElement>('.rating-impact header button')!.click() })
+    expect(label.value).toBe('My version')
+    await click('Preview ratings')
+    await waitForText('2 ratings change')
+    await act(async () => { document.querySelector<HTMLButtonElement>('.rating-impact footer button')!.click() })
     await waitFor(() => Boolean(document.querySelector('.match-log')?.textContent?.includes('My version')), 'reviewed edit')
     expect(document.querySelectorAll('.match-row')).toHaveLength(1)
   } finally {
     globalThis.fetch = original
   }
 }, 30_000)
+
+test('a historical placement stays out of single-winner exports and preserves finishing order in preview', async () => {
+  const created = await api(OWNER, '/api/groups', 'POST', { name: 'Placement history' })
+  const { group } = await jsonOf<{ group: { id: string } }>(created)
+  const path = '/api/groups/' + group.id
+  const seeded = await api(OWNER, path + '/players', 'POST', {
+    players: [{ name: 'Stone', skill: 5 }, { name: 'Maple', skill: 5 }],
+  })
+  const { players } = await jsonOf<{ players: { id: string; name: string }[] }>(seeded)
+  const teams = players.map(({ id, name }) => ({ players: [{ id, name, tracked: true, damage: 100 }] }))
+  const payload = { label: 'Old finals', formula: 3, places: [2, 1], winner: 0, teams }
+  await env.DB!.prepare(`INSERT INTO rating_events
+    (id, owner_sub, group_id, position, kind, payload, created_at, updated_at)
+    VALUES (?, ?, ?, 0, 'match', ?, 1, 1)`)
+    .bind('old-final', OWNER.sub, group.id, JSON.stringify(payload)).run()
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  await waitForText('Old finals')
+  const press = async (label: string, scope = '.matches') => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>(scope + ' button'))
+      .find(b => b.textContent?.trim() === label && !b.disabled)
+    expect(button).toBeTruthy()
+    await act(async () => { button!.click() })
+  }
+  await press('Search log')
+  await press('Review export', '.log-explorer')
+  expect(q<DomNode>('.log-export')?.textContent).toContain('1 placement result')
+  expect(q('.log-export button')).toBeNull()
+  await press('Close', '.log-explorer')
+  await press('Edit')
+  expect(q('.match-form input[name=winner]')).toBeNull()
+  expect(q<DomNode>('.match-form')?.textContent).toContain('Place 2')
+  expect(q<DomNode>('.match-form')?.textContent).not.toContain('+ Team')
+  await press('Preview ratings')
+  await waitForText('original finishing order still determines placement')
+  await press('Cancel', '.rating-impact')
+  const log = await jsonOf<{ events: { places: number[] }[] }>(await api(OWNER, path + '/matches'))
+  expect(log.events[0]!.places).toEqual([2, 1])
+})
 
 test('a confirmed match survives a failed refresh, and moves use whole-log ranks', async () => {
   const response = await api(OWNER, '/api/groups', 'POST', { name: 'Match recovery' })
@@ -554,8 +601,13 @@ test('a confirmed match survives a failed refresh, and moves use whole-log ranks
   const real = globalThis.fetch
   let posts = 0
   let failRefresh = true
+  let failPreview = true
   let position: number | undefined
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/preview') && failPreview) {
+      failPreview = false
+      return Response.json({ error: 'Preview unavailable' }, { status: 503 })
+    }
     if (String(input).endsWith('/matches')) {
       if (init?.method === 'POST') posts++
       else if (failRefresh) {
@@ -586,6 +638,12 @@ test('a confirmed match survives a failed refresh, and moves use whole-log ranks
     expect(button('Later').disabled).toBe(true)
     expect(button('Earlier').disabled).toBe(false)
     await act(async () => { button('Earlier').click() })
+    await waitForText('Preview unavailable')
+    expect(position).toBeUndefined()
+    await act(async () => { button('Retry preview').click() })
+    await waitFor(() => !!button('Move earlier') && !button('Move earlier').disabled, 'move preview')
+    expect(position).toBeUndefined()
+    await act(async () => { button('Move earlier').click() })
     await waitFor(() => position !== undefined && !button('Earlier').disabled, 'move')
     expect(position).toBe(148)
   } finally {

@@ -1,5 +1,5 @@
 import { isSameOriginRequest } from '@freebuff/auth'
-import { Hono } from 'hono'
+import { Hono, type Context, type Handler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
   DEFAULT_K_FACTOR,
@@ -26,6 +26,7 @@ import {
   type MatchTeamInput,
   type RatingEvent,
   type RatingEventView,
+  type RatingPreview,
   type ReplayResult,
 } from '../shared/elo'
 import { viewsFromOutcomes } from '../shared/profile'
@@ -720,18 +721,13 @@ function appendEvent(db: Database, groupId: string, actor: string, event: Rating
 const insertResultSql =
   'INSERT INTO rating_results (event_id, owner_sub, group_id, slot, player_id, name, elo_before, elo_after, delta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
 
-/**
- * Rebuilds every rating from the log, then writes the affected bookkeeping
- * rows. `from` is the earliest position whose outcome can have changed.
- */
-async function recompute(
+/** The preview and commit share the same base ratings, K factors and historical formulas. */
+async function replayRatings(
   db: Database,
   groupId: string,
-  from: number,
-  statements: Statement[],
   planned: RatingEvent[] | ((events: RatingEvent[]) => RatingEvent[]),
   changed?: PlayerRow,
-): Promise<Player[]> {
+) {
   const players = await db
     .prepare(
       'SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at, base_elo, deleted_at FROM players WHERE group_id = ? ORDER BY created_at ASC, id ASC',
@@ -746,6 +742,47 @@ async function recompute(
   const events = Array.isArray(planned) ? planned : planned(await loadEvents(db, groupId, true))
   const kFactor = await getKFactor(db, groupId)
   const legacyK = await getLegacyK(db, groupId, kFactor)
+  const roster: MatchRoster[] = players.results.map((player) => ({
+    id: player.id,
+    name: player.name,
+    baseElo: player.base_elo,
+  }))
+  const { elos, outcomes }: ReplayResult = replay(events, roster, kFactor, legacyK)
+  return { players, events, elos, outcomes }
+}
+
+async function previewRatings(c: Context<AppContext>, events: RatingEvent[], from: number) {
+  const db = c.get('db')
+  const groupId = c.get('groupId')
+  const revision = c.get('access')!.rev
+  const { players, elos } = await replayRatings(db, groupId, events)
+  // Recheck after the last read. The eventual write still requires the same revision.
+  const latest = await db.prepare('SELECT rev FROM groups WHERE id = ? AND deleted_at IS NULL')
+    .bind(groupId).first<{ rev: number }>()
+  if (latest?.rev !== revision)
+    return c.json({ error: 'Group changed during preview. Refresh and review again.' }, 409)
+  const changes: RatingPreview['changes'] = []
+  for (const player of players.results) {
+    const after = elos.get(player.id) ?? player.elo
+    if (after !== player.elo)
+      changes.push({ id: player.id, name: player.name, before: player.elo, after,
+        archived: player.deleted_at != null })
+  }
+  changes.sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before))
+  c.header('Cache-Control', 'no-store')
+  return c.json({ revision, changes, replayed: events.filter(e => e.position >= from).length } satisfies RatingPreview)
+}
+
+/** Write bookkeeping from the earliest position whose outcome can have changed. */
+async function recompute(
+  db: Database,
+  groupId: string,
+  from: number,
+  statements: Statement[],
+  planned: RatingEvent[] | ((events: RatingEvent[]) => RatingEvent[]),
+  changed?: PlayerRow,
+): Promise<Player[]> {
+  const { players, events, elos, outcomes } = await replayRatings(db, groupId, planned, changed)
   // `owner_sub` stays the group's creator for older readers and the existing
   // test queries; every route scopes by `group_id`.
   const owner = await db
@@ -753,12 +790,6 @@ async function recompute(
     .bind(groupId)
     .first<{ owner_sub: string }>()
   const ownerSub = owner?.owner_sub ?? groupId
-  const roster: MatchRoster[] = players.results.map((player) => ({
-    id: player.id,
-    name: player.name,
-    baseElo: player.base_elo,
-  }))
-  const { elos, outcomes }: ReplayResult = replay(events, roster, kFactor, legacyK)
 
   for (const player of players.results) {
     const elo = elos.get(player.id) ?? player.elo
@@ -1055,7 +1086,10 @@ async function matchViews(
       updatedAt: event.updatedAt,
       label: event.payload.label,
       winner: event.payload.winner,
-      ...(eventFormula(event.payload) === PLACEMENT_FORMULA ? { placement: true } : {}),
+      ...(eventFormula(event.payload) === PLACEMENT_FORMULA ? {
+        placement: true,
+        places: isPlacement(event.payload.places, teams.length) ? event.payload.places : undefined,
+      } : {}),
       teams,
     } satisfies MatchEventView
   })
@@ -1435,15 +1469,13 @@ export function createApp(
   app.use('/api/invites/:token/accept', sessionGuard(authenticate))
   app.use('/api/groups/:groupId', guard)
   app.use('/api/groups/:groupId/*', guard)
-  // A profile or the match list rebuilds the whole rating window. That is the
-  // expensive read a viewer can repeat, so it gets a generous per-account cap.
+  // Cap reads that rebuild the rating window, including editor previews.
   app.use('/api/groups/:groupId/*', async (c, next) => {
     const path = c.req.path
     const replay =
-      c.req.method === 'GET' &&
-      (path.endsWith('/matches') ||
-        path.endsWith('/profile') ||
-        path.endsWith('/history'))
+      (c.req.method === 'POST' && path.endsWith('/preview')) ||
+      (c.req.method === 'GET' &&
+        (path.endsWith('/matches') || path.endsWith('/profile') || path.endsWith('/history')))
     if (replay && !allowRequest(`read:${c.get('user').sub}`, 120, 60_000)) {
       c.header('Retry-After', '60')
       return c.json({ error: 'Too many requests. Please try again shortly.' }, 429)
@@ -1460,7 +1492,8 @@ export function createApp(
     if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return
     if (c.res.status < 200 || c.res.status >= 300) return
     const groupId = c.get('groupId')
-    if (!groupId || c.req.path.endsWith('/realtime-ticket')) return
+    if (!groupId || c.req.path.endsWith('/realtime-ticket') ||
+        (c.req.method === 'POST' && c.req.path.endsWith('/preview'))) return
     const work = (async () => {
       const row = await c
         .get('db')
@@ -3283,10 +3316,13 @@ export function createApp(
     return c.json({ match: { id, position }, players }, 201)
   })
 
-  app.patch('/api/groups/:groupId/matches/:matchId', groupWrite, async (c) => {
+  const changeMatch: Handler<AppContext> = async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
-    const id = c.req.param('matchId')
+    const id = c.req.param('matchId')!
+    const preview = c.req.method === 'POST'
+    if (preview && c.req.header('X-Group-Revision') !== String(c.get('access')!.rev))
+      return c.json({ error: 'Refresh the group before previewing this change.' }, 409)
     const row = await findEvent(db, groupId, id)
     if (!row || row.kind !== 'match')
       return c.json({ error: 'Match not found.' }, 404)
@@ -3294,6 +3330,10 @@ export function createApp(
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
     const patch = body as Record<string, unknown>
+    if (preview && patch.remove === true && Object.keys(patch).length === 1) {
+      const log = await loadEvents(db, groupId, true)
+      return previewRatings(c, log.filter(event => event.id !== id), row.position)
+    }
     if (
       Object.keys(patch).some((key) => key !== 'input' && key !== 'position') ||
       Object.keys(patch).length === 0
@@ -3305,7 +3345,7 @@ export function createApp(
     )
       return c.json({ error: 'That position is not valid.' }, 400)
 
-    const changes = c.get('changes')
+    const changes = preview ? [] : c.get('changes')
     let from = row.position
     let edited: MatchInput | undefined
     if ('input' in patch) {
@@ -3345,7 +3385,7 @@ export function createApp(
         // A malformed legacy payload is left unmarked, as it was.
       }
       edited = { ...input, ...marker }
-      changes.push(db.prepare(
+      if (!preview) changes.push(db.prepare(
         'UPDATE rating_events SET payload = ?, updated_at = ? WHERE id = ? AND group_id = ?',
       ).bind(JSON.stringify(edited), Date.now(), id, groupId))
     }
@@ -3365,15 +3405,19 @@ export function createApp(
           if (entry.position === position) return
           from = Math.min(from, entry.position, position)
           entry.position = position
-          changes.push(db.prepare(
+          if (!preview) changes.push(db.prepare(
             'UPDATE rating_events SET position = ? WHERE id = ? AND group_id = ?',
           ).bind(position, entry.id, groupId))
         })
       }
     }
+    if (preview) return previewRatings(c, log, from)
     const players = await recompute(db, groupId, from, changes, log)
     return c.json({ ok: true, players })
-  })
+  }
+
+  app.patch('/api/groups/:groupId/matches/:matchId', groupWrite, changeMatch)
+  app.post('/api/groups/:groupId/matches/:matchId/preview', changeMatch)
 
   app.delete('/api/groups/:groupId/matches/:matchId', groupWrite, async (c) => {
     const db = c.get('db')

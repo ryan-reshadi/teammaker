@@ -42,8 +42,8 @@ export type Store = {
   history: (playerId: string) => Promise<PlayerHistoryEntry[]>
   addMatch: (input: MatchInput, revision?: number) => Promise<Player[]>
   updateMatch: (id: string, input: MatchInput, revision?: number) => Promise<Player[]>
-  moveMatch: (id: string, position: number) => Promise<Player[]>
-  removeMatch: (id: string) => Promise<Player[]>
+  moveMatch: (id: string, position: number, revision?: number) => Promise<Player[]>
+  removeMatch: (id: string, revision?: number) => Promise<Player[]>
   setKFactor: (kFactor: number) => Promise<{ kFactor: number; players: Player[] }>
   /**
    * Reads a scoreboard screenshot on this device. `onProgress` carries the
@@ -253,11 +253,11 @@ function remoteStore(groupId: string, writes = new GroupWrites(groupId, '')): St
     async updateMatch(id, input, revision) {
       return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { input }), revision)
     },
-    async moveMatch(id, position) {
-      return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { position }))
+    async moveMatch(id, position, revision) {
+      return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { position }), revision)
     },
-    async removeMatch(id) {
-      return playerList(`${base}/matches/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    async removeMatch(id, revision) {
+      return playerList(`${base}/matches/${encodeURIComponent(id)}`, { method: 'DELETE' }, revision)
     },
     async setKFactor(kFactor) {
       return writes.send<{ kFactor: number; players: Player[] }>(

@@ -19,9 +19,11 @@ import {
   DEFAULT_K_FACTOR,
   MAX_EVENTS,
   ratingFromPatch,
+  type MatchCorrection,
   type MatchInput,
   type MatchesResponse,
   type RatingEventView,
+  type RatingPreview,
   type SquashInfo,
 } from '../shared/elo'
 import type {
@@ -1219,10 +1221,27 @@ export function App() {
     [store, canEdit, refreshAfterWrite, ownWrite, visit],
   )
 
+  const previewMatch = useCallback(async (id: string, change: MatchCorrection, base: number) => {
+    const response = await fetch(groupBase + '/matches/' + encodeURIComponent(id) + '/preview', {
+      ...json('POST', change),
+      headers: { 'Content-Type': 'application/json', 'X-Group-Revision': String(base) },
+      cache: 'no-store',
+    })
+    if (response.status === 409 || !visit.active)
+      throw new WriteConflict('The group changed. Review this entry again.')
+    if (!response.ok) {
+      const issue = await response.json().catch(() => null) as { error?: string } | null
+      throw new Error(issue?.error || 'Could not preview this change. Try again.')
+    }
+    const result = await response.json() as RatingPreview
+    if (result.revision !== base) throw new WriteConflict('The group changed during preview.')
+    return result
+  }, [groupBase, visit])
+
   const removeMatch = useCallback(
-    async (id: string) => {
+    async (id: string, base?: number) => {
       if (!store || !canEdit) return
-      const { value: next, replayed } = await ownWrite(() => store.removeMatch(id))
+      const { value: next, replayed } = await ownWrite(() => store.removeMatch(id, base))
       if (!visit.active || replayed) return
       setPlayers(next)
       await refreshAfterWrite()
@@ -1231,9 +1250,9 @@ export function App() {
   )
 
   const moveMatch = useCallback(
-    async (id: string, position: number) => {
+    async (id: string, position: number, base?: number) => {
       if (!store || !canEdit) return
-      const { value: next, replayed } = await ownWrite(() => store.moveMatch(id, position))
+      const { value: next, replayed } = await ownWrite(() => store.moveMatch(id, position, base))
       if (!visit.active || replayed) return
       setPlayers(next)
       await refreshAfterWrite()
@@ -2661,6 +2680,7 @@ export function App() {
                 revision={revision}
                 onReviewChanges={reviewWorkspace}
                 onSave={saveMatch}
+                onPreview={previewMatch}
                 onDelete={removeMatch}
                 onMove={moveMatch}
                 onKFactor={changeKFactor}
