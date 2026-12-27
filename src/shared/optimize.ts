@@ -297,12 +297,16 @@ export function optimize(
 
   const found: Candidate[] = []
   let bestElo = 0
-  let bestCandidate: Candidate | null = null
+  // The Elo floor rises as better lineups arrive. A capped list ordered by
+  // hits alone can fill with weaker lineups that later become ineligible.
+  // Keep one leader per hit count (at most goalCount + 1) independently.
+  const leaders = new Map<number, Candidate>()
 
   const consider = (candidate: Candidate) => {
     if (candidate.totalElo > bestElo) bestElo = candidate.totalElo
-    if (!bestCandidate || candidate.totalElo > bestCandidate.totalElo)
-      bestCandidate = candidate
+    const leader = leaders.get(candidate.hits)
+    if (!leader || byScore(candidate, leader) < 0)
+      leaders.set(candidate.hits, candidate)
     // Identical teams can be labelled either way round; the canonical key
     // makes the duplicate invisible instead of filling the result page with it.
     if (found.some((entry) => entry.key === candidate.key)) return
@@ -393,15 +397,6 @@ export function optimize(
       prefix[slot + Math.min(space, playerCount - slot)]! - prefix[slot]!
     if (bestElo > 0 && placedElo + reachable < bestElo - allowance) return
 
-    // A player only sits when the roster outnumbers the slots: every requested
-    // place is filled whenever the roster can fill it.
-    if (left >= space && canBench(playerIndex)) {
-      benched[playerIndex] = 1
-      walk(slot + 1)
-      benched[playerIndex] = 0
-      if (cut) return
-    }
-
     const candidates: number[] = []
     for (let team = 0; team < teamCount; team++) {
       if (members[team]!.length >= goals[team]!.size) continue
@@ -426,17 +421,24 @@ export function optimize(
       members[team]!.pop()
       if (cut) return
     }
+
+    // Try placing stronger players first to raise the bound early, especially
+    // when the greedy seed violated a pair rule. Still fill every possible slot.
+    if (left >= space && canBench(playerIndex)) {
+      benched[playerIndex] = 1
+      walk(slot + 1)
+      benched[playerIndex] = 0
+    }
   }
 
   walk(0)
 
   const floor = bestElo - allowance
   const qualifying = found.filter((candidate) => candidate.totalElo >= floor)
-  // The best lineup is always eligible, even if the storage cap dropped it
-  // while a tag-rich but weaker candidate took its place.
-  if (bestCandidate && !qualifying.includes(bestCandidate))
-    qualifying.push(bestCandidate)
-  const computed = selectDiverse(qualifying.sort(byScore), maxArrangements)
+  const seen = new Set(qualifying.map((candidate) => candidate.key))
+  for (const leader of leaders.values())
+    if (leader.totalElo >= floor && !seen.has(leader.key)) qualifying.push(leader)
+  const computed = selectDiverse(qualifying.sort(byScore), Math.min(maxResults, maxArrangements))
 
   const toArrangement = (candidate: Candidate): OptimizeArrangement => {
     const teams = goals.map((goal, team) => {

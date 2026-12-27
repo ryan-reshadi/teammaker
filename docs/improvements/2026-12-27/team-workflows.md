@@ -36,3 +36,13 @@ against two 390s was rejected at zero tolerance by a 1.14e-13 rounding
 residue. Counting and display now snap gaps within 1e-9 of an integer.
 Three new tests failed before the fix, including 28 comparisons with an
 independent enumeration of rosters of 3–9 players.
+After the fix, 39 balance, custom and presentation tests passed.
+
+## Optimize ranking
+
+For six players with a required pair, two tag goals and four slots, a one-entry
+candidate pool returned zero goals at 3,000 Elo. A larger pool found one at
+the same Elo. The search now keeps the strongest candidate at each tag score
+and explores placements before benching stronger players. The regression
+compares capped and uncapped results at four allowances, including the 100
+points needed to cover both goals.

@@ -12,6 +12,26 @@ const roster = (
 // instead of letting them depend on the wall clock.
 const SEARCH = { timeBudgetMs: 5000, maxNodes: 2_000_000 } as const
 
+test('a capped pool preserves the best eligible tag score under hard pairs', () => {
+  const players = roster([
+    ['a', 900], ['b', 800], ['c', 700, ['x']], ['d', 600],
+    ['e', 500, ['y']], ['f', 400],
+  ])
+  const plan = {
+    goals: [{ size: 3, tags: ['x'] }, { size: 1, tags: ['y'] }],
+    pairRules: [{ a: 'a', b: 'b', kind: 'together' as const }],
+    ...SEARCH,
+  }
+  for (const eloAllowance of [0, 99, 100, 500]) {
+    const full = optimize(players, { ...plan, eloAllowance })
+    const capped = optimize(players, { ...plan, eloAllowance, maxResults: 1 })
+    expect(capped.exhaustive).toBe(true)
+    expect(capped.arrangements).toEqual(full.arrangements.slice(0, 1))
+    expect(capped.arrangements[0]!.hits).toBe(eloAllowance >= 100 ? 2 : 1)
+    expect(capped.arrangements[0]!.totalElo).toBe(eloAllowance >= 100 ? 2900 : 3000)
+  }
+})
+
 test('each team is filled to its own size with the strongest players', () => {
   const players = roster([
     ['a', 900],
