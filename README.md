@@ -203,6 +203,10 @@ Rounds and Matches. Generation controls stay with the builder.
   log** retries the read alone. The elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
+- **[Match intelligence](docs/improvements/2026-12-27/intelligence.md)** in Matches
+  shows a player's form, Elo path, damage share and results with and against
+  others. Filter by recent appearances or minimum games. Download numeric
+  totals only when you choose.
 - **Profiles** — every roster player has a profile: record and win rate, current
   and longest streaks, last-10 form, peak and lowest elo, their average share of
   their team's damage, an elo chart, recent matches, the most and least common

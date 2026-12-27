@@ -2766,6 +2766,17 @@ button.generate {
   margin-top: 20px;
 }
 
+.match-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.match-tools .tool-button {
+  min-height: 40px;
+}
+
 .match-form {
   display: grid;
   gap: 12px;
