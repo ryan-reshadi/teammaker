@@ -273,6 +273,61 @@ afterAll(async () => {
 
 // ── Journey ───────────────────────────────────────────────────────────────
 
+test('a failed group read and a late add cannot mix two rosters', async () => {
+  const create = async (name: string) => {
+    const response = await api(OWNER, '/api/groups', 'POST', { name })
+    const { group } = await jsonOf<{ group: { id: string } }>(response)
+    await api(OWNER, `/api/groups/${group.id}/players`, 'POST', {
+      players: [{ name: `${name} player`, skill: 5 }],
+    })
+    return group.id
+  }
+  const first = await create('North')
+  const second = await create('South')
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, first)
+  await mount(OWNER)
+  await waitForText('North player')
+  const real = globalThis.fetch
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let pending = false
+  let failed = false
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith(`/${second}/players`) && !failed) {
+      failed = true
+      return Response.json({ error: 'Try South again' }, { status: 503 })
+    }
+    const response = await real(input, init)
+    if (String(input).endsWith(`/${first}/players`) && init?.method === 'POST') {
+      pending = true
+      await gate
+    }
+    return response
+  }) as typeof fetch
+  try {
+    await typeInto(q<Field>('input[aria-label="New player name"]')!, 'Late player')
+    await submit(q<DomNode>('form.add-form')!)
+    await waitFor(() => pending, 'pending add')
+    await typeInto(q<Field>('.group-select')!, second)
+    await waitForText('Try South again')
+    await waitFor(() => Boolean(q('.roster')), 'second group')
+    expect(bodyText()).not.toContain('North player')
+    await act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    expect(bodyText()).not.toContain('Late player')
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Retry loading group')
+    await act(async () => { retry!.click() })
+    await waitForText('South player')
+    expect(bodyText()).not.toContain('Late player')
+  } finally {
+    release()
+    globalThis.fetch = real
+  }
+})
+
 test("an own edit stays silent while a teammate's edit is announced", async () => {
   const created = await api(OWNER, '/api/groups', 'POST', { name: 'Live sync' })
   expect(created.status).toBe(201)

@@ -61,3 +61,11 @@ Renaming a player invalidates generated results before they can be saved.
 The six targeted suites passed 106 tests. Rebuilding the tracked API also
 picked up the request, member cap and placement fixes already in source at
 baseline. The generated file had lagged those commits.
+
+## Group isolation
+
+Previously a failed read during a group switch could leave the last roster
+or match log in view. The app clears group data on switch and ties reads,
+write completions and revision counters to a single visit. A failed load
+offers a retry. The integration test holds a completed add for North,
+fails South's roster request, releases the old response and retries South.

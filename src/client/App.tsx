@@ -209,12 +209,7 @@ export function App() {
   const [offline, setOffline] = useState(false)
   const [saved, setSaved] = useState('')
   const [live, setLive] = useState<{ text: string; warn?: boolean } | null>(null)
-  // The newest revision whose data has landed here, so a poll never reports
-  // this tab's own write as a teammate's. `ownWrites` counts local writes since
-  // then; `writing` holds the poll still while one is in flight.
-  const seenRev = useRef<number | null>(null)
-  const ownWrites = useRef(0)
-  const writing = useRef(0)
+  const [loadFailed, setLoadFailed] = useState(false)
   /** Members connected to the open group's room, this tab included. */
   const [presence, setPresence] = useState<string[]>([])
   const [realtime, setRealtime] = useState<RealtimeStatus | 'off'>('off')
@@ -287,6 +282,31 @@ export function App() {
   /** Reads come from the server for a member, a guest or a gallery visitor. */
   const server = remote || Boolean(guestAccess) || Boolean(openedGroupId)
 
+  // One lifetime per visit, including A → B → A. Delayed completions from
+  // the first visit cannot change the next visit's data or revision counters.
+  const visit = useMemo(() => ({
+    active: true, seenRev: null as number | null, ownWrites: 0, writing: 0,
+    refreshing: false, logVersion: 0,
+  }), [activeId, server])
+  useLayoutEffect(() => {
+    visit.active = true
+    setPlayers([])
+    setEvents([])
+    setEventTotal(0)
+    setBenchCounts(null)
+    setSquashed(null)
+    setKFactor(DEFAULT_K_FACTOR)
+    setRounds([])
+    setSitOuts([])
+    setCollapsed([])
+    setRequests([])
+    setConnectedPlayers([])
+    setSaved('')
+    setLive(null)
+    setLoadFailed(false)
+    return () => { visit.active = false }
+  }, [visit])
+
   const guestGroup = useMemo<GroupDetail | null>(() => {
     if (!session || server) return null
     return {
@@ -308,7 +328,8 @@ export function App() {
       averageElo: null,
     }
   }, [session, server, players.length, guestTags])
-  const activeGroup: GroupDetail | null = server ? group : guestGroup
+  const current = server ? group : guestGroup
+  const activeGroup = current?.id === activeId ? current : null
   const role: GroupRole = activeGroup?.role ?? 'viewer'
   const canEdit = role !== 'viewer'
   const groupBase = activeId ? `/api/groups/${encodeURIComponent(activeId)}` : ''
@@ -424,11 +445,18 @@ export function App() {
       setBrowse(explore)
       setGroupsOpen(readGroupsRoute())
       // Back out of an opened group returns to the list it came from.
-      if (explore || readGroupsRoute()) setOpenedGroupId(null)
+      if ((explore || readGroupsRoute()) && openedGroupId) {
+        setOpenedGroupId(null)
+        setGroup(null)
+        const preferred = readActiveGroupId()
+        setActiveId(remote
+          ? groups.find((entry) => entry.id === preferred)?.id ?? groups[0]?.id ?? null
+          : guestAccess?.groupId ?? 'local')
+      }
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [openedGroupId, remote, groups, guestAccess])
 
   // The roster stays put behind the full-screen view.
   useEffect(() => {
@@ -465,12 +493,14 @@ export function App() {
    * window, so the page the reader loaded never changes who should sit out.
    */
   const applyMatches = useCallback((loaded: MatchesResponse) => {
+    if (!visit.active) return
+    visit.logVersion++
     setEvents(loaded.events)
     setKFactor(loaded.kFactor)
     setSquashed(loaded.squashed)
     setBenchCounts(loaded.bench ?? null)
     setEventTotal(loaded.total ?? loaded.events.length)
-  }, [])
+  }, [visit])
 
   /**
    * Pending claims (editors see them all, everyone else only theirs), plus
@@ -483,14 +513,16 @@ export function App() {
         connected: boolean
         playerIds?: string[]
       }>(`/api/groups/${encodeURIComponent(groupId)}/player-requests`)
+      if (!visit.active) return
       setRequests(body.requests)
       setConnectedPlayers(body.playerIds ?? [])
     } catch {
       // The review panel is secondary: a failed read simply leaves it empty.
+      if (!visit.active) return
       setRequests([])
       setConnectedPlayers([])
     }
-  }, [])
+  }, [visit])
 
   useEffect(() => {
     let liveRequest = true
@@ -671,8 +703,10 @@ export function App() {
         setSitOuts(readSitOuts(activeId))
         setCollapsed(readCollapsed(activeId))
         setError(loaded.failure ?? '')
+        setLoadFailed(Boolean(loaded.failure))
         if (server) {
           if (remote) await loadRequests(activeId)
+          if (!liveRequest) return
           const response = await fetch(
             `/api/groups/${encodeURIComponent(activeId)}`,
           )
@@ -683,7 +717,7 @@ export function App() {
           if (!liveRequest) return
           if (response.ok && body?.group) {
             setGroup(body.group)
-            seenRev.current = body.group.rev
+            visit.seenRev = body.group.rev
             // Snaps saved before groups lived on the account. Bring them into
             // this browser once; the server copy stays read-only.
             if (
@@ -702,10 +736,16 @@ export function App() {
                 if (merged && liveRequest) setRounds(merged)
               }
             }
-          } else if (body?.error) setError(body.error)
+          } else {
+            setLoadFailed(true)
+            setError(body?.error ?? 'The group could not be loaded.')
+          }
         }
       } catch (problemValue) {
-        if (liveRequest) setError(message(problemValue))
+        if (liveRequest) {
+          setLoadFailed(true)
+          setError(message(problemValue))
+        }
       } finally {
         if (liveRequest) setReady(true)
       }
@@ -721,11 +761,11 @@ export function App() {
     const body = (await response.json().catch(() => null)) as {
       group?: GroupDetail
     } | null
-    if (response.ok && body?.group) {
+    if (visit.active && response.ok && body?.group) {
       setGroup(body.group)
-      seenRev.current = body.group.rev
+      visit.seenRev = body.group.rev
     }
-  }, [server, activeId])
+  }, [server, activeId, visit])
 
   /**
    * Claims the revision a local write produced. `GET .../rev` is one small read:
@@ -743,33 +783,33 @@ export function App() {
       if (!response.ok) return
       const body = (await response.json()) as { rev: number }
       const claimed = claimOwnRevision({
-        seen: seenRev.current,
-        ownWrites: ownWrites.current,
+        seen: visit.seenRev,
+        ownWrites: visit.ownWrites,
         rev: body.rev,
       })
       if (claimed !== null) {
-        seenRev.current = claimed
-        ownWrites.current = 0
+        visit.seenRev = claimed
+        visit.ownWrites = 0
       }
     } catch {
       // The poll still sees the change; it just cannot tell whose it was.
     }
-  }, [server, activeId])
+  }, [server, activeId, visit])
 
   /** One local write: the poll stands still until its revision is claimed. */
   const ownWrite = useCallback(
     async <T,>(run: () => Promise<T>): Promise<T> => {
-      writing.current += 1
-      ownWrites.current += 1
+      visit.writing += 1
+      visit.ownWrites += 1
       try {
         const result = await run()
         await markOwnWrite()
         return result
       } catch (problem) {
-        ownWrites.current = Math.max(0, ownWrites.current - 1)
+        visit.ownWrites = Math.max(0, visit.ownWrites - 1)
         throw problem
       } finally {
-        writing.current -= 1
+        visit.writing -= 1
       }
     },
     [markOwnWrite],
@@ -780,13 +820,14 @@ export function App() {
     if (!activeId) return false
     const loaded = await loadWorkspace(storeFor(activeId))
     // Live sync stays all-or-nothing: never mix a new roster with an old log.
-    if (loaded.failure) return false
+    if (!visit.active || loaded.failure) return false
+    setLoadFailed(false)
     if (loaded.players) setPlayers(loaded.players)
     if (loaded.matches) applyMatches(loaded.matches)
     await reloadGroup()
     if (remote) await loadRequests(activeId)
-    return true
-  }, [activeId, remote, storeFor, reloadGroup, applyMatches, loadRequests])
+    return visit.active
+  }, [activeId, remote, storeFor, reloadGroup, applyMatches, loadRequests, visit])
 
   /** Membership can be revoked while the tab is open; drop what was shared. */
   const loseAccess = useCallback(async () => {
@@ -799,7 +840,7 @@ export function App() {
       return
     }
     setGroup(null)
-    seenRev.current = null
+    visit.seenRev = null
     setPlayers([])
     setEvents([])
     setRounds([])
@@ -818,18 +859,14 @@ export function App() {
     if (remote) await refreshGroups()
   }, [guestAccess, remote, refreshGroups, openedGroupId])
 
-  // A reload can outlive the tick that started it; the guard keeps a slow one
-  // from being restarted, so two responses never land out of order.
-  const refreshing = useRef(false)
-
   // Live sync: every content write bumps the group's rev, so one small poll is
   // enough to know when to reload the authoritative data.
   useEffect(() => {
-    if (!server || !activeId || !group) return
+    if (!server || !activeId || group?.id !== activeId) return
     let cancelled = false
     const tick = async () => {
       if (document.visibilityState !== 'visible') return
-      if (refreshing.current || writing.current > 0) return
+      if (visit.refreshing || visit.writing > 0) return
       try {
         const response = await fetch(
           `/api/groups/${encodeURIComponent(activeId)}/rev`,
@@ -842,15 +879,16 @@ export function App() {
         }
         if (!response.ok) return
         const body = (await response.json()) as { rev: number }
-        if (body.rev === (seenRev.current ?? group.rev)) return
-        refreshing.current = true
+        if (cancelled || visit.writing > 0 || visit.refreshing) return
+        if (body.rev === (visit.seenRev ?? group.rev)) return
+        visit.refreshing = true
         let applied = false
         try {
           applied = await reloadWorkspace()
         } catch {
           applied = false
         } finally {
-          refreshing.current = false
+          visit.refreshing = false
         }
         if (cancelled) return
         // A revision counts as seen only once its data has landed: a failed
@@ -859,9 +897,9 @@ export function App() {
           setLive({ text: 'Could not refresh — retrying', warn: true })
           return
         }
-        seenRev.current = body.rev
+        visit.seenRev = body.rev
         setLive({ text: 'Updated from a teammate' })
-        window.setTimeout(() => setLive(null), 4000)
+        window.setTimeout(() => { if (visit.active) setLive(null) }, 4000)
       } catch {
         // A missed poll is harmless; the next one retries.
       }
@@ -887,16 +925,16 @@ export function App() {
   // broadcast only names the revision to fetch, and every ready re-syncs.
   const applyRevision = useCallback(
     async (rev: number) => {
-      if (seenRev.current === rev) return
-      if (refreshing.current || writing.current > 0) return
-      refreshing.current = true
+      if (visit.seenRev === rev) return
+      if (visit.refreshing || visit.writing > 0) return
+      visit.refreshing = true
       try {
-        if (await reloadWorkspace()) seenRev.current = rev
-        else setLive({ text: 'Could not refresh — retrying', warn: true })
+        if (await reloadWorkspace()) visit.seenRev = rev
+        else if (visit.active) setLive({ text: 'Could not refresh — retrying', warn: true })
       } catch {
-        setLive({ text: 'Could not refresh — retrying', warn: true })
+        if (visit.active) setLive({ text: 'Could not refresh — retrying', warn: true })
       } finally {
-        refreshing.current = false
+        visit.refreshing = false
       }
     },
     [reloadWorkspace],
@@ -909,7 +947,7 @@ export function App() {
 
   useEffect(() => {
     const member = Boolean(
-      remote && activeId && group && !group.visitor && !guestAccess,
+      remote && activeId && group?.id === activeId && !group.visitor && !guestAccess,
     )
     if (!member || !activeId) {
       setPresence([])
@@ -954,7 +992,9 @@ export function App() {
       Infinity,
     )
     if (!Number.isFinite(oldest)) return
+    const version = visit.logVersion
     const loaded = await store.matches({ before: oldest })
+    if (!visit.active || version !== visit.logVersion) return
     const seen = new Set(events.map((event) => event.id))
     setEvents([
       ...loaded.events.filter((event) => !seen.has(event.id)),
@@ -962,20 +1002,22 @@ export function App() {
     ])
     setEventTotal(loaded.total ?? eventTotal)
     if (loaded.bench) setBenchCounts(loaded.bench)
-  }, [store, events, eventTotal])
+  }, [store, events, eventTotal, visit])
 
   const addPlayers = useCallback(
     async (drafts: PlayerDraft[]) => {
       if (!store || !canEdit) return
       try {
         const created = await ownWrite(() => store.addPlayers(drafts))
+        if (!visit.active) return
         setPlayers((previous) => [...previous, ...created])
         setError('')
       } catch (problemValue) {
+        if (!visit.active) return
         setError(message(problemValue))
       }
     },
-    [store, canEdit, ownWrite],
+    [store, canEdit, ownWrite, visit],
   )
 
   const updatePlayer = useCallback(
@@ -990,6 +1032,7 @@ export function App() {
         const { player: next, adjustment } = await ownWrite(() =>
           store.updatePlayer(id, patch),
         )
+        if (!visit.active) return
         setPlayers((previous) =>
           previous.map((player) => (player.id === id ? next : player)),
         )
@@ -998,11 +1041,13 @@ export function App() {
         if (adjustment) setEvents((previous) => [...previous, adjustment])
         setError('')
       } catch (problemValue) {
+        if (!visit.active) return
         setError(message(problemValue))
-        setPlayers(await store.players())
+        const restored = await store.players()
+        if (visit.active) setPlayers(restored)
       }
     },
-    [store, canEdit, ownWrite],
+    [store, canEdit, ownWrite, visit],
   )
 
   const removePlayer = useCallback(
@@ -1011,14 +1056,17 @@ export function App() {
       setPlayers((previous) => previous.filter((player) => player.id !== id))
       try {
         await ownWrite(() => store.removePlayer(id))
+        if (!visit.active) return
         setError('')
         await refreshMatches()
       } catch (problemValue) {
+        if (!visit.active) return
         setError(message(problemValue))
-        setPlayers(await store.players())
+        const restored = await store.players()
+        if (visit.active) setPlayers(restored)
       }
     },
-    [store, canEdit, refreshMatches],
+    [store, canEdit, refreshMatches, ownWrite, visit],
   )
 
   const saveMatch = useCallback(
@@ -1027,6 +1075,7 @@ export function App() {
       const next = await ownWrite(() =>
         id ? store.updateMatch(id, input) : store.addMatch(input),
       )
+      if (!visit.active) return
       setPlayers(next)
       await refreshMatches()
       setError('')
@@ -1038,6 +1087,7 @@ export function App() {
     async (id: string) => {
       if (!store || !canEdit) return
       const next = await ownWrite(() => store.removeMatch(id))
+      if (!visit.active) return
       setPlayers(next)
       await refreshMatches()
       setError('')
@@ -1049,6 +1099,7 @@ export function App() {
     async (id: string, position: number) => {
       if (!store || !canEdit) return
       const next = await ownWrite(() => store.moveMatch(id, position))
+      if (!visit.active) return
       setPlayers(next)
       await refreshMatches()
       setError('')
@@ -1060,6 +1111,7 @@ export function App() {
     async (k: number) => {
       if (!store || !canEdit) return
       const next = await ownWrite(() => store.setKFactor(k))
+      if (!visit.active) return
       setPlayers(next.players)
       setKFactor(next.kFactor)
       await refreshMatches()
@@ -1382,6 +1434,7 @@ export function App() {
   )
 
   const saveGroupSettings = (updated: GroupDetail) => {
+    if (!visit.active) return
     setGroup(updated)
     setGroups((previous) =>
       previous.map((entry) =>
@@ -1430,7 +1483,8 @@ export function App() {
           await store.updatePlayer(player.id, {
             tags: player.tags.filter((tag) => tag !== id),
           })
-        setPlayers(await store.players())
+        const updated = await store.players()
+        if (visit.active) setPlayers(updated)
       }
       return
     }
@@ -2162,10 +2216,18 @@ export function App() {
               </p>
             )}
 
+            {loadFailed && (
+              <button type="button" className="quiet" disabled={!ready}
+                onClick={() => setNonce((value) => value + 1)}>
+                Retry loading group
+              </button>
+            )}
+
             {showWorkspace && activeGroup && (
               <div className="columns">
                 <div className="column">
                   <Roster
+                    key={activeGroup.id}
                     groupId={activeGroup.id}
                     viewRevision={fullRoster ? 1 : 0}
                     players={players}
@@ -2230,6 +2292,7 @@ export function App() {
                 </div>
                 <div className="column">
                   <Build
+                    key={activeGroup.id}
                     players={players}
                     tags={activeGroup.tags}
                     sitOutIds={sitOuts}
@@ -2259,6 +2322,7 @@ export function App() {
 
             {showWorkspace && (
               <Matches
+                key={activeId}
                 players={players}
                 events={events}
                 kFactor={kFactor}
