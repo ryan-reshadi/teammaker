@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { spreadFromSums, teamSizeHint, teamSizePercent } from '../../shared/balance'
 import type { Round } from '../../shared/types'
 import { teamColor } from '../colors'
+import { formatSpread } from '../solvePresentation'
 import { LineupActions, type LineupHandlers } from './LineupActions'
 
 type Props = {
@@ -84,10 +85,10 @@ export function History({ rounds, onRemove, handlers }: Props) {
                     <span className="round-meta">
                       <span>
                         {round.config.teamCount} teams · spread{' '}
-                        {Math.round(spread)}{' '}
+                        {formatSpread(spread)}{' '}
                       </span>
                       <span className="round-meta-sub">
-                        tolerance ±{Math.round(round.config.tolerance)} elo
+                        tolerance {Math.round(round.config.tolerance)} Elo
                         {round.config.benchedIds.length > 0 &&
                           ` · ${round.config.benchedIds.length} sat out`}
                       </span>

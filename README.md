@@ -29,6 +29,10 @@ incomplete sign-in configuration.
 
 ## What it does
 
+On smaller screens, **Menu** opens the group and account controls. Escape
+closes it. Use the section shortcuts to jump directly between Roster, Build,
+Rounds and Matches. Generation controls stay with the builder.
+
 - **Groups** — the header switches between your groups and creates new ones.
   Each group has its own players, elos, match log, K and tags. Groups you own
   and groups shared with you appear in one list; the chip beside the switcher

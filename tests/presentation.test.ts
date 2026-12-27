@@ -2,12 +2,19 @@ import { expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ResultStatus } from '../src/client/components/ResultStatus'
-import { describeSolveResult } from '../src/client/solvePresentation'
+import { describeSolveResult, formatSpread } from '../src/client/solvePresentation'
 import {
   solve,
   type SolveResult,
   type SolverPlayer,
 } from '../src/shared/balance'
+
+test('weighted gaps stay distinguishable from perfect ties without noisy decimals', () => {
+  expect(formatSpread(0)).toBe('0')
+  expect(formatSpread(0.00625)).toBe('<0.01')
+  expect(formatSpread(0.25)).toBe('0.25')
+  expect(formatSpread(537.4999999999)).toBe('537.5')
+})
 
 const roster = (elos: number[]): SolverPlayer[] =>
   elos.map((elo, index) => ({ id: `p${index}`, name: `Player ${index}`, elo }))

@@ -1,5 +1,11 @@
 import type { SolveResult } from '../shared/balance'
 
+/** Never label a nonzero weighted gap a perfect split. */
+export function formatSpread(spread: number): string {
+  if (spread > 0 && spread < 0.01) return '<0.01'
+  return String(Number(spread.toFixed(2)))
+}
+
 export type SolvePresentation = {
   /** True when the shown arrangement came from the best-effort fallback. */
   bestEffort: boolean
@@ -62,14 +68,14 @@ export function describeSolveResult(
         notice =
           'Best-effort split from a search that checked every split. It fits the tolerance, but it is not a normal complete result.'
       } else {
-        notice = `No split fits a spread of ${result.tolerance}: every split was checked. The best-effort closest split found is ${arrangement.spread}.`
+        notice = `No split fits a spread of ${result.tolerance} — every split was checked. The best-effort closest split found is ${formatSpread(arrangement.spread)}.`
         offerTolerance = true
       }
     } else if (arrangement.withinTolerance) {
       notice =
         'Best-effort split from a search that stopped early — this split fits the tolerance, but the search did not finish and this is not a complete result.'
     } else {
-      notice = `The search stopped early before finding a split within ${result.tolerance}. The best-effort closest split it found is ${arrangement.spread}.`
+      notice = `The search stopped early before finding a split within ${result.tolerance}. The best-effort closest split it found is ${formatSpread(arrangement.spread)}.`
       offerTolerance = true
     }
   }

@@ -1,12 +1,12 @@
 /** Eight accents that stay legible on the warm paper background. */
 export const TEAM_COLORS = [
   '#2f6f5e',
-  '#b4622d',
+  '#984c1c',
   '#3f5f8f',
-  '#8a5a8f',
-  '#5c7a34',
+  '#7e4c83',
+  '#4e682c',
   '#a8474a',
-  '#a8862b',
+  '#816015',
   '#4b6a72',
 ] as const
 

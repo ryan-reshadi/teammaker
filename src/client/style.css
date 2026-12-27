@@ -4,7 +4,7 @@
   --card: #fffdf9;
   --ink: #1d1c19;
   --ink-soft: #4a463f;
-  --muted: #7d776b;
+  --muted: #676154;
   --line: #e4dfd2;
   --line-strong: #cbc4b3;
   --accent: #2f4a3a;
@@ -209,11 +209,15 @@ a {
 
 .header-right {
   display: flex;
+  flex: 1 1 540px;
+  min-width: 0;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+.menu-toggle, .workspace-links { display: none; }
 
 .chip {
   display: inline-flex;
@@ -520,8 +524,7 @@ a {
 }
 
 .intro {
-  max-width: 620px;
-  margin: 18px 0 26px;
+  margin: 8px 0 18px;
 }
 
 .intro h1 {
@@ -533,7 +536,7 @@ a {
 .intro p {
   color: var(--muted);
   font-size: 14.5px;
-  max-width: 52ch;
+  max-width: 90ch;
 }
 
 .notice {
@@ -2011,8 +2014,9 @@ button.generate {
 }
 
 .arrangement-count {
-  font-size: 12.5px;
-  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .pager {
@@ -2039,6 +2043,7 @@ button.generate {
 
 .result-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
@@ -2065,13 +2070,13 @@ button.generate {
 
 .teams {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: 10px;
 }
 
 .team {
   border: 1px solid color-mix(in oklab, var(--team-color) 22%, var(--line));
-  background: color-mix(in oklab, var(--team-color) 5%, #fffefa);
+  background: linear-gradient(155deg, color-mix(in oklab, var(--team-color) 8%, #fffefa), var(--card) 85%);
   border-radius: 14px;
   padding: 12px;
   min-width: 0;
@@ -2093,7 +2098,10 @@ button.generate {
 }
 
 .team-name {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--team-color);
@@ -2101,9 +2109,17 @@ button.generate {
 }
 
 .team-sum {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--ink);
+}
+
+.team-name::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
 }
 
 .team-bar {
@@ -2164,7 +2180,7 @@ button.generate {
 
 .team-list {
   display: grid;
-  gap: 4px;
+  gap: 6px;
 }
 
 .team-list li {
@@ -2176,9 +2192,9 @@ button.generate {
 }
 
 .team-player {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .team-skill {
@@ -2188,8 +2204,8 @@ button.generate {
 }
 
 .team-remove {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   flex: none;
   font-size: 14px;
 }
@@ -2226,7 +2242,14 @@ button.generate {
 }
 
 .lineup-feedback:empty { display: none; }
-.result-actions .tool-button { min-height: 38px; }
+.result-actions .tool-button {
+  min-height: 38px;
+  border-color: var(--line-strong);
+  color: var(--accent);
+  background: var(--card);
+  justify-content: center;
+  border-radius: 10px;
+}
 .result-actions textarea { width: 100%; }
 .round-row .result-actions { margin-bottom: 12px; }
 
@@ -2631,26 +2654,6 @@ button.generate {
     max-height: 55dvh;
   }
 
-  /* The generate bar floats within reach while the page scrolls. */
-  body {
-    padding-bottom: 88px;
-  }
-
-  .build-actions {
-    position: fixed;
-    left: 50%;
-    bottom: 14px;
-    transform: translateX(-50%);
-    width: min(560px, calc(100% - 24px));
-    z-index: 20;
-    margin: 0;
-    padding: 8px;
-    border-radius: 16px;
-    background: color-mix(in oklab, var(--card) 94%, transparent);
-    box-shadow: 0 14px 34px -18px rgba(29, 28, 25, 0.5);
-    backdrop-filter: blur(8px);
-  }
-
   .build-actions .generate {
     flex: 1;
   }
@@ -2762,6 +2765,9 @@ button.generate {
 
 .match-team {
   display: grid;
+  align-content: start;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -2795,9 +2801,28 @@ button.generate {
 .winner-choice {
   display: flex;
   align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 11.5px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  cursor: pointer;
+}
+
+.winner-choice input { margin: 0; accent-color: var(--good); }
+
+.match-team:has(.winner-choice input:checked) {
+  border-color: var(--good);
+  background: #f6faf5;
+}
+
+.winner-choice:has(input:checked) {
+  background: var(--good-soft);
+  color: var(--good);
+  border-color: var(--good);
+  font-weight: 600;
 }
 
 .match-player-list {
@@ -3020,6 +3045,7 @@ button.generate {
 
 .match-row-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -3058,8 +3084,16 @@ button.generate {
   }
 
   .match-row summary .match-score {
-    display: none;
+    grid-column: 2;
+    color: var(--good);
+    font-weight: 600;
   }
+
+  .match-caret { grid-column: 3; grid-row: 1 / span 2; }
+  .match-detail-team li { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .match-detail-team li > span:first-child, .match-title { overflow-wrap: anywhere; }
+  .match-row-actions button { min-height: 36px; }
+  .match-player input.damage-input { font-size: 16px; min-height: 40px; }
 
   .match-row-head {
     grid-template-columns: 90px minmax(0, 1fr);
@@ -3070,6 +3104,9 @@ button.generate {
 
 .team-odds-row {
   display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
@@ -4797,6 +4834,83 @@ button.generate {
   }
 }
 
+
+/* The sticky strip keeps all four destinations reachable on a stacked page.
+   Group and account actions expand in place, leaving the workspace uncovered. */
+@media (max-width: 960px) {
+  .app-header {
+    max-height: 85dvh;
+    overflow-y: auto;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .menu-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: calc(100% - 132px);
+    gap: 6px;
+    min-height: 38px;
+    padding: 6px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--card);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .menu-toggle span:first-child {
+    color: var(--muted);
+    font-weight: 400;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .menu-toggle[aria-expanded="false"] + .header-right { display: none; }
+  .header-right { flex-basis: 100%; justify-content: flex-start; gap: 8px; }
+  .group-switcher { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .app-header .tool-button { min-height: 36px; }
+  .workspace-links {
+    display: grid;
+    flex-basis: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: var(--paper-deep);
+    border-radius: 12px;
+    gap: 2px;
+    padding: 2px;
+  }
+  .workspace-links button {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    min-height: 36px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 10px;
+    padding: 0 2px;
+  }
+  .workspace-links button:is(:hover,:focus-visible) { background: var(--card); }
+  .intro { margin: 0 0 14px; }
+  .intro h1 { font-size: 24px; margin-bottom: 6px; }
+  .intro p { font-size: 13px; }
+  .build .panel-head, .matches .panel-head { flex-wrap: wrap; }
+  .builder-mode { padding: 0; max-width: 100%; }
+  .pager button, .stepper button { width: 38px; height: 38px; }
+  .result-actions { gap: 8px; }
+  .result-actions button { flex: 1 1 110px; min-height: 40px; }
+  .match-actions .hint { flex-basis: 100%; }
+  .account-popup { position: fixed; top: 54px; right: 12px; max-height: 72dvh; overflow-y: auto; }
+}
+
+@media (max-width: 560px) {
+  .team-list { gap: 4px; }
+  .team-bar { margin-block: 5px; }
+  .result-actions .primary { padding-inline: 8px; }
+  .teams { grid-template-columns: 1fr; }
+  .build .builder-mode, .build .builder-mode .select { width: 100%; }
+  .match-form, .match-log, .match-player-list, .match-detail-team { min-width: 0; }
+}
 
 /* ---- new group call to action ------------------------------------------ */
 

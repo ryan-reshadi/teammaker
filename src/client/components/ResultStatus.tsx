@@ -1,4 +1,4 @@
-import type { SolvePresentation } from '../solvePresentation'
+import { formatSpread, type SolvePresentation } from '../solvePresentation'
 
 type Props = {
   view: SolvePresentation
@@ -34,13 +34,13 @@ export function ResultStatus({
             comparable ? (withinTolerance ? ' good' : ' warn') : ''
           }`}
         >
-          {comparable ? `Spread ${Math.round(spread)}` : 'Spread —'}
+          {comparable ? `Spread ${formatSpread(spread)}` : 'Spread —'}
         </span>
         {view.bestEffort && <span className="chip warn">Best effort</span>}
         {typeof unassigned === 'number' && (
           <span className="chip">{unassigned} unassigned</span>
         )}
-        <span className="muted">Total elo {totalElo}</span>
+        <span className="muted">Total Elo {totalElo}</span>
       </div>
       {view.notice && (
         <div className="warning">

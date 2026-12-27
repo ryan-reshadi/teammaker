@@ -27,7 +27,7 @@ import {
 import type { DropTarget } from '../playerDrag'
 import { syncPairRules } from '../pairRules'
 import { optimizeInWorker, solveInWorker } from '../solverClient'
-import { describeSolveResult } from '../solvePresentation'
+import { describeSolveResult, formatSpread } from '../solvePresentation'
 import { OptimizeGoals } from './OptimizeGoals'
 import { ResultStatus } from './ResultStatus'
 import { Select } from './Select'
@@ -133,7 +133,7 @@ function TeamColumn({
           className="team-sum"
           title={team.players.length > 0 ? teamSizeHint(sizePercent) : undefined}
         >
-          {team.sum}
+          {team.sum}<span className="sr-only"> Elo</span>
         </span>
       </div>
       <div className="team-bar" aria-hidden="true">
@@ -147,6 +147,7 @@ function TeamColumn({
           the number readable to a screen reader. */}
       <span className="sr-only">{oddsText}</span>
       <div className="team-odds-row">
+        <span>{team.players.length} {team.players.length === 1 ? 'player' : 'players'}</span>
         <span className="team-odds-label">
           {odds === null ? (team.players.length ? 'strength' : 'empty') : 'win odds'}
           {team.players.length === 0 || sizePercent === 0
@@ -488,7 +489,7 @@ export function Build({
             {available.length} available · {teamCount} teams ·{' '}
             {builderMode === 'optimize'
               ? `${slotTotal} slots`
-              : `tolerance ±${tolerance} elo`}
+              : `max gap ${tolerance} Elo`}
           </p>
         </div>
         <div className="builder-mode">
@@ -558,7 +559,7 @@ export function Build({
         ) : (
           <div className="control grow">
             <label className="control-label" htmlFor="tolerance">
-              Tolerance <span className="control-value">±{tolerance} elo</span>
+              Tolerance <span className="control-value">{tolerance} Elo</span>
             </label>
             <input
               id="tolerance"
@@ -920,7 +921,7 @@ export function Build({
 
               <div className="result-meta">
                 <span className="chip good">Elo {optimizedShown.totalElo}</span>
-                {comparison.comparable && <span className="chip">Spread {Math.round(comparison.spread)}</span>}
+                {comparison.comparable && <span className="chip">Spread {formatSpread(comparison.spread)}</span>}
                 <span className="chip">
                   Tags {optimizedShown.hits}/{optimized.goalCount}
                 </span>
@@ -1054,8 +1055,7 @@ export function Build({
               ))}
             </div>
             <p className="caption odds-caption">
-              Win odds are elo-only pre-match estimates; roles and damage can
-              change the outcome.{' '}
+              Bars show estimated win odds from Elo alone.{' '}
               {uneven
                 ? `A team with more players than an even share counts ${Math.round(
                     TEAM_SIZE_BONUS * 100,

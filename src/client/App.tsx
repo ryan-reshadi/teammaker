@@ -256,6 +256,9 @@ export function App() {
   /** A second exit before the traversal lands must not walk past the roster. */
   const leavingProfile = useRef(false)
   const bannerNode = useRef<HTMLElement | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => { setMenuOpen(false) }, [activeId, browse, groupsOpen, meOpen])
   const bannerHeight = useRef(0)
   /**
    * The banner's height is whatever its action row wraps to, so it is measured
@@ -1860,7 +1863,13 @@ export function App() {
       <p className="sr-only" role="status">
         {dragNotice || announce}
       </p>
-      <header className="app-header" ref={bannerNode}>
+      <header className="app-header" ref={bannerNode}
+        onKeyDown={(event) => {
+          if (menuOpen && event.key === 'Escape' && !bannerNode.current?.querySelector('.account-popup')) {
+            setMenuOpen(false)
+            menuButton.current?.focus()
+          }
+        }}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             <i />
@@ -1869,7 +1878,13 @@ export function App() {
           </span>
           <span className="brand-name">Teammaker</span>
         </div>
-        <div className="header-right">
+        <button type="button" className="menu-toggle" aria-expanded={menuOpen}
+          ref={menuButton} aria-controls="group-tools" onClick={() => setMenuOpen(!menuOpen)}>
+          <span>{browse ? 'Explore' : activeGroup?.name ?? 'Groups'}</span>
+          {menuOpen ? 'Close' : 'Menu'}
+          <span aria-hidden="true">{menuOpen ? '▴' : '▾'}</span>
+        </button>
+        <div className="header-right" id="group-tools">
           {openedGroupId ? (
             <div className="group-switcher">
               <span className="group-label">
@@ -2083,6 +2098,23 @@ export function App() {
             ) : null}
           </div>
         </div>
+        {showWorkspace && !browse && (
+          <nav className="workspace-links" aria-label="Jump to section">
+            {['Roster', 'Build', 'Rounds', 'Matches'].map((name) => (
+              <button key={name} type="button" onClick={() => {
+                setMenuOpen(false)
+                window.requestAnimationFrame(() => {
+                  const id = name === 'Rounds' ? 'history' : name.toLowerCase()
+                  const heading = document.getElementById(`${id}-title`)
+                  if (!heading) return
+                  heading.tabIndex = -1
+                  heading.focus({ preventScroll: true })
+                  heading.closest('section')?.scrollIntoView?.({ block: 'start' })
+                })
+              }}>{name}</button>
+            ))}
+          </nav>
+        )}
       </header>
 
       <main className="page" tabIndex={-1}>
@@ -2124,10 +2156,11 @@ export function App() {
             <div className="intro">
               <h1>Balanced teams, every round.</h1>
               <p>
-                Shared groups keep the roster, ratings and match history in sync.
-                Anyone with the link can build teams; only editors change elo.
-                <br />
-                Who is unavailable and the teams you generate stay on your device.
+                {!canEdit
+                  ? 'Build teams from this roster. Your availability choices and saved rounds stay on this device.'
+                  : players.length
+                  ? 'Mark who’s out, then build teams. Your availability choices and saved rounds stay on this device.'
+                  : 'Add players and rate them from 1 to 10. Choose how many teams you need, then generate.'}
               </p>
             </div>
 

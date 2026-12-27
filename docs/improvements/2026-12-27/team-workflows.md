@@ -102,3 +102,16 @@ names by ID, check availability, sizes and duplicates, and never submit on
 their own. Only shared group editors and owners get the result action.
 Custom can skip missing players with confirmation. The saved snapshot stays
 unchanged, as do the current availability flags.
+All 11 targeted lineup, builder and rematch tests passed, plus typecheck.
+
+## Layout and result clarity
+
+The original sticky header measured 227 px on a 375 px phone viewport.
+Generate also floated over the bottom of every screen, including match entry.
+The compact header now offers four section shortcuts and a collapsible tool
+menu. Controls stay in the builder. Team cards show headcounts, names can
+wrap, and fractional Elo gaps remain visible. The selected winner and the
+winner in a collapsed match stay visible on a narrow screen.
+Edge measured a 103 px header at 320, 375 and 768 px, down 124 px at
+375. The desktop header went from 149 to 98 px at 1440. No page overflow
+was measured in the generated-results view at any of the four widths.

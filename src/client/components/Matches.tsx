@@ -437,6 +437,8 @@ export function Matches({
             )}
           </div>
 
+          <p className="hint">Select the winning team and enter damage for every player. Use 0 for no damage.</p>
+
           <div className="match-teams">
             {teams.map((team, teamIndex) => (
               <div className="match-team" key={teamIndex}>
@@ -462,7 +464,7 @@ export function Matches({
                       checked={winner === teamIndex}
                       onChange={() => setWinner(teamIndex)}
                     />
-                    Winner
+                    {winner === teamIndex ? 'Won' : 'Winner'}
                   </label>
                 </div>
                 <ul className="match-player-list">
