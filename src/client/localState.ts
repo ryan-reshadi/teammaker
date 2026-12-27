@@ -66,34 +66,74 @@ export function writeAddFormFolded(groupId: string, folded: boolean) {
   write(ADD_FORM_KEY, all)
 }
 
+// Reading the workspace must still work with storage disabled. Writing a
+// snapshot, however, must never replace an unreadable history with an empty one.
+function roundMap(): Record<string, Round[]> {
+  try {
+    const raw = localStorage.getItem(ROUNDS_KEY)
+    const all = raw === null ? {} : JSON.parse(raw)
+    if (all && typeof all === 'object' && !Array.isArray(all)) return all
+  } catch {
+    // Leave the existing bytes alone.
+  }
+  throw new Error('Cannot read saved rounds on this device. No changes were made.')
+}
+
+function storeRounds(all: Record<string, Round[]>) {
+  try {
+    localStorage.setItem(ROUNDS_KEY, JSON.stringify(all))
+  } catch {
+    throw new Error('Could not update saved rounds. Allow site storage or free space and try again.')
+  }
+}
+
+function readableRound(round: Round) {
+  return typeof round?.id === 'string' && Array.isArray(round.config?.benchedIds) &&
+    Array.isArray(round.config.teams) && round.config.teams.every((team) =>
+      Array.isArray(team?.players) && team.players.every((player) =>
+        typeof player?.id === 'string' && typeof player.name === 'string'))
+}
+
+function roundsFor(all: Record<string, Round[]>, groupId: string): Round[] {
+  // An explicit empty list means the last imported round was deleted.
+  const rounds = Object.hasOwn(all, groupId)
+    ? all[groupId]
+    : groupId === 'local' ? read<Round[]>(LEGACY_ROUNDS_KEY, []) : []
+  if (!Array.isArray(rounds) || !rounds.every(readableRound))
+    throw new Error('Saved rounds could not be read. The original data is unchanged.')
+  return rounds.slice(0, 60)
+}
+
 /** Saved team snapshots never leave this browser. */
 export function readLocalRounds(groupId: string): Round[] {
-  const all = read<Record<string, Round[]>>(ROUNDS_KEY, {})
-  const rounds = all[groupId]
-  if (Array.isArray(rounds) && rounds.length > 0) return rounds
-  const legacy = read<Round[]>(LEGACY_ROUNDS_KEY, [])
-  if (Array.isArray(legacy) && legacy.length > 0 && groupId === 'local') {
-    all[groupId] = legacy.slice(0, 60)
-    write(ROUNDS_KEY, all)
-    return all[groupId]!
-  }
-  return Array.isArray(rounds) ? rounds : []
+  return roundsFor(roundMap(), groupId)
 }
 
 export function saveLocalRound(groupId: string, round: Round): Round[] {
-  const all = read<Record<string, Round[]>>(ROUNDS_KEY, {})
-  const rounds = readLocalRounds(groupId)
+  const all = roundMap()
+  const rounds = roundsFor(all, groupId)
   all[groupId] = [round, ...rounds].slice(0, 60)
-  write(ROUNDS_KEY, all)
+  storeRounds(all)
   return all[groupId]!
 }
 
 export function removeLocalRound(groupId: string, id: string): Round[] {
-  const all = read<Record<string, Round[]>>(ROUNDS_KEY, {})
-  const rounds = readLocalRounds(groupId).filter((round) => round.id !== id)
+  const all = roundMap()
+  const rounds = roundsFor(all, groupId).filter((round) => round.id !== id)
   all[groupId] = rounds
-  write(ROUNDS_KEY, all)
+  storeRounds(all)
   return rounds
+}
+
+export function restoreLocalRound(groupId: string, round: Round): Round[] {
+  const all = roundMap()
+  const current = roundsFor(all, groupId)
+  if (current.some((entry) => entry.id === round.id)) return current
+  if (current.length >= 60) throw new Error('All 60 round slots are full. Remove a round before restoring.')
+  const next = [...current, round].sort((a, b) => b.createdAt - a.createdAt)
+  all[groupId] = next
+  storeRounds(all)
+  return next
 }
 
 /** Whether this browser already checked a group for rounds saved before groups. */
@@ -113,18 +153,19 @@ export function importLegacyRounds(
 ): Round[] | null {
   const checked = read<Record<string, boolean>>(LEGACY_IMPORTED_KEY, {})
   if (checked[groupId]) return null
-  checked[groupId] = true
-  write(LEGACY_IMPORTED_KEY, checked)
-  if (incoming.length === 0) return null
-
-  const current = readLocalRounds(groupId)
+  if (incoming.length === 0) {
+    write(LEGACY_IMPORTED_KEY, { ...checked, [groupId]: true })
+    return null
+  }
+  const all = roundMap()
+  const current = roundsFor(all, groupId)
   const ids = new Set(current.map((round) => round.id))
   const merged = [...current, ...incoming.filter((round) => !ids.has(round.id))]
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 60)
-  const all = read<Record<string, Round[]>>(ROUNDS_KEY, {})
   all[groupId] = merged
-  write(ROUNDS_KEY, all)
+  storeRounds(all)
+  write(LEGACY_IMPORTED_KEY, { ...checked, [groupId]: true })
   return merged
 }
 

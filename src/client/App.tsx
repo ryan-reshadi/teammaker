@@ -86,6 +86,7 @@ import {
   readLocalRounds,
   readSitOuts,
   removeLocalRound,
+  restoreLocalRound,
   saveLocalRound,
   wereLegacyRoundsImported,
   writeActiveGroupId,
@@ -187,6 +188,8 @@ export function App() {
   const [guestTags, setGuestTags] = useState<GroupTag[]>([])
   const [players, setPlayers] = useState<Player[]>([])
   const [rounds, setRounds] = useState<Round[]>([])
+  const [removedRound, setRemovedRound] = useState<Round | null>(null)
+  const [roundError, setRoundError] = useState('')
   const [sitOuts, setSitOuts] = useState<string[]>([])
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [fullRoster, setFullRoster] = useState(false)
@@ -300,6 +303,8 @@ export function App() {
     setSquashed(null)
     setKFactor(DEFAULT_K_FACTOR)
     setRounds([])
+    setRemovedRound(null)
+    setRoundError('')
     setSitOuts([])
     setCollapsed([])
     setRequests([])
@@ -703,7 +708,12 @@ export function App() {
         if (!liveRequest) return
         if (loaded.players) setPlayers(loaded.players)
         if (loaded.matches) applyMatches(loaded.matches)
-        setRounds(readLocalRounds(activeId))
+        try {
+          setRounds(readLocalRounds(activeId))
+          setRoundError('')
+        } catch (problem) {
+          setRoundError(message(problem))
+        }
         setSitOuts(readSitOuts(activeId))
         setCollapsed(readCollapsed(activeId))
         setError(loaded.failure ?? '')
@@ -736,8 +746,14 @@ export function App() {
                 const legacy = (await legacyResponse.json().catch(() => null)) as {
                   rounds?: Round[]
                 } | null
-                const merged = importLegacyRounds(activeId, legacy?.rounds ?? [])
-                if (merged && liveRequest) setRounds(merged)
+                if (liveRequest && Array.isArray(legacy?.rounds)) {
+                  try {
+                    const merged = importLegacyRounds(activeId, legacy.rounds)
+                    if (merged) setRounds(merged)
+                  } catch (problem) {
+                    setRoundError(message(problem))
+                  }
+                }
               }
             }
           } else {
@@ -1335,21 +1351,45 @@ export function App() {
         createdAt: Date.now(),
         config,
       }
-      const next = saveLocalRound(activeId, round)
-      setRounds(next)
-      setSaved(`Round saved on this device · spread ${config.spread} elo`)
-      window.setTimeout(() => setSaved(''), 3000)
+      try {
+        setRounds(saveLocalRound(activeId, round))
+        setRoundError('')
+        setRemovedRound(null)
+        setSaved('Round saved on this device')
+        window.setTimeout(() => { if (visit.active) setSaved('') }, 3000)
+      } catch (problem) {
+        setSaved('')
+        setRoundError(message(problem))
+      }
     },
-    [activeId],
+    [activeId, visit],
   )
 
   const removeRound = useCallback(
     async (id: string) => {
       if (!activeId) return
-      setRounds(removeLocalRound(activeId, id))
+      try {
+        setRounds(removeLocalRound(activeId, id))
+        setRemovedRound(rounds.find((round) => round.id === id) ?? null)
+        setRoundError('')
+        setSaved('')
+      } catch (problem) {
+        setRoundError(message(problem))
+      }
     },
-    [activeId],
+    [activeId, rounds],
   )
+
+  const undoRemove = () => {
+    if (!activeId || !removedRound) return
+    try {
+      setRounds(restoreLocalRound(activeId, removedRound))
+      setRemovedRound(null)
+      setRoundError('')
+    } catch (problem) {
+      setRoundError(message(problem))
+    }
+  }
 
   const createGroupAction = async (
     name: string,
@@ -2338,6 +2378,13 @@ export function App() {
                     onSaveRound={saveRound}
                     saved={saved}
                   />
+                  {roundError && <p role="alert" className="error">{roundError}</p>}
+                  {removedRound && (
+                    <div className="notice" role="status">
+                      Round deleted
+                      <button type="button" className="quiet" onClick={undoRemove}>Undo delete</button>
+                    </div>
+                  )}
                   <History rounds={rounds} onRemove={removeRound} />
                 </div>
               </div>

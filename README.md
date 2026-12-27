@@ -211,7 +211,9 @@ incomplete sign-in configuration.
   card shows the spread under the current size weighting, so an older snapshot
   saved with raw sums still reads like the builder would rate it. The whole
   panel can be collapsed from its header. Existing account rounds are offered
-  once for import into the browser.
+  once for import into the browser. **Undo delete** restores the most recently
+  deleted snapshot in date order until you save, leave the group or reload.
+  If storage is full or blocked, a warning explains why the change failed.
 - **Live updates** — while a group is open, its members join that group's
   realtime room and a **Live** chip lists who is online. Another member's edit
   arrives as a revision signal and the tab reloads the authoritative data from

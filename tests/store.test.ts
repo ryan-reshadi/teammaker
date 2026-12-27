@@ -4,6 +4,8 @@ import {
   importLegacyRounds,
   readLocalRounds,
   readSitOuts,
+  removeLocalRound,
+  restoreLocalRound,
   saveLocalRound,
   wereLegacyRoundsImported,
   writeSitOuts,
@@ -48,6 +50,56 @@ async function seeded() {
 }
 
 describe('the device-only store', () => {
+  const snapshot = {
+    id: 'legacy', createdAt: 1,
+    config: { version: 2 as const, teamCount: 2, tolerance: 100, spread: 0, teams: [], benchedIds: [] },
+  }
+
+  test('deleting the last imported snapshot sticks and undo preserves chronology', () => {
+    memory.set('teammaker.rounds.v1', JSON.stringify([snapshot]))
+    expect(readLocalRounds('local')).toEqual([snapshot])
+    removeLocalRound('local', snapshot.id)
+    expect(readLocalRounds('local')).toEqual([])
+    saveLocalRound('local', { ...snapshot, id: 'new', createdAt: 2 })
+    restoreLocalRound('local', snapshot)
+    restoreLocalRound('local', snapshot)
+    expect(readLocalRounds('local').map((r) => r.id)).toEqual(['new', 'legacy'])
+    expect(readLocalRounds('other')).toEqual([])
+  })
+
+  test('blocked writes report failure and leave the import retryable', () => {
+    const write = localStorage.setItem
+    saveLocalRound('local', snapshot)
+    try {
+      localStorage.setItem = () => { throw new Error('quota') }
+      expect(() => saveLocalRound('local', snapshot)).toThrow('storage')
+      expect(() => removeLocalRound('local', snapshot.id)).toThrow('storage')
+      expect(() => importLegacyRounds('shared', [snapshot])).toThrow('storage')
+      expect(wereLegacyRoundsImported('shared')).toBe(false)
+      expect(readLocalRounds('local')).toEqual([snapshot])
+    } finally {
+      localStorage.setItem = write
+    }
+    expect(importLegacyRounds('shared', [snapshot])).toEqual([snapshot])
+  })
+
+  test('a broken snapshot cannot be overwritten by a new save', () => {
+    for (const raw of ['{', 'null', '{"local":[{"config":{}}]}']) {
+      memory.set('teammaker.rounds.v2', raw)
+      expect(() => saveLocalRound('local', snapshot)).toThrow()
+      expect(memory.get('teammaker.rounds.v2')).toBe(raw)
+    }
+  })
+
+  test('a full history retains the newest 60 and undo never displaces a round', () => {
+    for (let i = 1; i <= 61; i++)
+      saveLocalRound('local', { ...snapshot, id: String(i), createdAt: i })
+    expect(() => restoreLocalRound('local', snapshot)).toThrow('60')
+    const rounds = readLocalRounds('local')
+    expect(rounds.length).toBe(60)
+    expect(rounds[59]?.id).toBe('2')
+  })
+
   test('answers the match log with an empty log instead of an error', async () => {
     const store = createStore(false)
     expect(await store.matches()).toEqual({

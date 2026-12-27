@@ -80,3 +80,14 @@ only the read and blocks stale history edits. Deletion asks for confirmation.
 Reordering now uses the rank in the whole log, including unloaded events
 and manual adjustments. Previously moving the newest event earlier on a
 100-row page out of 150 requested index 98 instead of 148.
+The integration test uses a real Worker save, a simulated failed GET and a
+simulated page total. It saw one POST, recovered the result and sent 148.
+All 14 sync, rematch and screenshot-entry browser/unit tests passed.
+
+## Device storage
+
+Round writes previously swallowed storage failures and could mark an import
+complete before it was saved. They now surface errors and preserve the original
+data. An empty list stays empty after the last legacy round is removed.
+Undo restores the latest deleted round without displacing another snapshot.
+Tests cover quota failures, corrupt data, import retry, ordering and the cap.
