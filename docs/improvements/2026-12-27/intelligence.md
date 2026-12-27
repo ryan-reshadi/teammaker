@@ -34,6 +34,9 @@ the adjustment. The 320 px check exercised keyboard opening, opponent form,
 scrolling, Escape and return of focus. The log was unchanged. The download
 anchor was intercepted to read the real JSON blob in memory. It held the
 expected totals and omitted the name and ID. Disk download was not tested.
+The browser test project includes both Worker and DOM type definitions.
+Using the DOM-specific `appendChild` for the temporary anchor passed that
+type check and the repeated Edge export check.
 
 Remove the Matches
 launcher and component mount, then remove the panel, stylesheet, shared

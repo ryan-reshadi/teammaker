@@ -250,7 +250,7 @@ export function MatchIntelligence({ events, players, total, onLoadMore, onClose 
       link.download = 'teammaker-summary.json'
       link.href = url
       try {
-        document.body.append(link)
+        document.body.appendChild(link)
         link.click()
       } finally {
         link.remove()
