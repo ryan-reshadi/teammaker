@@ -189,6 +189,10 @@ Rounds and Matches. Generation controls stay with the builder.
   players do not divide evenly, the helper names who should be unavailable (fewest logged
   matches sat, then lowest skill) and can apply it in one click. Logged matches
   are the source; saved rounds on this device are the fallback.
+- **[Plan session](docs/improvements/2026-12-27/session.md)** below Build rotates
+  the bench across 2–12 rounds. Set attendance, reserve spots and preview
+  repeat teammates, opponents and Elo gaps. Save to this device and enter
+  results from Saved rounds only after play.
 - **Matches** — log a played match with two to eight teams: pick roster players
   or add unnamed randoms, enter each player's damage, add or remove teams, and
   pick the winning team. Every match is kept in an editable, reorderable log;

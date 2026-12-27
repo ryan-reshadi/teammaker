@@ -81,14 +81,17 @@ export function History({ rounds, onRemove, handlers }: Props) {
               <li key={round.id}>
                 <details className="round-row">
                   <summary>
-                    <span className="round-when">{formatWhen(round.createdAt)}</span>
+                    <span className="round-when">
+                      {round.session && <strong>Round {round.session.number} of {round.session.count} · </strong>}
+                      {formatWhen(round.createdAt)}
+                    </span>
                     <span className="round-meta">
                       <span>
                         {round.config.teamCount} teams · spread{' '}
                         {formatSpread(spread)}{' '}
                       </span>
                       <span className="round-meta-sub">
-                        tolerance {Math.round(round.config.tolerance)} Elo
+                        {round.session ? 'plan limit' : 'tolerance'} {Math.round(round.config.tolerance)} Elo
                         {round.config.benchedIds.length > 0 &&
                           ` · ${round.config.benchedIds.length} sat out`}
                       </span>

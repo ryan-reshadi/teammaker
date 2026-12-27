@@ -227,6 +227,8 @@ export type Round = {
   id: string
   createdAt: number
   config: RoundConfig
+  /** Optional labels on locally planned rounds. Existing snapshots have none. */
+  session?: { number: number; count: number }
 }
 
 /** An account this device can switch back to, kept in a sealed cookie. */

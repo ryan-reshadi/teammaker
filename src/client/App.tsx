@@ -72,6 +72,7 @@ import {
 } from './components/Groups'
 import { History } from './components/History'
 import { Matches, type MatchEntry } from './components/Matches'
+import { SessionPlanner } from './components/SessionPlanner'
 import { lineupDraft } from './lineup'
 import type { LineupHandlers } from './components/LineupActions'
 import { MePage } from './components/Me'
@@ -90,6 +91,7 @@ import {
   removeLocalRound,
   restoreLocalRound,
   saveLocalRound,
+  saveSession,
   wereLegacyRoundsImported,
   writeActiveGroupId,
   writeCollapsed,
@@ -236,7 +238,7 @@ export function App() {
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [dialog, setDialog] = useState<
-    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect' | 'join'
+    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect' | 'join' | 'session'
   >(null)
   const [joinToken, setJoinToken] = useState<string | null>(initialJoinToken)
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
@@ -2583,6 +2585,27 @@ export function App() {
                     handlers={lineupHandlers}
                     saved={saved}
                   />
+                  <section className="session-launch" aria-label="Session planner">
+                    <div>
+                      <h2>Session planner</h2>
+                      <p className="sub">Rotate the bench and mix up pairings across rounds.</p>
+                    </div>
+                    <button type="button" className="tool-button" onClick={() => setDialog('session')}>
+                      Plan session
+                    </button>
+                  </section>
+                  {dialog === 'session' && (
+                    <SessionPlanner key={`session-${activeGroup.id}`}
+                      players={players.filter(p => !sitOuts.includes(p.id))}
+                      teamCount={teamCount} prior={bench.counts} benchNote={bench.source === 'none' ? '' : benchNote}
+                      onClose={() => setDialog(null)}
+                      onSave={planned => {
+                        setRounds(saveSession(activeGroup.id, planned))
+                        setRoundError('')
+                        setAnnounce(`Saved ${planned.length} rounds on this device.`)
+                      }}
+                    />
+                  )}
                   {roundError && <p role="alert" className="error">{roundError}</p>}
                   {removedRound && (
                     <div className="notice" role="status">

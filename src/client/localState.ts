@@ -133,6 +133,20 @@ export function saveLocalRound(groupId: string, round: Round): Round[] {
   return all[groupId]!
 }
 
+/** Save a preview in one local write. Never evict old rounds to fit a plan. */
+export function saveSession(groupId: string, planned: Round[]): Round[] {
+  const all = roundMap()
+  const current = roundsFor(all, groupId)
+  if (planned.length + current.length > 60)
+    throw new Error(`Only ${60 - current.length} saved round slots remain. Remove older rounds or plan fewer.`)
+  if (planned.length < 2 || !planned.every(readableRound) ||
+      new Set([...current, ...planned].map(round => round.id)).size !== current.length + planned.length)
+    throw new Error('This session could not be saved. Check the saved rounds before retrying.')
+  all[groupId] = [...planned, ...current]
+  storeRounds(all)
+  return all[groupId]!
+}
+
 export function removeLocalRound(groupId: string, id: string): Round[] {
   const all = roundMap()
   const rounds = roundsFor(all, groupId).filter((round) => round.id !== id)

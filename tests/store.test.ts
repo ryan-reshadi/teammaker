@@ -9,6 +9,7 @@ import {
   removeLocalRound,
   restoreLocalRound,
   saveLocalRound,
+  saveSession,
   wereLegacyRoundsImported,
   writeSitOuts,
 } from '../src/client/localState'
@@ -67,6 +68,21 @@ describe('the device-only store', () => {
     restoreLocalRound('local', snapshot)
     expect(readLocalRounds('local').map((r) => r.id)).toEqual(['new', 'legacy'])
     expect(readLocalRounds('other')).toEqual([])
+  })
+
+  test('a whole plan saves once in preview order and refuses to evict earlier rounds', () => {
+    const plan = Array.from({ length: 3 }, (_, i) => ({
+      ...snapshot, id: String(i), session: { number: i + 1, count: 3 },
+    }))
+    saveLocalRound('g', snapshot)
+    saveSession('g', plan)
+    expect(readLocalRounds('g')).toEqual([...plan, snapshot])
+    expect(() => saveSession('g', plan)).toThrow('could not be saved')
+    expect(readLocalRounds('other')).toEqual([])
+    for (let i = 0; i < 55; i++) saveLocalRound('g', { ...snapshot, id: 'saved' + i })
+    const before = memory.get('teammaker.rounds.v2')
+    expect(() => saveSession('g', plan)).toThrow('slots')
+    expect(memory.get('teammaker.rounds.v2')).toBe(before)
   })
 
   test('blocked writes report failure and leave the import retryable', () => {

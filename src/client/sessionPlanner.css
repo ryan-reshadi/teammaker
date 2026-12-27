@@ -1,0 +1,99 @@
+.session-launch, .session-planner header, .session-game h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.session-launch {
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.session-launch > div { flex: 1 1 170px; }
+.session-launch h2 { font-size: 18px; }
+.session-launch .tool-button { background: var(--card); }
+.session-planner {
+  background: var(--card);
+  color: var(--ink);
+  width: min(720px, calc(100% - 24px));
+  max-width: none;
+  max-height: 92dvh;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0 clamp(15px, 4vw, 26px);
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 120px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.session-planner::backdrop { background: #1d1c1966; }
+.session-planner > * { margin: 14px 0; }
+.session-planner header { margin-top: 22px; }
+.session-planner h2 { font-size: 24px; margin: 0; }
+.session-planner h3 { font-size: 16px; font-weight: 600; margin-bottom: 5px; }
+.session-step {
+  text-transform: uppercase;
+  color: var(--good);
+  letter-spacing: .1em;
+  font-size: 11px;
+  font-weight: 700;
+}
+.session-options, .session-sides {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media(min-width: 660px) {
+  .session-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.session-options label { display: grid; gap: 6px; font-weight: 600; }
+.session-planner select { padding: 6px 10px; min-width: 0; width: 100%; min-height: 40px; }
+.session-planner .session-check, .session-summary, .session-rounds {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.session-check input { accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+.session-rounds, .session-summary { flex-wrap: wrap; }
+.session-rounds button { min-height: 38px; }
+.session-rounds button[aria-pressed="true"] { background: var(--accent); color: white; }
+.session-status, .session-summary {
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.session-summary { justify-content: space-between; }
+.session-roster { max-height: 32dvh; overflow-y: auto; padding: 4px; }
+.session-roster label {
+  display: grid;
+  grid-template-columns: 1fr min(142px, 60%);
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.session-game { border-top: 1px solid var(--line); padding: 14px 0 0; }
+.session-game h3 span { font-size: 13px; color: var(--accent); }
+.session-sides > div { padding-left: 10px; border-left: 3px solid; }
+.session-sides { margin: 12px 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
+.session-table summary { cursor: pointer; padding: 8px 0; color: var(--accent); font-weight: 600; }
+.session-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.session-table th, .session-table td { text-align: right; padding: 6px 3px; border-bottom: 1px solid var(--line); }
+.session-table th:first-child { text-align: left; }
+.session-planner footer {
+  position: sticky;
+  bottom: 0;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  padding: 12px 0 16px;
+  margin-bottom: 0;
+}
+.session-planner .dialog-actions { justify-content: flex-end; margin-top: 10px; }
+@media(max-height: 550px) {
+  .session-planner footer { position: static; }
+}
