@@ -147,3 +147,11 @@ leave the rating alone with an explanation. The zero badge includes the
 Use arrows or Home and End to explore, then Space or Enter to apply.
 Viewers skip the disabled controls. Availability controls identify each player.
 All 21 roster and connection browser tests passed.
+
+## Results follow the current settings
+
+A saved round kept warning that a player was unavailable even after they
+returned. The next Edge run verified the message cleared and match entry
+succeeded. Widening now offers the next supported slider step, such as
+350 for a 338 gap. It hides stale and out-of-range actions and never asks
+to widen past 2,000. All 15 presentation, lineup and builder tests passed.

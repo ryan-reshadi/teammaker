@@ -144,6 +144,16 @@ test('the over-tolerance fallback keeps its warning', () => {
   expect(html).toContain('<button')
 })
 
+test('widening fits the slider steps and never offers an out-of-range or inert action', () => {
+  const result = solve(roster([538, 200]), { teamCount: 2, tolerance: 0 })
+  expect(renderResult(result)).toContain('Allow a spread of 350')
+  const large = { ...result, arrangements: [{ ...result.arrangements[0]!, spread: 2000.25 }] }
+  expect(renderResult(large)).not.toContain('Allow a spread')
+  const failure = { ...result, arrangements: [], constraintFailure: true, pairRules: 1, tolerance: 2000 }
+  expect(describeSolveResult(failure, 0).offerTolerance).toBe(false)
+  expect(describeSolveResult(failure, 0).offerClearPairs).toBe(true)
+})
+
 test('an impossible pair rule is reported instead of a violating fallback', () => {
   const result = solve(roster([500, 500]), {
     teamCount: 2,

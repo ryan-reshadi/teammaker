@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { RoundConfig } from '../../shared/types'
 import { lineupText } from '../lineup'
 
 export type LineupHandlers = {
+  availability?: string
   customize?: (config: RoundConfig) => string | void
   record?: (config: RoundConfig) => string | void
 }
@@ -19,6 +20,11 @@ export function LineupActions({ config, handlers, disabled, onSave, saved }: Pro
   const [feedback, setFeedback] = useState('')
   const [manualCopy, setManualCopy] = useState(false)
   const text = lineupText(config)
+  useEffect(() => {
+    setFeedback('')
+    setManualCopy(false)
+  }, [text, handlers?.availability])
+
   const copy = async () => {
     setFeedback('')
     try {

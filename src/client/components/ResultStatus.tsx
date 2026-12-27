@@ -1,4 +1,4 @@
-import { formatSpread, type SolvePresentation } from '../solvePresentation'
+import { formatSpread, widerTolerance, type SolvePresentation } from '../solvePresentation'
 
 type Props = {
   view: SolvePresentation
@@ -47,7 +47,7 @@ export function ResultStatus({
           <p>{view.notice}</p>
           {view.offerTolerance && (
             <button type="button" className="quiet" onClick={onWiden}>
-              Allow a spread of {Math.ceil(spread)}
+              Allow a spread of {widerTolerance(spread)}
             </button>
           )}
         </div>

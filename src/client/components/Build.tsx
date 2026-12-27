@@ -27,7 +27,7 @@ import {
 import type { DropTarget } from '../playerDrag'
 import { syncPairRules } from '../pairRules'
 import { optimizeInWorker, solveInWorker } from '../solverClient'
-import { describeSolveResult, formatSpread } from '../solvePresentation'
+import { describeSolveResult, formatSpread, MAX_TOLERANCE, TOLERANCE_STEP, widerTolerance } from '../solvePresentation'
 import { OptimizeGoals } from './OptimizeGoals'
 import { ResultStatus } from './ResultStatus'
 import { Select } from './Select'
@@ -566,8 +566,8 @@ export function Build({
               className="range"
               type="range"
               min={0}
-              max={2000}
-              step={25}
+              max={MAX_TOLERANCE}
+              step={TOLERANCE_STEP}
               value={tolerance}
               onChange={(event) => onTolerance(Number(event.target.value))}
             />
@@ -858,7 +858,7 @@ export function Build({
             <LineupActions
               key={JSON.stringify(customTeams)}
               config={snapshot(custom.teams, tolerance, custom.spread, [...sitOutIds, ...custom.unassignedIds])}
-              handlers={{ record: handlers?.record }}
+              handlers={{ record: handlers?.record, availability: handlers?.availability }}
               disabled={custom.assignedCount === 0 || solving}
               onSave={onSaveRound}
               saved={saved}
@@ -989,13 +989,13 @@ export function Build({
           <div className="warning constraint-failure">
             <p>{description.notice ?? 'No split matches your pair rules.'}</p>
             <div className="warning-actions">
-              {description.offerTolerance && (
+              {description.offerTolerance && !stale && (
                 <button
                   type="button"
                   className="quiet"
-                  onClick={() => onTolerance(Math.min(2000, tolerance + 100))}
+                  onClick={() => onTolerance(Math.min(MAX_TOLERANCE, tolerance + 100))}
                 >
-                  Widen tolerance by 100
+                  Widen tolerance to {Math.min(MAX_TOLERANCE, tolerance + 100)}
                 </button>
               )}
               {description.offerClearPairs && (
@@ -1034,11 +1034,11 @@ export function Build({
             </div>
 
             <ResultStatus
-              view={description}
+              view={stale ? { ...description, offerTolerance: false } : description}
               spread={shown.spread}
               withinTolerance={shown.withinTolerance}
               totalElo={shown.teams.reduce((sum, team) => sum + team.sum, 0)}
-              onWiden={() => onTolerance(Math.ceil(shown.spread))}
+              onWiden={() => onTolerance(widerTolerance(shown.spread))}
             />
 
             <div className="teams" key={`${signature}-${index}`}>

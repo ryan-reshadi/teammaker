@@ -1367,6 +1367,7 @@ export function App() {
   )
 
   const lineupHandlers: LineupHandlers = {
+    availability: JSON.stringify([players.map(({ id, name }) => [id, name]), sitOuts]),
     customize(config) {
       const original = config.teams.map((team) => team.players.map((p) => p.id))
       if (original.length < 2 || original.length > 8) return 'Choose a round with 2 to 8 teams.'

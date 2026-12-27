@@ -1,5 +1,10 @@
 import type { SolveResult } from '../shared/balance'
 
+export const MAX_TOLERANCE = 2000
+export const TOLERANCE_STEP = 25
+export const widerTolerance = (spread: number) =>
+  Math.ceil(spread / TOLERANCE_STEP) * TOLERANCE_STEP
+
 /** Never label a nonzero weighted gap a perfect split. */
 export function formatSpread(spread: number): string {
   if (spread > 0 && spread < 0.01) return '<0.01'
@@ -84,7 +89,8 @@ export function describeSolveResult(
     bestEffort,
     coverage: coverageText(result),
     notice,
-    offerTolerance,
+    offerTolerance: offerTolerance && result.tolerance < MAX_TOLERANCE &&
+      (!arrangement || widerTolerance(arrangement.spread) <= MAX_TOLERANCE),
     offerClearPairs,
   }
 }
