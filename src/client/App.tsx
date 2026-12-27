@@ -213,6 +213,7 @@ export function App() {
   const [customTeams, setCustomTeams] = useState<string[][]>(() =>
     emptyTeams(teamCount),
   )
+  const [previousDraft, setPreviousDraft] = useState<string[][] | null>(null)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [saved, setSaved] = useState('')
@@ -431,6 +432,7 @@ export function App() {
     setFullRoster(false)
     setBuilderMode('balanced')
     setCustomTeams(emptyTeams(teamCount))
+    setPreviousDraft(null)
     // Only a group switch resets the draft; a team-count change resizes it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId])
@@ -1229,15 +1231,15 @@ export function App() {
     [teamCount],
   )
 
-  /** Generating balanced teams is the explicit way to drop the draft. */
+  const clearCustomTeams = useCallback(() => {
+    if (customTeams.some((team) => team.length)) setPreviousDraft(customTeams)
+    setCustomTeams(emptyTeams(teamCount))
+  }, [customTeams, teamCount])
+
   const startBalanced = useCallback(() => {
     setBuilderMode('balanced')
-    setCustomTeams(emptyTeams(teamCount))
-  }, [teamCount])
-
-  const clearCustomTeams = useCallback(() => {
-    setCustomTeams(emptyTeams(teamCount))
-  }, [teamCount])
+    clearCustomTeams()
+  }, [clearCustomTeams])
 
   /**
    * Placing a player is the one path shared by dragging and the assign menu:
@@ -1254,6 +1256,8 @@ export function App() {
           teamIndex >= teamCount)
       )
         return
+      if (teamIndex !== null || teamOfPlayer(customTeams, playerId) !== null)
+        setPreviousDraft(customTeams)
       setCustomTeams((previous) =>
         teamIndex === null
           ? unassignPlayer(previous, playerId)
@@ -1272,7 +1276,7 @@ export function App() {
           : `${player.name} is on Team ${teamIndex + 1}.`,
       )
     },
-    [activeId, players, sitOuts, teamCount],
+    [activeId, players, sitOuts, teamCount, customTeams],
   )
 
   const dropCustomPlayer = useCallback(
@@ -1314,6 +1318,23 @@ export function App() {
   )
 
   const standDown = useCallback(() => setArmedId(null), [])
+
+  const undoCustom = previousDraft ? () => {
+    // A roster change or an absence since the edit takes precedence over undo.
+    const next = reconcileTeams(previousDraft, players, sitOuts)
+    const skipped = previousDraft.flat().length - next.flat().length
+    if (skipped && !window.confirm(
+      `Restore the previous draft without ${skipped} unavailable or removed ${skipped === 1 ? 'player' : 'players'}?`,
+    )) return
+    standDown()
+    setTeamCount(next.length)
+    setCustomTeams(next)
+    setPreviousDraft(null)
+    setBuilderMode('custom')
+    setSaved('')
+    setDragNotice('Restored the previous Custom draft.')
+    document.querySelector<HTMLElement>('.builder-mode-select')?.focus({ preventScroll: true })
+  } : undefined
 
   const cancelArm = useCallback(() => {
     setArmedId(null)
@@ -1380,6 +1401,7 @@ export function App() {
       ]
       if (warnings.length && !window.confirm(warnings.join(' '))) return
       standDown()
+      setPreviousDraft(customTeams.some((team) => team.length) ? customTeams : null)
       setTeamCount(next.length)
       setCustomTeams(next)
       setBuilderMode('custom')
@@ -2449,13 +2471,18 @@ export function App() {
                     onBuilderMode={chooseBuilderMode}
                     onGenerateBalanced={startBalanced}
                     onClearCustom={clearCustomTeams}
+                    onUndoCustom={undoCustom}
                     onAssignPlayer={placeCustomPlayer}
                     dropTarget={builderMode === 'custom' ? drag.target : null}
                     armedName={builderMode === 'custom' ? armedName : null}
                     onPlace={placeArmed}
                     teamCount={teamCount}
                     tolerance={tolerance}
-                    onTeamCount={setTeamCount}
+                    onTeamCount={(count) => {
+                      if (customTeams.slice(count).some((team) => team.length))
+                        setPreviousDraft(customTeams)
+                      setTeamCount(count)
+                    }}
                     onTolerance={setTolerance}
                     suggestions={suggestions}
                     benchNote={benchNote}

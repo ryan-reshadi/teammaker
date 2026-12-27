@@ -155,3 +155,12 @@ returned. The next Edge run verified the message cleared and match entry
 succeeded. Widening now offers the next supported slider step, such as
 350 for a 338 gap. It hides stale and out-of-range actions and never asks
 to widen past 2,000. All 15 presentation, lineup and builder tests passed.
+
+## Custom draft recovery
+
+Generating or clearing teams used to discard the draft immediately. One
+session-only undo now restores player moves, a dropped column, a clear, a
+replacement or a switch back to generated teams. Undo filters current
+absences and removed players, with confirmation before skipping anyone.
+All 18 Custom and live sync tests passed. In Edge, undo after generating and
+after clearing restored the exact order of all nine players in three teams.

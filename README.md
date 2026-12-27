@@ -157,9 +157,10 @@ Rounds and Matches. Generation controls stay with the builder.
   same live elo sum, size weighting, odds bar, spread and role coverage as a
   generated split, and can be saved as a round. Empty columns are not teams, so
   they do not change the even share or inflate the spread, and everyone left
-  off a team is saved on the bench. The draft lives for this session only:
-  reloading, switching groups or pressing **Generate balanced teams** replaces
-  it.
+  off a team is saved on the bench. **Undo Custom change** restores the last
+  draft after a move, clearing teams, removing a filled column or generating
+  balanced teams. Undo respects the current roster and availability. Reloading
+  or switching groups clears the draft and its undo history.
 - **Optimize** — the third item in the builder's function menu builds teams to a
   plan instead of to an even spread. Give each team its own size and the tags it
   should cover, add the same **Pair rules** the balancer takes, and set a **Tag

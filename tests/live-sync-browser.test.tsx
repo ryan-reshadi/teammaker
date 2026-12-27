@@ -273,6 +273,45 @@ afterAll(async () => {
 
 // ── Journey ───────────────────────────────────────────────────────────────
 
+test('Custom undo restores a removed column or cleared roster and ends with the visit', async () => {
+  const response = await api(OWNER, '/api/groups', 'POST', { name: 'Custom undo' })
+  const { group } = await jsonOf<{ group: { id: string } }>(response)
+  await api(OWNER, `/api/groups/${group.id}/players`, 'POST', {
+    players: [{ name: 'Aster', skill: 5 }, { name: 'Bay', skill: 4 }],
+  })
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  await waitForText('Aster')
+  const press = async (selector: string) => {
+    await act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click() })
+  }
+  const action = async (label: string) => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.build button'))
+      .find((node) => node.textContent === label)
+    expect(button?.disabled).toBe(false)
+    await act(async () => { button!.click() })
+  }
+  await typeInto(q<Field>('.builder-mode-select')!, 'custom')
+  await press('[aria-label="Move Aster to a team"]')
+  await press('[title="Place Aster on Team 3"]')
+  const placed = () => Boolean(q('[aria-label="Take Aster off Team 3"]'))
+  expect(placed()).toBe(true)
+  await press('[aria-label="Fewer teams"]')
+  expect(placed()).toBe(false)
+  await action('Undo Custom change')
+  expect(placed()).toBe(true)
+  await action('Clear teams')
+  expect(placed()).toBe(false)
+  await action('Undo Custom change')
+  expect(placed()).toBe(true)
+  await action('Clear teams')
+  await unmount()
+  await mount(OWNER)
+  await waitForText('Aster')
+  expect(bodyText()).not.toContain('Undo Custom change')
+  expect(placed()).toBe(false)
+}, 30_000)
+
 test('a confirmed match survives a failed refresh, and moves use whole-log ranks', async () => {
   const response = await api(OWNER, '/api/groups', 'POST', { name: 'Match recovery' })
   const { group } = await jsonOf<{ group: { id: string } }>(response)

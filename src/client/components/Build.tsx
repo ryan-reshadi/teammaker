@@ -50,6 +50,7 @@ type Props = {
   /** Clears the custom draft and returns to the generated result. */
   onGenerateBalanced: () => void
   onClearCustom: () => void
+  onUndoCustom?: () => void
   onAssignPlayer: (id: string, teamIndex: number | null) => void
   /** The team or roster under a pointer drag, for highlighting. */
   dropTarget: DropTarget | null
@@ -233,6 +234,7 @@ export function Build({
   onBuilderMode,
   onGenerateBalanced,
   onClearCustom,
+  onUndoCustom,
   onAssignPlayer,
   dropTarget,
   armedName = null,
@@ -743,8 +745,15 @@ export function Build({
                   : 'Generate teams'}
         </button>
         {builderMode === 'custom' && (
-          <button type="button" className="quiet" onClick={onClearCustom}>
+          <button type="button" className="quiet" onClick={onClearCustom}
+            disabled={!customTeams.some((team) => team.length)}>
             Clear teams
+          </button>
+        )}
+        {onUndoCustom && builderMode !== 'optimize' && (
+          <button type="button" className="quiet" disabled={solving}
+            onClick={() => { setError(''); onUndoCustom() }}>
+            Undo Custom change
           </button>
         )}
         {builderMode === 'custom' && (
@@ -760,7 +769,7 @@ export function Build({
           : builderMode === 'balanced' &&
             stale && (
               <span className="stale">
-                Roster changed — generate again to update.
+                Roster or settings changed — generate again to update.
               </span>
             )}
       </div>
