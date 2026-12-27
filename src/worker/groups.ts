@@ -56,6 +56,7 @@ export const isGroupVisibility = (value: unknown): value is GroupVisibility =>
  * never a silent link seat.
  */
 export type GroupAccess = {
+  rev: number
   visibility: GroupVisibility
   allowCreateRequests: boolean
   allowRepresentRequests: boolean
@@ -68,12 +69,13 @@ export async function loadGroupAccess(
 ): Promise<GroupAccess | null> {
   const row = await db
     .prepare(
-      `SELECT visibility, allow_create_requests, allow_represent_requests,
+      `SELECT rev, visibility, allow_create_requests, allow_represent_requests,
               deleted_at
        FROM groups WHERE id = ?`,
     )
     .bind(groupId)
     .first<{
+      rev: number
       visibility: string
       allow_create_requests: number
       allow_represent_requests: number
@@ -81,6 +83,7 @@ export async function loadGroupAccess(
     }>()
   if (!row) return null
   return {
+    rev: row.rev,
     visibility: isGroupVisibility(row.visibility) ? row.visibility : 'private',
     allowCreateRequests: row.allow_create_requests !== 0,
     allowRepresentRequests: row.allow_represent_requests !== 0,

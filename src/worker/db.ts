@@ -37,6 +37,18 @@ const schema = [
     deleted_at INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS groups_owner ON groups(owner_sub, deleted_at)`,
+  `CREATE TABLE IF NOT EXISTS group_write_receipts (
+    group_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    status INTEGER NOT NULL,
+    response TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (group_id, actor, request_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS group_write_order ON group_write_receipts(group_id, revision)`,
   `CREATE TABLE IF NOT EXISTS group_members (
     group_id TEXT NOT NULL,
     user_sub TEXT NOT NULL,
@@ -243,6 +255,7 @@ const schema = [
 ]
 
 export const REQUIRED_TABLES = [
+  'group_write_receipts',
   'players',
   'rounds',
   'rating_events',

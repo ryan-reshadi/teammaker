@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { bunSqliteExecutor } from '../scripts/bun-sqlite'
+import { databaseFromExecutor } from '../src/server/libsql'
+import { createApp } from '../src/worker/app'
+import { RECEIPT_LIMIT } from '../src/worker/groupWrites'
+import { ensureSchema, type Database } from '../src/worker/db'
+
+const origin = 'https://app.example.test'
+const revision = 'X-Group-Revision'
+const key = 'c0ffee00-0000-4000-8000-000000000001'
+const duel = {
+  label: 'First',
+  winner: 0,
+  teams: ['a', 'b'].map((id) => ({
+    players: [{ id, name: id, tracked: true, damage: 100 }],
+  })),
+}
+const imports = { players: [{ name: 'Kai', skill: 6, startingElo: 612 }, { name: 'Lee', skill: 3 }] }
+type Write = [method: string, path: string, body?: unknown, rev?: number, token?: string]
+
+function client(sub: string, db: Database, group = 'g') {
+  const app = createApp(async () => ({ sub }))
+  return async (method: string, path: string, body?: unknown, rev?: number, token?: string) =>
+    app.request(`${origin}/api/groups/${group}/${path}`, {
+      method,
+      headers: {
+        Origin: origin,
+        'Content-Type': 'application/json',
+        ...(rev === undefined ? {} : { [revision]: String(rev) }),
+        ...(token ? { 'Idempotency-Key': token } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }, { DB: db, APP_ORIGIN: origin })
+}
+
+let sql: ReturnType<typeof bunSqliteExecutor>
+let owner: ReturnType<typeof client>
+let editor: ReturnType<typeof client>
+let beforeCommit: (() => Promise<void>) | undefined
+
+beforeEach(async () => {
+  sql = bunSqliteExecutor()
+  beforeCommit = undefined
+  const db = databaseFromExecutor({
+    execute: sql.execute,
+    async batch(statements) {
+      // Run the other client after planning and before the transaction.
+      const interleave = beforeCommit
+      beforeCommit = undefined
+      await interleave?.()
+      await sql.batch(statements)
+    },
+  })
+  await ensureSchema(db)
+  sql.raw.run(`INSERT INTO groups (id, owner_sub, name, created_at, updated_at)
+    VALUES ('g','owner','First',1,1), ('other','owner','Second',1,1)`)
+  sql.raw.run(`INSERT INTO group_members (group_id, user_sub, role, created_at, updated_at)
+    VALUES ('g','editor','editor',1,1)`)
+  sql.raw.run(`INSERT INTO players (id, owner_sub, group_id, name, skill, elo, base_elo, created_at, updated_at)
+    VALUES ('a','owner','g','a',5,500,500,1,1), ('b','owner','g','b',5,500,500,2,2)`)
+  owner = client('owner', db)
+  editor = client('editor', db)
+})
+afterEach(() => sql.raw.close())
+
+const snapshot = () => ['groups', 'players', 'rating_events', 'rating_results', 'group_rating_meta',
+  'group_write_receipts', 'group_player_profiles', 'group_squashes']
+  .map((table) => sql.raw.query(`SELECT * FROM ${table} ORDER BY rowid`).values())
+
+async function conflict(late: Write, first: Write) {
+  let committed: ReturnType<typeof snapshot> | undefined
+  let status: number | undefined
+  beforeCommit = async () => {
+    status = (await editor(...first)).status
+    committed = snapshot()
+  }
+  const response = await owner(...late)
+  expect(status).toBe(first[0] === 'POST' ? 201 : 200)
+  expect(response.status).toBe(409)
+  expect(snapshot()).toEqual(committed!)
+}
+
+test('two concurrent matches commit one complete set of ratings and one revision', async () => {
+  await conflict(['POST', 'matches', { ...duel, winner: 1 }, 0, key], ['POST', 'matches', duel, 0])
+  const log = await owner('GET', 'matches')
+  const roster = await editor('GET', 'players')
+  for (const read of [log, roster]) expect(read.headers.get(revision)).toBe('1')
+  expect(await log.json()).toMatchObject({
+    total: 1,
+    events: [{ position: 0, winner: 0, teams: [
+      { players: [{ id: 'a', eloBefore: 500, eloAfter: 516, delta: 16 }] },
+      { players: [{ id: 'b', eloBefore: 500, eloAfter: 484, delta: -16 }] },
+    ] }],
+  })
+  expect(await roster.json()).toMatchObject({ players: [{ id: 'a', elo: 516 }, { id: 'b', elo: 484 }] })
+  const before = snapshot()
+  expect((await owner('POST', 'matches', duel, 0)).status).toBe(409)
+  expect(snapshot()).toEqual(before)
+})
+
+test('a lost response replays on a fresh app even with the original revision', async () => {
+  const request: Write = ['POST', 'matches', duel, 0, key]
+  const first = await editor(...request)
+  expect(first.status).toBe(201)
+  expect(first.headers.get(revision)).toBe('1')
+  const before = snapshot()
+  const retry = client('editor', databaseFromExecutor(sql))
+  const replay = await retry(...request)
+  expect(replay.status).toBe(first.status)
+  expect(replay.headers.get('Idempotency-Replayed')).toBe('true')
+  expect(await replay.json()).toEqual(await first.json())
+  expect((await retry('POST', 'matches', { ...duel, winner: 1 }, 1, key)).status).toBe(409)
+  expect(snapshot()).toEqual(before)
+})
+
+test('import tokens are independent across actors and groups', async () => {
+  const other = client('owner', databaseFromExecutor(sql), 'other')
+  for (const write of [owner, editor, other]) {
+    const created = await write('POST', 'players', imports, undefined, key)
+    expect(created.status).toBe(201)
+    expect(created.headers.get('Idempotency-Replayed')).toBeNull()
+    expect(await created.json()).toMatchObject({ players: [{ name: 'Kai', elo: 612 }, { name: 'Lee', elo: 300 }] })
+  }
+  expect(sql.raw.query('SELECT group_id, COUNT(*) FROM players GROUP BY group_id ORDER BY group_id').values())
+    .toEqual([['g', 6], ['other', 2]])
+})
+
+test('competing imports, edits and archives reject stale plans even for legacy clients', async () => {
+  expect((await owner('POST', 'matches', duel)).status).toBe(201)
+  await conflict(['POST', 'players', imports], ['POST', 'players', { name: 'Alex', skill: 7 }])
+  await conflict(['DELETE', 'players/a'], ['PATCH', 'players/a', { name: 'Ace', elo: 700 }])
+  await conflict(['PATCH', 'players/a', { elo: 800 }], ['DELETE', 'players/a'])
+  expect(sql.raw.query("SELECT elo, name, deleted_at IS NOT NULL FROM players WHERE id='a'").values())
+    .toEqual([[700, 'Ace', 1]])
+})
+
+test('match edit, delete and reorder never overwrite another committed replay', async () => {
+  const add = async (label: string) => {
+    const response = await owner('POST', 'matches', { ...duel, label })
+    expect(response.status).toBe(201)
+    return 'matches/' + ((await response.json()) as { match: { id: string } }).match.id
+  }
+  const a = await add('A')
+  const b = await add('B')
+  const edit = { input: { ...duel, label: 'Corrected', winner: 1 } }
+  await conflict(['PATCH', a, edit], ['PATCH', b, { position: 0 }])
+  await conflict(['DELETE', b], ['PATCH', b, edit])
+  await conflict(['PATCH', a, { position: 0 }], ['DELETE', a])
+  expect(await (await owner('GET', 'matches')).json()).toMatchObject({
+    total: 1, events: [{ label: 'Corrected', winner: 1 }],
+  })
+  expect(sql.raw.query('SELECT player_id, elo_after FROM rating_results ORDER BY player_id').values())
+    .toEqual([['a', 484], ['b', 516]])
+})
+
+test('a late SQL failure rolls back the event, ratings and token, allowing a clean retry', async () => {
+  const request: Write = ['POST', 'matches', duel, 0, key]
+  const before = snapshot()
+  sql.raw.run(`CREATE TRIGGER fail_slot BEFORE INSERT ON rating_results WHEN NEW.slot = '1:0'
+    BEGIN SELECT RAISE(ABORT, 'test result failure'); END`)
+  expect((await owner(...request)).status).toBe(500)
+  expect(snapshot()).toEqual(before)
+  sql.raw.run('DROP TRIGGER fail_slot')
+  const retry = await owner(...request)
+  expect(retry.status).toBe(201)
+  expect(retry.headers.get('Idempotency-Replayed')).toBeNull()
+  expect(retry.headers.get(revision)).toBe('1')
+})
+
+test('demotion blocks both an in-flight commit and replay of a previous response', async () => {
+  const request: Write = ['POST', 'matches', duel, 0, key]
+  expect((await editor(...request)).status).toBe(201)
+  const before = snapshot()
+  beforeCommit = async () => {
+    // Membership may change before the separate revision bump.
+    sql.raw.run("UPDATE group_members SET role='viewer' WHERE group_id='g' AND user_sub='editor'")
+  }
+  expect([403, 404, 409]).toContain((await editor('POST', 'matches', duel, 1)).status)
+  expect((await editor(...request)).status).toBe(403)
+  expect(snapshot()).toEqual(before)
+})
+
+test('concurrent identical deliveries share one import, one revision and one response', async () => {
+  const input: Write = ['POST', 'players', imports, 0, key]
+  let first: unknown
+  beforeCommit = async () => { first = await (await owner(...input)).json() }
+  const second = await owner(...input)
+  expect(second.status).toBe(201)
+  expect(second.headers.get('Idempotency-Replayed')).toBe('true')
+  expect(await second.json()).toEqual(first)
+  expect(sql.raw.query('SELECT count(*) FROM players').values()).toEqual([[4]])
+  expect(sql.raw.query('SELECT rev FROM groups WHERE id=?').values('g')).toEqual([[1]])
+})
+
+test('receipt count and lifetime are bounded, and eviction cannot bypass the revision', async () => {
+  const input: Write = ['PUT', 'settings', { kFactor: 18 }, 0, key]
+  expect((await owner(...input)).status).toBe(200)
+  for (let rev = 1; rev <= RECEIPT_LIMIT; rev++) {
+    const write = await owner('PUT', 'settings', { kFactor: 20 }, rev, crypto.randomUUID())
+    expect(write.status).toBe(200)
+  }
+  expect(sql.raw.query('SELECT count(*) FROM group_write_receipts').values()).toEqual([[RECEIPT_LIMIT]])
+  expect((await owner(...input)).status).toBe(409)
+  const last: Write = ['PUT', 'settings', { kFactor: 21 }, RECEIPT_LIMIT + 1, key]
+  expect((await owner(...last)).status).toBe(200)
+  sql.raw.run('UPDATE group_write_receipts SET created_at=0')
+  expect((await owner(...last)).status).toBe(409)
+  expect((await owner('PUT', 'settings', { kFactor: 22 }, undefined, crypto.randomUUID())).status).toBe(200)
+  expect(sql.raw.query('SELECT count(*) FROM group_write_receipts').values()).toEqual([[1]])
+})
+
+test('a failed append rolls back automatic compaction, including its anchors and summaries', async () => {
+  sql.raw.run(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 999)
+    INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at)
+    SELECT 'e'||i, 'owner', 'g', i, 'adjust', '{"playerId":"a","elo":640,"reason":"test"}', i, i FROM n`)
+  sql.raw.run("UPDATE players SET elo=640, skill=6 WHERE id='a'")
+  sql.raw.run(`CREATE TRIGGER fail_revision BEFORE UPDATE OF rev ON groups
+    BEGIN SELECT RAISE(ABORT, 'late failure'); END`)
+  const before = snapshot()
+  expect((await owner('POST', 'matches', duel, 0, key)).status).toBe(500)
+  expect(snapshot()).toEqual(before)
+  sql.raw.run('DROP TRIGGER fail_revision')
+  expect((await owner('POST', 'matches', duel, 0, key)).status).toBe(201)
+  expect(sql.raw.query('SELECT rev FROM groups WHERE id=?').values('g')).toEqual([[1]])
+  expect(sql.raw.query('SELECT count(*) FROM rating_events').values()).toEqual([[501]])
+  expect(sql.raw.query('SELECT base_elo FROM players WHERE id=?').values('a')).toEqual([[640]])
+})
+
+test('an older database upgrades and the receipt-only rollback preserves existing rows', async () => {
+  sql.raw.run('DROP TABLE group_write_receipts')
+  const original = sql.raw.query('SELECT * FROM players').values()
+  await ensureSchema(databaseFromExecutor(sql))
+  expect(sql.raw.query('SELECT count(*) FROM group_write_receipts').values()).toEqual([[0]])
+  sql.raw.run('DROP TABLE group_write_receipts')
+  expect(sql.raw.query('SELECT * FROM players').values()).toEqual(original)
+  await ensureSchema(databaseFromExecutor(sql))
+  expect((await owner('POST', 'matches', duel, 0, key)).status).toBe(201)
+})

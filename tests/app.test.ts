@@ -1469,6 +1469,32 @@ test(
   90_000,
 )
 
+test('D1 aborts the entire stale write batch and replays a committed import', async () => {
+  const actor = 'd1-race'
+  const group = await groupFor(actor)
+  const url = `${env.APP_ORIGIN}/api/groups/${group}/players`
+  const read = () => app.request(url, { headers: { 'test-user': actor } }, env)
+  const base = Number((await read()).headers.get('X-Group-Revision'))
+  const add = (id: string, name: string) => app.request(url, {
+    method: 'POST',
+    headers: {
+      'test-user': actor, Origin: env.APP_ORIGIN!, 'Content-Type': 'application/json',
+      'X-Group-Revision': String(base), 'Idempotency-Key': id,
+    },
+    body: JSON.stringify({ players: [{ name, skill: 4 }] }),
+  }, env)
+  const keys = [crypto.randomUUID(), crypto.randomUUID()]
+  const results = await Promise.all(keys.map((key, i) => add(key, 'Team' + i)))
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409])
+  const index = results.findIndex((r) => r.ok)
+  const replay = await add(keys[index]!, 'Team' + index)
+  expect(replay.headers.get('Idempotency-Replayed')).toBe('true')
+  expect(await replay.json()).toEqual(await results[index]!.json())
+  const latest = await read()
+  expect(latest.headers.get('X-Group-Revision')).toBe(String(base + 1))
+  expect(((await latest.json()) as { players: unknown[] }).players).toHaveLength(1)
+}, 15_000)
+
 test(
   'an elo edit announces its revision only after the adjustment is logged',
   async () => {

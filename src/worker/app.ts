@@ -84,6 +84,7 @@ import {
   roleFor,
   type MemberRow,
 } from './groups'
+import { groupWrite, revisionGuard } from './groupWrites'
 import { guestCookie, readGuestToken } from './guest'
 import {
   groupGuard,
@@ -330,7 +331,7 @@ type ResultRow = {
 
 type BaseRow = PlayerRow & { base_elo: number }
 
-async function loadEvents(db: Database, groupId: string): Promise<RatingEvent[]> {
+async function loadEvents(db: Database, groupId: string, strict = false): Promise<RatingEvent[]> {
   const rows = await db
     .prepare(
       'SELECT id, position, kind, payload, created_at, updated_at FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC',
@@ -364,6 +365,8 @@ async function loadEvents(db: Database, groupId: string): Promise<RatingEvent[]>
         payload: payload as AdjustInput,
       })
   }
+  if (strict && events.length !== rows.results.length)
+    throw new Error('The rating log contains unreadable events.')
   return events
 }
 
@@ -392,17 +395,16 @@ async function getLegacyK(
 }
 
 /** One additive row; it never rewrites an existing event or result. */
-async function pinLegacyK(
+function pinLegacyK(
   db: Database,
   groupId: string,
   legacyK: number,
-): Promise<void> {
-  await db
+): Statement {
+  return db
     .prepare(
       'INSERT INTO group_rating_meta (group_id, legacy_k, created_at) VALUES (?, ?, ?) ON CONFLICT(group_id) DO NOTHING',
     )
     .bind(groupId, legacyK, Date.now())
-    .run()
 }
 
 async function loadPlayers(
@@ -707,6 +709,13 @@ async function findEvent(
     .first<EventRow>()
 }
 
+function appendEvent(db: Database, groupId: string, actor: string, event: RatingEvent) {
+  return db.prepare(
+    'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).bind(event.id, actor, groupId, event.position, event.kind,
+    JSON.stringify(event.payload), event.createdAt, event.updatedAt)
+}
+
 const insertResultSql =
   'INSERT INTO rating_results (event_id, owner_sub, group_id, slot, player_id, name, elo_before, elo_after, delta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
 
@@ -718,6 +727,9 @@ async function recompute(
   db: Database,
   groupId: string,
   from: number,
+  statements: Statement[],
+  planned: RatingEvent[] | ((events: RatingEvent[]) => RatingEvent[]),
+  changed?: PlayerRow,
 ): Promise<Player[]> {
   const players = await db
     .prepare(
@@ -725,7 +737,12 @@ async function recompute(
     )
     .bind(groupId)
     .all<BaseRow>()
-  const events = await loadEvents(db, groupId)
+  // Read before staging. A conflicting write invalidates the entire plan at commit.
+  if (changed) {
+    const row = players.results.find((player) => player.id === changed.id)
+    if (row) Object.assign(row, changed)
+  }
+  const events = Array.isArray(planned) ? planned : planned(await loadEvents(db, groupId, true))
   const kFactor = await getKFactor(db, groupId)
   const legacyK = await getLegacyK(db, groupId, kFactor)
   // `owner_sub` stays the group's creator for older readers and the existing
@@ -742,7 +759,6 @@ async function recompute(
   }))
   const { elos, outcomes }: ReplayResult = replay(events, roster, kFactor, legacyK)
 
-  const statements: Statement[] = []
   for (const player of players.results) {
     const elo = elos.get(player.id) ?? player.elo
     const skill = skillFromElo(elo)
@@ -807,8 +823,6 @@ async function recompute(
     )
   }
 
-  if (statements.length > 0) await db.batch(statements)
-
   const tags = await loadTags(db, groupId)
   const allowed = tags.map((tag) => tag.id)
   const emails = await loadEmailMap(db, groupId)
@@ -845,8 +859,11 @@ export async function compactLog(
   db: Database,
   groupId: string,
   keep = SQUASH_KEEP,
+  pending?: Statement[],
 ): Promise<{ removed: number; kept: number }> {
-  const events = await loadEvents(db, groupId)
+  const start = pending ? null : await db.prepare('SELECT rev FROM groups WHERE id = ?')
+    .bind(groupId).first<{ rev: number }>()
+  const events = await loadEvents(db, groupId, true)
   if (events.length <= keep) return { removed: 0, kept: events.length }
 
   // A pre-flat-K event reads its K from a player's match count inside the
@@ -925,9 +942,12 @@ export async function compactLog(
         'INSERT INTO group_squashes (group_id, removed, squashed_at) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET removed = group_squashes.removed + excluded.removed, squashed_at = excluded.squashed_at',
       )
       .bind(groupId, cut, Date.now()),
-    bumpRev(db, groupId),
   )
-  await db.batch(statements)
+  if (pending) pending.push(...statements)
+  else {
+    if (!start) throw new Error('Group unavailable.')
+    await db.batch([revisionGuard(db, groupId, start.rev), ...statements, bumpRev(db, groupId)])
+  }
   return { removed: cut, kept: events.length - cut }
 }
 
@@ -935,9 +955,9 @@ export async function compactLog(
  * Makes room for one more event, compacting a full log. `false` means the log is
  * at the cap and nothing could safely be cut.
  */
-async function makeRoom(db: Database, groupId: string): Promise<boolean> {
+async function makeRoom(db: Database, groupId: string, pending: Statement[]): Promise<boolean> {
   if ((await countEvents(db, groupId)) < MAX_EVENTS) return true
-  const { removed } = await compactLog(db, groupId)
+  const { removed } = await compactLog(db, groupId, SQUASH_KEEP, pending)
   return removed > 0
 }
 
@@ -1434,7 +1454,7 @@ export function createApp(
   // never delays or fails the write itself.
   app.use('/api/groups/:groupId/*', async (c, next) => {
     await next()
-    if (!c.env.REALTIME) return
+    if (!c.env.REALTIME || c.res.headers.has('Idempotency-Replayed')) return
     if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return
     if (c.res.status < 200 || c.res.status >= 300) return
     const groupId = c.get('groupId')
@@ -1853,7 +1873,7 @@ export function createApp(
 
   // ---- tags ---------------------------------------------------------------
 
-  app.post('/api/groups/:groupId/tags', async (c) => {
+  app.post('/api/groups/:groupId/tags', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'A tag needs a label.' }, 400)
@@ -1872,18 +1892,17 @@ export function createApp(
     const id = crypto.randomUUID()
     const sort = tags.length
     const now = Date.now()
-    await db.batch([
+    c.get('changes').push(
       db
         .prepare(
           'INSERT INTO group_tags (group_id, id, label, short, sort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         )
         .bind(groupId, id, label, short, sort, now, now),
-      bumpRev(db, groupId, now),
-    ])
+    )
     return c.json({ tag: { id, label, short, sort } }, 201)
   })
 
-  app.patch('/api/groups/:groupId/tags/:tagId', async (c) => {
+  app.patch('/api/groups/:groupId/tags/:tagId', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
@@ -1931,18 +1950,17 @@ export function createApp(
     }
     sets.push('updated_at = ?')
     values.push(Date.now(), groupId, tagId)
-    await db.batch([
+    c.get('changes').push(
       db
         .prepare(
           `UPDATE group_tags SET ${sets.join(', ')} WHERE group_id = ? AND id = ?`,
         )
         .bind(...values),
-      bumpRev(db, groupId),
-    ])
+    )
     return c.json({ ok: true })
   })
 
-  app.delete('/api/groups/:groupId/tags/:tagId', async (c) => {
+  app.delete('/api/groups/:groupId/tags/:tagId', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const tagId = c.req.param('tagId')
@@ -1976,9 +1994,8 @@ export function createApp(
       db
         .prepare('DELETE FROM group_tags WHERE group_id = ? AND id = ?')
         .bind(groupId, tagId),
-      bumpRev(db, groupId),
     )
-    await db.batch(statements)
+    c.get('changes').push(...statements)
     return c.json({ ok: true, tags: remaining })
   })
 
@@ -2826,7 +2843,7 @@ export function createApp(
     })
   })
 
-  app.post('/api/groups/:groupId/players', async (c) => {
+  app.post('/api/groups/:groupId/players', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
@@ -2852,11 +2869,11 @@ export function createApp(
       drafts,
       Date.now(),
     )
-    await db.batch([...statements, bumpRev(db, groupId)])
+    c.get('changes').push(...statements)
     return c.json({ players }, 201)
   })
 
-  app.patch('/api/groups/:groupId/players/:playerId', async (c) => {
+  app.patch('/api/groups/:groupId/players/:playerId', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
@@ -2878,13 +2895,14 @@ export function createApp(
     const id = c.req.param('playerId')
     const current = await db
       .prepare(
-        'SELECT id, name, elo FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
+        'SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
       )
       .bind(id, groupId)
-      .first<{ id: string; name: string; elo: number }>()
+      .first<PlayerRow>()
     if (!current) return c.json({ error: 'Player not found.' }, 404)
     const allowed = (await loadTags(db, groupId)).map((tag) => tag.id)
 
+    const updated = { ...current, updated_at: Date.now() }
     const sets: string[] = []
     const values: unknown[] = []
     let targetElo: number | null = null
@@ -2893,6 +2911,7 @@ export function createApp(
       const name = readName(patch.name)
       if (!name) return c.json({ error: 'Names are 1 to 40 characters.' }, 400)
       sets.push('name = ?')
+      updated.name = name
       values.push(name)
     }
     if ('username' in patch) {
@@ -2900,6 +2919,7 @@ export function createApp(
       if (username === null)
         return c.json({ error: 'Usernames are up to 32 characters.' }, 400)
       sets.push('username = ?')
+      updated.username = username
       values.push(username)
     }
     if ('skill' in patch && 'elo' in patch)
@@ -2921,7 +2941,9 @@ export function createApp(
     let logAdjustment = false
     if (targetElo !== null) {
       sets.push('elo = ?', 'skill = ?')
-      values.push(targetElo, skillFromElo(targetElo))
+      updated.elo = targetElo
+      updated.skill = skillFromElo(targetElo)
+      values.push(targetElo, updated.skill)
       const history = await db
         .prepare(
           'SELECT COUNT(*) AS total FROM rating_results WHERE group_id = ? AND player_id = ?',
@@ -2938,22 +2960,21 @@ export function createApp(
       const tags = readTags(patch.tags, allowed)
       if (!tags) return c.json({ error: 'Those tags are not in this group.' }, 400)
       sets.push('tags = ?')
-      values.push(JSON.stringify(tags))
+      updated.tags = JSON.stringify(tags)
+      values.push(updated.tags)
     }
     if (sets.length === 0) return c.json({ error: 'Nothing to update.' }, 400)
     // A rating edit is logged after the row update, so a full log has to refuse
     // before the batch: a rename must not land without its adjustment.
     const adjusting = targetElo !== null && logAdjustment && targetElo !== current.elo
-    if (adjusting && !(await makeRoom(db, groupId)))
+    if (adjusting && !(await makeRoom(db, groupId, c.get('changes'))))
       return c.json({ error: LOG_FULL_ERROR }, 400)
     sets.push('updated_at = ?')
-    values.push(Date.now(), id, groupId)
-    // The revision is bumped once, after every write this request makes: a
-    // poller that reacts to a new revision must see the whole change, not half.
-    await db
+    values.push(updated.updated_at, id, groupId)
+    const changes = c.get('changes')
+    changes.push(db
       .prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ? AND group_id = ?`)
-      .bind(...values)
-      .run()
+      .bind(...values))
 
     if (adjusting) {
       // Room was made before the row update above.
@@ -2961,23 +2982,12 @@ export function createApp(
       const now = Date.now()
       const eventId = crypto.randomUUID()
       const to = targetElo!
-      await db
-        .prepare(
-          'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .bind(
-          eventId,
-          c.get('user').sub,
-          groupId,
-          position,
-          'adjust',
-          JSON.stringify({ playerId: id, elo: to, reason }),
-          now,
-          now,
-        )
-        .run()
-      const players = await recompute(db, groupId, position)
-      await bumpRev(db, groupId).run()
+      const event: RatingEvent = {
+        id: eventId, position, kind: 'adjust', createdAt: now, updatedAt: now,
+        payload: { playerId: id, elo: to, reason },
+      }
+      changes.push(appendEvent(db, groupId, c.get('user').sub, event))
+      const players = await recompute(db, groupId, position, changes, (log) => [...log, event], updated)
       // The client appends this instead of refetching the whole log: an
       // adjustment changes one player and nothing else.
       const adjustment: RatingEventView = {
@@ -2987,7 +2997,7 @@ export function createApp(
         createdAt: now,
         updatedAt: now,
         playerId: id,
-        name: current.name,
+        name: updated.name,
         reason,
         eloBefore: current.elo,
         eloAfter: to,
@@ -2999,20 +3009,12 @@ export function createApp(
       })
     }
 
-    const row = await db
-      .prepare(
-        'SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NULL',
-      )
-      .bind(id, groupId)
-      .first<PlayerRow>()
-    if (!row) return c.json({ error: 'Player not found.' }, 404)
-    await bumpRev(db, groupId).run()
     return c.json({
-      player: mapPlayer(row, allowed, await loadPlayerEmailList(db, groupId, id)),
+      player: mapPlayer(updated, allowed, await loadPlayerEmailList(db, groupId, id)),
     })
   })
 
-  app.delete('/api/groups/:groupId/players/:playerId', async (c) => {
+  app.delete('/api/groups/:groupId/players/:playerId', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const id = c.req.param('playerId')
@@ -3026,7 +3028,7 @@ export function createApp(
     // Archive, do not erase: the row keeps its creation elo, so every replay
     // seeds this player exactly as before and nobody else's rating moves.
     const now = Date.now()
-    await db.batch([
+    c.get('changes').push(
       db
         .prepare(
           'UPDATE players SET deleted_at = ?, updated_at = ? WHERE id = ? AND group_id = ?',
@@ -3036,8 +3038,7 @@ export function createApp(
       db
         .prepare('DELETE FROM group_player_emails WHERE group_id = ? AND player_id = ?')
         .bind(groupId, id),
-      bumpRev(db, groupId, now),
-    ])
+    )
     return c.json({ ok: true })
   })
 
@@ -3082,7 +3083,7 @@ export function createApp(
     return c.json({ history: playerHistory(await matchViews(db, groupId), id) })
   })
 
-  app.post('/api/groups/:groupId/players/:playerId/elo', async (c) => {
+  app.post('/api/groups/:groupId/players/:playerId/elo', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
@@ -3112,27 +3113,17 @@ export function createApp(
       .first<{ id: string; elo: number }>()
     if (!player) return c.json({ error: 'Player not found.' }, 404)
 
-    if (!(await makeRoom(db, groupId)))
+    if (!(await makeRoom(db, groupId, c.get('changes'))))
       return c.json({ error: LOG_FULL_ERROR }, 400)
     const position = await nextPosition(db, groupId)
     const now = Date.now()
-    await db
-      .prepare(
-        'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .bind(
-        crypto.randomUUID(),
-        c.get('user').sub,
-        groupId,
-        position,
-        'adjust',
-        JSON.stringify({ playerId: id, elo, reason }),
-        now,
-        now,
-      )
-      .run()
-    const players = await recompute(db, groupId, position)
-    await bumpRev(db, groupId).run()
+    const event: RatingEvent = {
+      id: crypto.randomUUID(), position, kind: 'adjust', createdAt: now, updatedAt: now,
+      payload: { playerId: id, elo, reason },
+    }
+    const changes = c.get('changes')
+    changes.push(appendEvent(db, groupId, c.get('user').sub, event))
+    const players = await recompute(db, groupId, position, changes, (log) => [...log, event])
     return c.json({
       player: players.find((entry) => entry.id === id) ?? null,
       players,
@@ -3181,7 +3172,7 @@ export function createApp(
     })
   })
 
-  app.post('/api/groups/:groupId/matches', async (c) => {
+  app.post('/api/groups/:groupId/matches', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     const input = readMatchInput(body)
     if (!input) return c.json({ error: MATCH_ERROR }, 400)
@@ -3192,7 +3183,7 @@ export function createApp(
     )
     if (!(await trackedIdsExist(db, groupId, tracked)))
       return c.json({ error: "Those players are no longer on this group's roster." }, 400)
-    if (!(await makeRoom(db, groupId)))
+    if (!(await makeRoom(db, groupId, c.get('changes'))))
       return c.json(
         { error: LOG_FULL_ERROR },
         400,
@@ -3201,33 +3192,22 @@ export function createApp(
     const id = crypto.randomUUID()
     const now = Date.now()
     const kFactor = await getKFactor(db, groupId)
-    await pinLegacyK(db, groupId, kFactor)
+    const changes = c.get('changes')
+    changes.push(pinLegacyK(db, groupId, kFactor))
     const payload: MatchInput = {
       ...input,
       formula: CONSERVED_FORMULA,
       k: kFactor,
     }
-    await db
-      .prepare(
-        'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .bind(
-        id,
-        c.get('user').sub,
-        groupId,
-        position,
-        'match',
-        JSON.stringify(payload),
-        now,
-        now,
-      )
-      .run()
-    const players = await recompute(db, groupId, position)
-    await bumpRev(db, groupId).run()
+    const event: RatingEvent = {
+      id, position, kind: 'match', createdAt: now, updatedAt: now, payload,
+    }
+    changes.push(appendEvent(db, groupId, c.get('user').sub, event))
+    const players = await recompute(db, groupId, position, changes, (log) => [...log, event])
     return c.json({ match: { id, position }, players }, 201)
   })
 
-  app.patch('/api/groups/:groupId/matches/:matchId', async (c) => {
+  app.patch('/api/groups/:groupId/matches/:matchId', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const id = c.req.param('matchId')
@@ -3249,7 +3229,9 @@ export function createApp(
     )
       return c.json({ error: 'That position is not valid.' }, 400)
 
+    const changes = c.get('changes')
     let from = row.position
+    let edited: MatchInput | undefined
     if ('input' in patch) {
       const input = readMatchInput(patch.input)
       if (!input) return c.json({ error: MATCH_ERROR }, 400)
@@ -3286,65 +3268,54 @@ export function createApp(
       } catch {
         // A malformed legacy payload is left unmarked, as it was.
       }
-      const nextInput: MatchInput = { ...input, ...marker }
-      await db
-        .prepare(
-          'UPDATE rating_events SET payload = ?, updated_at = ? WHERE id = ? AND group_id = ?',
-        )
-        .bind(JSON.stringify(nextInput), Date.now(), id, groupId)
-        .run()
+      edited = { ...input, ...marker }
+      changes.push(db.prepare(
+        'UPDATE rating_events SET payload = ?, updated_at = ? WHERE id = ? AND group_id = ?',
+      ).bind(JSON.stringify(edited), Date.now(), id, groupId))
     }
 
-    if ('position' in patch) {
-      const all = await db
-        .prepare(
-          'SELECT id FROM rating_events WHERE group_id = ? ORDER BY position ASC, created_at ASC, id ASC',
-        )
-        .bind(groupId)
-        .all<{ id: string }>()
-      const ids = all.results.map((entry) => entry.id)
-      const current = ids.indexOf(id)
-      const target = Math.max(
-        0,
-        Math.min(ids.length - 1, Math.trunc(patch.position as number)),
-      )
-      if (current !== -1 && target !== current) {
-        ids.splice(current, 1)
-        ids.splice(target, 0, id)
-        from = Math.min(from, current, target)
-        await db.batch(
-          ids.map((eventId, index) =>
-            db
-              .prepare(
-                'UPDATE rating_events SET position = ? WHERE id = ? AND group_id = ?',
-              )
-              .bind(index, eventId, groupId),
-          ),
-        )
+    const move = patch.position
+    const log = await loadEvents(db, groupId, true)
+    const current = log.findIndex((entry) => entry.id === id)
+    const event = log[current]
+    if (!event || event.kind !== 'match') return c.json({ error: 'Match not found.' }, 404)
+    if (edited) event.payload = edited
+    if (typeof move === 'number') {
+      const target = Math.max(0, Math.min(log.length - 1, move))
+      if (target !== current) {
+        log.splice(current, 1)
+        log.splice(target, 0, event)
+        log.forEach((entry, position) => {
+          if (entry.position === position) return
+          from = Math.min(from, entry.position, position)
+          entry.position = position
+          changes.push(db.prepare(
+            'UPDATE rating_events SET position = ? WHERE id = ? AND group_id = ?',
+          ).bind(position, entry.id, groupId))
+        })
       }
     }
-
-    const players = await recompute(db, groupId, from)
-    await bumpRev(db, groupId).run()
+    const players = await recompute(db, groupId, from, changes, log)
     return c.json({ ok: true, players })
   })
 
-  app.delete('/api/groups/:groupId/matches/:matchId', async (c) => {
+  app.delete('/api/groups/:groupId/matches/:matchId', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')
     const id = c.req.param('matchId')
     const row = await findEvent(db, groupId, id)
     if (!row) return c.json({ error: 'Match not found.' }, 404)
-    await db.batch([
+    const changes = c.get('changes')
+    changes.push(
       db
         .prepare('DELETE FROM rating_results WHERE event_id = ? AND group_id = ?')
         .bind(id, groupId),
       db
         .prepare('DELETE FROM rating_events WHERE id = ? AND group_id = ?')
         .bind(id, groupId),
-    ])
-    const players = await recompute(db, groupId, row.position)
-    await bumpRev(db, groupId).run()
+    )
+    const players = await recompute(db, groupId, row.position, changes,
+      (log) => log.filter((event) => event.id !== id))
     return c.json({ ok: true, players })
   })
 
@@ -3354,7 +3325,7 @@ export function createApp(
     c.json({ kFactor: await getKFactor(c.get('db'), c.get('groupId')) }),
   )
 
-  app.put('/api/groups/:groupId/settings', async (c) => {
+  app.put('/api/groups/:groupId/settings', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
@@ -3363,13 +3334,12 @@ export function createApp(
       return c.json({ error: 'K must be a whole number from 8 to 64.' }, 400)
     const db = c.get('db')
     const groupId = c.get('groupId')
-    await pinLegacyK(db, groupId, await getKFactor(db, groupId))
-    await db.batch([
+    c.get('changes').push(
+      pinLegacyK(db, groupId, await getKFactor(db, groupId)),
       db
         .prepare('UPDATE groups SET k_factor = ?, updated_at = ? WHERE id = ?')
         .bind(kFactor, Date.now(), groupId),
-      bumpRev(db, groupId),
-    ])
+    )
     const tags = (await loadTags(db, groupId)).map((tag) => tag.id)
     return c.json({
       kFactor,

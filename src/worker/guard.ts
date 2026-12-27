@@ -3,7 +3,7 @@ import type { FreebuffUser } from '@freebuff/auth'
 import type { MiddlewareHandler } from 'hono'
 import type { GroupRole } from '../shared/types'
 import { appOrigin, type Env } from './auth'
-import { ensureSchema, type Database } from './db'
+import { ensureSchema, type Database, type Statement } from './db'
 import { loadGroupAccess, roleFor, type GroupAccess } from './groups'
 
 export type AppContext = {
@@ -11,6 +11,8 @@ export type AppContext = {
   Variables: {
     user: FreebuffUser
     db: Database
+    /** Only the guarded write routes stage mutations here. */
+    changes: Statement[]
     role: GroupRole
     groupId: string
     /** A link holder with no account: reads only, never a member. */
@@ -178,6 +180,7 @@ export function groupGuard(
     c.set('visitor', !memberRole && !guest)
     c.set('anonymous', !user)
     c.set('access', access)
+    if (read && live) c.header('X-Group-Revision', String(live.rev))
     await next()
   }
 }
