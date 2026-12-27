@@ -3,11 +3,12 @@ import {
   TEAM_SIZE_BONUS,
   teamSizeHint,
   teamSizePercent,
+  teamSizes,
   type PairRule,
   type SolveResult,
   type SolverTeam,
 } from '../../shared/balance'
-import { expectationsFromStrengths } from '../../shared/elo'
+import { expectationsFromStrengths, UNRANKED_SEED } from '../../shared/elo'
 import type { OptimizeResult, OptimizeTeamGoal } from '../../shared/optimize'
 import {
   roleCoverage,
@@ -17,6 +18,7 @@ import {
 import type { GroupTag, Player, RoundConfig } from '../../shared/types'
 import { teamColor } from '../colors'
 import {
+  compareTeams,
   customArrangement,
   type BuilderMode,
 } from '../customTeams'
@@ -143,7 +145,7 @@ function TeamColumn({
       <span className="sr-only">{oddsText}</span>
       <div className="team-odds-row">
         <span className="team-odds-label">
-          win odds
+          {odds === null ? (team.players.length ? 'strength' : 'empty') : 'win odds'}
           {team.players.length === 0 || sizePercent === 0
             ? ''
             : ` · size ${sizePercent > 0 ? '+' : ''}${sizePercent}%`}
@@ -264,14 +266,11 @@ export function Build({
   const hasRoles = tags.length > 0 && available.some((player) => player.tags.length > 0)
   // Each team starts with the even share of the roster as its size, so the
   // default fills every slot; the goal editor adjusts from there.
-  const defaultGoalSize = Math.max(
-    1,
-    Math.min(10, Math.floor(available.length / Math.max(1, teamCount)) || 1),
-  )
+  const defaultSizes = teamSizes(available.length, teamCount)
   const goals = Array.from(
     { length: teamCount },
     (_, index): OptimizeTeamGoal =>
-      optimizeGoals[index] ?? { size: defaultGoalSize, tags: [] },
+      optimizeGoals[index] ?? { size: Math.max(1, Math.min(10, defaultSizes[index] ?? 1)), tags: [] },
   )
   const slotTotal = goals.reduce((sum, goal) => sum + goal.size, 0)
   const { rules: activePairRules, notice: pairDrop } = syncPairRules(
@@ -289,35 +288,21 @@ export function Build({
     .map((rule) => `${rule.kind}:${[rule.a, rule.b].sort().join('+')}`)
     .sort()
     .join(',')
-  const currentSignature = `${teamCount}:${tolerance}:${spreadRoles}:${roleAllowance}:${pairSignature}:${players
-    .map(
-      (player) =>
-                `${player.id}${player.elo}${benched.has(player.id) ? 'x' : ''}${player.tags.join('+')}`,
-      )
-      .join('|')}`
+  const rosterSignature = JSON.stringify(players.map((p) =>
+    [p.id, p.name, p.elo, benched.has(p.id), p.tags],
+  ))
+  const currentSignature = `${teamCount}:${tolerance}:${spreadRoles}:${roleAllowance}:${pairSignature}:${rosterSignature}`
   const stale = Boolean(result) && signature !== currentSignature
   const optimizeCurrentSignature = `${goals
     .map((goal) => `${goal.size}:${goal.tags.join('+')}`)
-    .join('|')}:${eloAllowance}:${pairSignature}:${available
-    .map(
-      (player) => `${player.id}${player.elo}${player.tags.join('+')}`,
-    )
-    .join('|')}`
+    .join('|')}:${eloAllowance}:${pairSignature}:${rosterSignature}`
   const optimizeStale =
     Boolean(optimized) && optimizeSignature !== optimizeCurrentSignature
   const optimizedShown = optimized?.arrangements[optimizeIndex] ?? null
-  const optimizedMax = optimizedShown
-    ? Math.max(...optimizedShown.teams.map((team) => team.strength), 1)
+  const comparison = optimizedShown ? compareTeams(optimizedShown.teams) : null
+  const optimizedMax = comparison
+    ? Math.max(...comparison.teams.map((team) => team.strength), 1)
     : 1
-  const optimizedOdds = optimizedShown
-    ? expectationsFromStrengths(
-        optimizedShown.teams.map((team) => team.strength),
-      )
-    : []
-  const optimizedSpread = optimizedShown
-    ? Math.max(...optimizedShown.teams.map((team) => team.sum)) -
-      Math.min(...optimizedShown.teams.map((team) => team.sum))
-    : 0
   const arrangements = result?.arrangements ?? []
   const shown = arrangements[index] ?? null
   const max = shown ? Math.max(...shown.teams.map((team) => team.strength), 1) : 1
@@ -586,11 +571,15 @@ export function Build({
         )}
       </div>
 
-      {suggestions.length > 0 && (
+      {available.some((player) => player.elo === 0) && (
+        <p className="hint">Unrated players count as {UNRANKED_SEED} Elo until their first rated match.</p>
+      )}
+
+      {builderMode === 'balanced' && suggestions.length > 0 && (
         <div className="suggestion">
           <p>
-            {available.length} available across {teamCount} teams leaves{' '}
-            {suggestions.length} on the bench. Fewest sits {benchNote}:{' '}
+            Play with all {available.length}, or sit {suggestions.length} for equal team sizes.
+            {' '}Fewest sits {benchNote}:{' '}
             <strong>{suggestedNames.join(', ')}</strong>.
           </p>
           <button type="button" className="quiet" onClick={() => onSitOut(suggestions)}>
@@ -902,11 +891,12 @@ export function Build({
               optimize. We search the lineups that place the strongest roster
               and take the ones that cover the most team tags.
             </p>
-          ) : !optimizedShown ? (
+          ) : !optimizedShown || !comparison ? (
             <div className="warning constraint-failure">
               <p>
-                No lineup fits these team sizes and your pair rules. Every split
-                was checked.
+                {optimized.exhaustive
+                  ? 'No lineup fits these team sizes and pair rules. Every split was checked.'
+                  : 'The search stopped before finding a lineup. Try again or adjust the team goals.'}
               </p>
               <div className="warning-actions">
                 <button type="button" className="quiet" onClick={clearPairRules}>
@@ -951,6 +941,7 @@ export function Build({
 
               <div className="result-meta">
                 <span className="chip good">Elo {optimizedShown.totalElo}</span>
+                {comparison.comparable && <span className="chip">Spread {Math.round(comparison.spread)}</span>}
                 <span className="chip">
                   Tags {optimizedShown.hits}/{optimized.goalCount}
                 </span>
@@ -968,15 +959,15 @@ export function Build({
                 className="teams"
                 key={`${optimizeSignature}-${optimizeIndex}`}
               >
-                {optimizedShown.teams.map((team, position) => (
+                {comparison.teams.map((team, position) => (
                   <TeamColumn
                     key={position}
                     team={team}
                     index={position}
                     max={optimizedMax}
-                    odds={optimizedOdds[position] ?? 0}
+                    odds={comparison.odds[position] ?? null}
                     tags={tags}
-                    reference={0}
+                    reference={comparison.reference}
                     missing={team.misses}
                   />
                 ))}
@@ -984,15 +975,13 @@ export function Build({
               <p className="caption">
                 Optimized for the highest placed total elo; tag goals are best
                 effort within {optimized.eloAllowance} elo.
-                {optimizedShown.benchedIds.length > 0
-                  ? ` ${optimizedShown.benchedIds.length} player${
-                      optimizedShown.benchedIds.length === 1 ? '' : 's'
-                    } could not be placed.`
-                  : ''}
                 {!optimized.exhaustive
                   ? ' The search stopped early, so a stronger lineup may exist.'
                   : ''}
               </p>
+              {optimizedShown.benchedIds.length > 0 && (
+                <p className="caption">Bench · {optimizedShown.benchedIds.map(playerName).join(', ')}</p>
+              )}
 
               <div className="result-actions">
                 <button
@@ -1009,7 +998,7 @@ export function Build({
                       version: 2,
                       teamCount,
                       tolerance,
-                      spread: optimizedSpread,
+                      spread: comparison.spread,
                       teams: optimizedShown.teams.map((team) => ({
                         sum: team.sum,
                         players: team.players.map((player) => ({

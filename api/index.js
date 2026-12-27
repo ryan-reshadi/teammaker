@@ -200,6 +200,7 @@ function priorMatchCounts(events) {
   return counts;
 }
 var UNRANKED_SEED = 500;
+var projectedElo = (elo) => elo === 0 ? UNRANKED_SEED : clampElo(elo);
 function knownAverage(teams, ratings, zeroSeed) {
   let total = 0;
   let count = 0;
@@ -272,7 +273,7 @@ function rateConserved(input, ratings, k, averageKnown, damagePerEnemy, referenc
   const teams = input.teams.map((team, index) => ({
     players: team.players.map((player, slot) => {
       const prior = player.tracked ? ratings.get(player.id) : undefined;
-      const elo = prior === 0 ? UNRANKED_SEED : clampElo(prior ?? estimate);
+      const elo = projectedElo(prior ?? estimate);
       const row = {
         ...player,
         id: player.tracked ? player.id : null,
@@ -3399,7 +3400,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     ];
     if (Object.keys(patch).some((key) => key !== "name" && key !== "kFactor" && !visibilityKeys.includes(key)) || Object.keys(patch).length === 0)
       return c.json({ error: "Nothing to update." }, 400);
-    if (visibilityKeys.some((key) => (key in patch)) && c.get("role") !== "owner")
+    if (visibilityKeys.some((key) => key in patch) && c.get("role") !== "owner")
       return c.json({ error: "Only the group owner can change who can see it." }, 403);
     const sets = [];
     const values = [];
@@ -3732,7 +3733,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const owner = await db.prepare("SELECT owner_sub FROM groups WHERE id = ?").bind(invite.groupId).first();
     if (owner?.owner_sub !== user.sub) {
       const members = await db.prepare("SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?").bind(invite.groupId).first();
-      if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+      if ((members?.total ?? 0) + 1 >= MAX_MEMBERS)
         return c.json({ error: "That group is full." }, 400);
       statements.push(db.prepare(`INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -3800,7 +3801,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       claim = parsed.draft;
     }
     const members = await db.prepare("SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?").bind(groupId).first();
-    if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+    if ((members?.total ?? 0) + 1 >= MAX_MEMBERS)
       return c.json({ error: "That group is full." }, 400);
     if (draft) {
       const roster = await db.prepare("SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NULL").bind(groupId).first();
@@ -3950,13 +3951,15 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const db = c.get("db");
     const groupId = c.get("groupId");
     const id = c.req.param("requestId");
-    const row = await db.prepare("SELECT requester_sub FROM group_player_requests WHERE id = ? AND group_id = ?").bind(id, groupId).first();
+    const row = await db.prepare("SELECT requester_sub, status FROM group_player_requests WHERE id = ? AND group_id = ?").bind(id, groupId).first();
     if (!row)
       return c.json({ error: "Request not found." }, 404);
     if (c.get("role") === "viewer" && row.requester_sub !== c.get("user").sub)
       return c.json({ error: "Only an editor can review player requests." }, 403);
+    if (row.status !== "pending")
+      return c.json({ error: "That request was already handled." }, 409);
     await db.batch([
-      db.prepare("DELETE FROM group_player_requests WHERE id = ? AND group_id = ?").bind(id, groupId),
+      db.prepare("DELETE FROM group_player_requests WHERE id = ? AND group_id = ? AND status = 'pending'").bind(id, groupId),
       bumpRev(db, groupId)
     ]);
     return c.json({ ok: true });
@@ -4286,6 +4289,13 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
           marker = { formula: version };
           if (isKFactor(existing.k))
             marker.k = existing.k;
+          if (version === PLACEMENT_FORMULA) {
+            if (!isPlacement(existing.places, existing.teams.length) || input.teams.length !== existing.teams.length)
+              return c.json({
+                error: "Editing a placement match cannot change the number of teams."
+              }, 400);
+            marker.places = existing.places;
+          }
         }
       } catch {}
       const nextInput = { ...input, ...marker };

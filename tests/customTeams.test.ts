@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   assignPlayer,
+  compareTeams,
   customArrangement,
   emptyTeams,
   reconcileTeams,
@@ -8,7 +9,8 @@ import {
   teamOfPlayer,
   unassignPlayer,
 } from '../src/client/customTeams'
-import { teamStrength } from '../src/shared/balance'
+import { solve, suggestSitOuts, teamStrength } from '../src/shared/balance'
+import { optimize } from '../src/shared/optimize'
 import type { Player } from '../src/shared/types'
 
 const player = (id: string, name: string, elo: number): Player => ({
@@ -27,6 +29,30 @@ const players = [
   player('c', 'Cy', 500),
   player('d', 'Dee', 300),
 ]
+
+test('unrated players get the first-match seed in all builders and bench ties', () => {
+  const pair = [player('a', 'Ada', 0), player('b', 'Bo', 500)]
+  const manual = customArrangement([['a'], ['b']], pair, [], 0)
+  const balanced = solve(pair, { teamCount: 2, tolerance: 0 })
+  const optimized = optimize(pair, { goals: [{ size: 1, tags: [] }, { size: 1, tags: [] }] })
+  expect(manual.odds).toEqual([0.5, 0.5])
+  expect(balanced.validCount).toBe(1)
+  expect(optimized.bestElo).toBe(1000)
+  expect(suggestSitOuts([...pair, player('c', 'Cy', 400)], 2, {})).toEqual(['c'])
+  expect(pair[0]!.elo).toBe(0)
+})
+
+test('optimized comparisons weight unequal teams and ignore empty goals', () => {
+  const result = optimize(['a', 'b', 'c'].map((id) => player(id, id, 500)), {
+    goals: [2, 1, 0].map((size) => ({ size, tags: [] })),
+  })
+  const teams = result.arrangements[0]!.teams
+  const view = compareTeams(teams)
+  expect(view.spread).toBe(537.5)
+  expect(view.odds[2]).toBeNull()
+  expect(view.odds[0]! + view.odds[1]!).toBeCloseTo(1)
+  expect(teams[0]!.strength).toBe(1000)
+})
 
 test('assigning moves a player between teams exactly once', () => {
   let teams = emptyTeams(3)

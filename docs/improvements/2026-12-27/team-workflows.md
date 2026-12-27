@@ -46,3 +46,18 @@ the same Elo. The search now keeps the strongest candidate at each tag score
 and explores placements before benching stronger players. The regression
 compares capped and uncapped results at four allowances, including the 100
 points needed to cover both goals.
+All 11 Optimize and Optimize browser tests passed.
+
+## Rating previews and attendance
+
+Approved, unrated players used to count as 100 in both solvers and zero in
+Custom. They now count as the rating engine's initial 500 everywhere,
+including the bench tie-break. No stored rating or past result is rewritten.
+Optimize still ranks raw placed Elo, but compares filled teams just as Custom
+does. With three 500s split 2/1/0, saved spread goes from 1,000 to 537.5 and
+the empty column has no odds. Odd default sizes use the remainder. Bench
+suggestions are optional in Balanced and hidden in Custom and Optimize.
+Renaming a player invalidates generated results before they can be saved.
+The six targeted suites passed 106 tests. Rebuilding the tracked API also
+picked up the request, member cap and placement fixes already in source at
+baseline. The generated file had lagged those commits.

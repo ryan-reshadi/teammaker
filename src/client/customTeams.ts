@@ -4,7 +4,7 @@ import {
   type SolverPlayer,
   type SolverTeam,
 } from '../shared/balance'
-import { expectationsFromStrengths } from '../shared/elo'
+import { expectationsFromStrengths, projectedElo } from '../shared/elo'
 import type { Player } from '../shared/types'
 
 export type BuilderMode = 'balanced' | 'custom' | 'optimize'
@@ -106,7 +106,7 @@ export function customArrangement(
       members.push({
         id: player.id,
         name: player.name,
-        elo: player.elo,
+        elo: projectedElo(player.elo),
         tags: player.tags,
       })
     }
@@ -118,17 +118,33 @@ export function customArrangement(
     }
   })
 
-  const filled = built.filter((team) => team.players.length > 0)
-  // An empty column is not a team this round: measuring the filled teams
-  // against the empty slots would shrink the even share and inflate the size
-  // weighting on every player, and with it the spread.
-  const reference = filled.length > 0 ? assignedCount / filled.length : 0
-  for (const team of built)
-    team.strength = teamStrength(team.sum, team.players.length, reference)
-
   const unassignedIds = players
     .filter((player) => !benched.has(player.id) && !assigned.has(player.id))
     .map((player) => player.id)
+  const stats = compareTeams(built)
+  return {
+    ...stats,
+    assignedCount,
+    unassignedCount: unassignedIds.length,
+    unassignedIds,
+    totalElo: built.reduce((sum, team) => sum + team.sum, 0),
+    withinTolerance: stats.comparable && stats.spread <= tolerance,
+  }
+}
+
+/** Compare a lineup independently of the objective that selected its players. */
+export function compareTeams<T extends SolverTeam>(lineup: T[]) {
+  const assignedCount = lineup.reduce((sum, team) => sum + team.players.length, 0)
+  const count = lineup.filter((team) => team.players.length > 0).length
+  // An empty column is not a team this round: measuring the filled teams
+  // against the empty slots would shrink the even share and inflate the size
+  // weighting on every player, and with it the spread.
+  const reference = count > 0 ? assignedCount / count : 0
+  const built = lineup.map((team) => ({
+    ...team,
+    strength: teamStrength(team.sum, team.players.length, reference),
+  }))
+  const filled = built.filter((team) => team.players.length > 0)
   const comparable = filled.length >= 2
   const spread = comparable ? arrangementSpread(filled) : 0
   const filledOdds = comparable
@@ -138,13 +154,8 @@ export function customArrangement(
   return {
     teams: built,
     reference,
-    assignedCount,
-    unassignedCount: unassignedIds.length,
-    unassignedIds,
-    totalElo: built.reduce((sum, team) => sum + team.sum, 0),
     spread,
     comparable,
-    withinTolerance: comparable && spread <= tolerance,
     odds: built.map((team) => {
       const index = filled.indexOf(team)
       return index < 0 ? null : (filledOdds[index] ?? null)

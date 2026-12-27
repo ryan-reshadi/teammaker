@@ -430,7 +430,11 @@ export type MatchRoster = {
 }
 
 /** An approved player request has a zero placeholder until first rated. */
-const UNRANKED_SEED = 500
+export const UNRANKED_SEED = 500
+
+/** Predict a first rated match without changing the roster's zero placeholder. */
+export const projectedElo = (elo: number) =>
+  elo === 0 ? UNRANKED_SEED : clampElo(elo)
 
 /** The mean elo of the tracked players in the match. */
 function knownAverage(
@@ -541,7 +545,7 @@ function rateConserved(
       // An unknown occupies a full slot at the pre-match average. Using the
       // outcome's damage here would leak performance into the win prediction.
       const prior = player.tracked ? ratings.get(player.id) : undefined
-      const elo = prior === 0 ? UNRANKED_SEED : clampElo(prior ?? estimate)
+      const elo = projectedElo(prior ?? estimate)
       const row: MatchPlayerResult = {
         ...player,
         id: player.tracked ? player.id : null,

@@ -137,7 +137,9 @@ incomplete sign-in configuration.
   fits the tolerance, and it always appears after the even-sized splits.
   **Pair rules** keep chosen players together or apart as
   hard constraints, and **Tag preference** can trade up to 50 or 100 extra spread
-  for fuller tag coverage.
+  for fuller tag coverage. In all builders and bench tie-breaks a new player's
+  zero placeholder counts as 500 Elo, matching the first rated game. Building
+  a team leaves the roster and rating log alone.
 - **Custom teams** — switch the builder's function menu from **Balanced** to
   **Custom** to build a split by hand. There a placard is a placement card: tap
   it once to pick the player up, then tap a team (or Bench) to put them there,
@@ -163,7 +165,9 @@ incomplete sign-in configuration.
   strongest players and the rest are benched; a smaller one fills what it can.
   Results show each team's missing goals as chips, the covered goal count, the
   best placed elo found against the ceiling the sizes allow, and can be saved as
-  a round.
+  a round. Initial sizes distribute odd players across the teams up to the
+  ten-player default limit. The preview names any bench players. Win odds
+  and saved spread use the same size weighting as Custom, ignoring empty slots.
 - **Mark Unavailable** — a per-player toggle. It is stored in this browser only, separately
   for each group, and never written to the shared roster. When the available
   players do not divide evenly, the helper names who should be unavailable (fewest logged

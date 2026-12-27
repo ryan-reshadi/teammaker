@@ -1648,8 +1648,10 @@ export function App() {
         ? 'from saved rounds on this device'
         : 'so far'
   const suggestions = useMemo(
-    () => suggestSitOuts(players, teamCount, bench.counts, sitOuts),
-    [players, teamCount, bench.counts, sitOuts],
+    () => builderMode === 'balanced'
+      ? suggestSitOuts(players, teamCount, bench.counts, sitOuts)
+      : [],
+    [builderMode, players, teamCount, bench.counts, sitOuts],
   )
 
 

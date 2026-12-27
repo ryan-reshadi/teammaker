@@ -11,7 +11,7 @@
  */
 
 import { indexPairRules, type PairRule, type SolverPlayer } from './balance'
-import { clampElo } from './elo'
+import { projectedElo } from './elo'
 import { normalizeTags } from './roles'
 
 export type OptimizeTeamGoal = {
@@ -166,7 +166,7 @@ export function optimize(
   const players = playersIn.map((player) => ({
     id: player.id,
     name: player.name,
-    elo: clampElo(player.elo),
+    elo: projectedElo(player.elo),
     tags: normalizeTags(player.tags, tagIds),
   }))
   const playerCount = players.length

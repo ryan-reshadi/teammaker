@@ -6,7 +6,7 @@
  * that total by its size, so spreads can be fractional.
  */
 
-import { clampElo, teamSizeFactor, teamStrength } from './elo'
+import { projectedElo, teamSizeFactor, teamStrength } from './elo'
 import { normalizeTags } from './roles'
 
 export type SolverPlayer = {
@@ -395,7 +395,7 @@ export function solve(
   const players = playersIn.map((player) => ({
     id: player.id,
     name: player.name,
-    elo: clampElo(player.elo),
+    elo: projectedElo(player.elo),
     tags: normalizeTags(player.tags, tagIds),
   }))
   const spreadRoles = options.spreadRoles !== false
@@ -816,7 +816,7 @@ export function suggestSitOuts(
     .sort(
       (a, b) =>
         (sitCounts[a.id] ?? 0) - (sitCounts[b.id] ?? 0) ||
-        a.elo - b.elo ||
+        projectedElo(a.elo) - projectedElo(b.elo) ||
         a.id.localeCompare(b.id),
     )
     .slice(0, needed)
