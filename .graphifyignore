@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-client/
 .data/
+.tmp/
 .wrangler/
 .git/
 .graphify-runtime/
