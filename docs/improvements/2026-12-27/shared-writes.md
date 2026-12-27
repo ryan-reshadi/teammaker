@@ -157,3 +157,5 @@ responsive. Phoenix stayed asleep.
   Other controls, including tag changes, use the guarded transport but do
   not all offer field-by-field comparison. Multi-step actions such as adding
   tags and then importing a roster still have one transaction per request.
+- [Drawn matches](drawn-matches.md) describes the proposed outcome, rating
+  rule and compatibility checks. This pass leaves match scoring unchanged.
