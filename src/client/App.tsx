@@ -71,7 +71,9 @@ import {
   TagsDialog,
 } from './components/Groups'
 import { History } from './components/History'
-import { Matches } from './components/Matches'
+import { Matches, type MatchEntry } from './components/Matches'
+import { lineupDraft } from './lineup'
+import type { LineupHandlers } from './components/LineupActions'
 import { MePage } from './components/Me'
 import { MyGroups, type MyGroupsTab } from './components/MyGroups'
 import { PlayerProfile } from './components/Profile'
@@ -207,6 +209,7 @@ export function App() {
   const [tolerance, setTolerance] = useState(300)
   /** A manual draft is session-only: no reload, no group switch, no server. */
   const [builderMode, setBuilderMode] = useState<BuilderMode>('balanced')
+  const matchEntry = useRef<MatchEntry>(null)
   const [customTeams, setCustomTeams] = useState<string[][]>(() =>
     emptyTeams(teamCount),
   )
@@ -1343,6 +1346,36 @@ export function App() {
     [activeId],
   )
 
+  const lineupHandlers: LineupHandlers = {
+    customize(config) {
+      const original = config.teams.map((team) => team.players.map((p) => p.id))
+      if (original.length < 2 || original.length > 8) return 'Choose a round with 2 to 8 teams.'
+      const next = reconcileTeams(original, players, sitOuts)
+      if (!next.some((team) => team.length)) return 'No players from this lineup are available.'
+      const skipped = original.flat().length - next.flat().length
+      const warnings = [
+        ...(skipped ? [`Skip ${skipped} unavailable, removed or duplicate players?`] : []),
+        ...(customTeams.some((team) => team.length) ? ['Replace your current Custom draft?'] : []),
+      ]
+      if (warnings.length && !window.confirm(warnings.join(' '))) return
+      standDown()
+      setTeamCount(next.length)
+      setCustomTeams(next)
+      setBuilderMode('custom')
+      setSaved('')
+      window.requestAnimationFrame(() => {
+        const menu = document.querySelector<HTMLElement>('.builder-mode-select')
+        menu?.focus({ preventScroll: true })
+        document.querySelector('.build')?.scrollIntoView?.({ block: 'start' })
+      })
+    },
+    record: server && canEdit ? (config) => {
+      const draft = lineupDraft(config, players, sitOuts)
+      if ('error' in draft) return draft.error
+      return matchEntry.current?.start(draft.teams)
+    } : undefined,
+  }
+
   const saveRound = useCallback(
     async (config: RoundConfig) => {
       if (!activeId) return
@@ -2376,6 +2409,7 @@ export function App() {
                     benchNote={benchNote}
                     onSitOut={applySitOuts}
                     onSaveRound={saveRound}
+                    handlers={lineupHandlers}
                     saved={saved}
                   />
                   {roundError && <p role="alert" className="error">{roundError}</p>}
@@ -2385,7 +2419,7 @@ export function App() {
                       <button type="button" className="quiet" onClick={undoRemove}>Undo delete</button>
                     </div>
                   )}
-                  <History rounds={rounds} onRemove={removeRound} />
+                  <History rounds={rounds} onRemove={removeRound} handlers={lineupHandlers} />
                 </div>
               </div>
             )}
@@ -2393,6 +2427,7 @@ export function App() {
             {showWorkspace && (
               <Matches
                 key={activeId}
+                entryRef={matchEntry}
                 players={players}
                 events={events}
                 kFactor={kFactor}

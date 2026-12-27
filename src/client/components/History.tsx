@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { spreadFromSums, teamSizeHint, teamSizePercent } from '../../shared/balance'
 import type { Round } from '../../shared/types'
 import { teamColor } from '../colors'
+import { LineupActions, type LineupHandlers } from './LineupActions'
 
 type Props = {
   rounds: Round[]
+  handlers?: LineupHandlers
   onRemove: (id: string) => Promise<void>
 }
 
@@ -16,7 +18,7 @@ const formatWhen = (timestamp: number) =>
     minute: '2-digit',
   })
 
-export function History({ rounds, onRemove }: Props) {
+export function History({ rounds, onRemove, handlers }: Props) {
   const [open, setOpen] = useState(true)
   return (
     <section className="panel history" aria-labelledby="history-title">
@@ -129,6 +131,7 @@ export function History({ rounds, onRemove }: Props) {
                       )
                     })}
                   </div>
+                  <LineupActions config={round.config} handlers={handlers} />
                   <button
                     type="button"
                     className="buried-link"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import {
   MAX_DAMAGE,
   MAX_MATCH_PLAYERS,
@@ -20,7 +20,10 @@ import {
 import { RivalsImport } from './RivalsImport'
 import { Select } from './Select'
 
+export type MatchEntry = { start: (teams: DraftTeam[]) => string | void }
+
 type Props = {
+  entryRef?: Ref<MatchEntry>
   players: Player[]
   events: RatingEventView[]
   /** Every event in the kept log, not only the loaded page. */
@@ -64,6 +67,7 @@ const term = (value: number) =>
   `${value >= 0 ? '+' : '-'}${Math.abs(value).toFixed(1)}`
 
 export function Matches({
+  entryRef,
   players,
   events,
   total,
@@ -109,32 +113,53 @@ export function Matches({
     setError('')
   }
 
+  const focusEntry = () => {
+    const reduceMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    window.requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView?.({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'start',
+      })
+      formRef.current
+        ?.querySelector<HTMLInputElement>('.damage-input')
+        ?.focus({ preventScroll: true })
+    })
+  }
+
+  const canReplace = () =>
+    !(editing || winner !== null || label || teams.some((team) => team.length) || mode === 'import') ||
+    window.confirm('Replace the current match entry? Unsaved details will be lost.')
+
+  useImperativeHandle(entryRef, () => ({
+    start(next) {
+      if (busy || saving) return 'Wait for the current update to finish.'
+      if (!canReplace()) return
+      reset()
+      setMode('manual')
+      setTeams(next)
+      focusEntry()
+    },
+  }))
+
   const startRematch = (event: MatchEventView) => {
     const result = rematchDraft(event, players)
     if ('error' in result) {
-      setError(result.error)
+      setLogError(result.error)
       return
     }
+    if (!canReplace()) return
     setMode('manual')
     setEditing(null)
     setLabel(result.draft.label)
     setTeams(result.draft.teams)
     setWinner(result.draft.winner)
     setError('')
-    const reduceMotion =
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    window.requestAnimationFrame(() => {
-      formRef.current?.scrollIntoView({
-        behavior: reduceMotion ? 'auto' : 'smooth',
-        block: 'start',
-      })
-      formRef.current
-        ?.querySelector<HTMLInputElement>('.damage-input')
-        ?.focus()
-    })
+    focusEntry()
   }
 
   const startEdit = (event: MatchEventView) => {
+    if (!canReplace()) return
     setMode('manual')
     setEditing(event.id)
     setLabel(event.label)
@@ -151,6 +176,7 @@ export function Matches({
       ),
     )
     setError('')
+    focusEntry()
   }
 
   const addTracked = (team: number, id: string) => {
@@ -518,9 +544,9 @@ export function Matches({
             <button className="primary" disabled={saving || busy || players.length === 0}>
               {saving ? 'Saving…' : editing ? 'Save changes' : 'Log match'}
             </button>
-            {editing && (
+            {(editing || trackedCount > 0) && (
               <button type="button" className="quiet" onClick={reset}>
-                Cancel
+                {editing ? 'Cancel' : 'Clear entry'}
               </button>
             )}
             <span className="hint">

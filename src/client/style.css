@@ -2219,10 +2219,16 @@ button.generate {
   flex-wrap: wrap;
 }
 
-.saved {
-  font-size: 12.5px;
-  color: var(--good);
+.lineup-feedback {
+  flex-basis: 100%;
+  color: var(--ink-soft);
+  font-size: 13px;
 }
+
+.lineup-feedback:empty { display: none; }
+.result-actions .tool-button { min-height: 38px; }
+.result-actions textarea { width: 100%; }
+.round-row .result-actions { margin-bottom: 12px; }
 
 /* ── history ──────────────────────────────────────────── */
 

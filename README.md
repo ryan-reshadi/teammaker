@@ -206,6 +206,12 @@ incomplete sign-in configuration.
   a player are not listed. It is private to your account and separate from the
   roster player profile. Opened signed out, it asks you to sign in and then
   returns to the page.
+- **Use a lineup** — **Copy teams** gives you a plain text list of team
+  members without ratings, contact details or bench names. **Edit in Custom**
+  starts from a generated lineup or saved round with current ratings. Review
+  any missing or unavailable players before replacing a draft. Shared group
+  editors can use **Enter result** to fill the match form from the same teams.
+  Add damage, select the winner and log the match to update ratings.
 - **Saved rounds** — saving a round keeps a snapshot of the teams, tolerance,
   spread and bench in this browser, for this group. It is never synced, and each
   card shows the spread under the current size weighting, so an older snapshot

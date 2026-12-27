@@ -91,3 +91,14 @@ complete before it was saved. They now surface errors and preserve the original
 data. An empty list stays empty after the last legacy round is removed.
 Undo restores the latest deleted round without displacing another snapshot.
 Tests cover quota failures, corrupt data, import retry, ordering and the cap.
+All 15 store and bench tests passed.
+
+## Reuse a lineup
+
+The builder and saved rounds now share actions for copying a team list,
+editing a lineup in Custom and starting a match. Copy uses names only and
+offers selectable text if clipboard access fails. Match drafts use current
+names by ID, check availability, sizes and duplicates, and never submit on
+their own. Only shared group editors and owners get the result action.
+Custom can skip missing players with confirmation. The saved snapshot stays
+unchanged, as do the current availability flags.

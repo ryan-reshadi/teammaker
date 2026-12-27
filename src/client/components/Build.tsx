@@ -17,6 +17,8 @@ import {
 } from '../../shared/roles'
 import type { GroupTag, Player, RoundConfig } from '../../shared/types'
 import { teamColor } from '../colors'
+import { snapshot } from '../lineup'
+import { LineupActions, type LineupHandlers } from './LineupActions'
 import {
   compareTeams,
   customArrangement,
@@ -63,6 +65,7 @@ type Props = {
   onSitOut: (ids: string[]) => void
   onSaveRound: (config: RoundConfig) => Promise<void>
   saved: string
+  handlers?: LineupHandlers
 }
 
 function TeamColumn({
@@ -242,6 +245,7 @@ export function Build({
   onSitOut,
   onSaveRound,
   saved,
+  handlers,
 }: Props) {
   const [result, setResult] = useState<SolveResult | null>(null)
   const [signature, setSignature] = useState('')
@@ -850,39 +854,14 @@ export function Build({
                 )
               })()}
 
-            <div className="result-actions">
-              <button
-                type="button"
-                className="primary"
-                disabled={custom.assignedCount === 0 || solving}
-                onClick={() =>
-                  void onSaveRound({
-                    version: 2,
-                    teamCount,
-                    tolerance,
-                    spread: custom.comparable ? custom.spread : 0,
-                    teams: custom.teams.map((team) => ({
-                      sum: team.sum,
-                      players: team.players.map((player) => ({
-                        id: player.id,
-                        name: player.name,
-                        elo: player.elo,
-                        tags: player.tags,
-                      })),
-                    })),
-                    // Anyone left off a team sits this round too. Without them
-                    // the saved bench undercounts and the fairness history is
-                    // wrong.
-                    benchedIds: [
-                      ...new Set([...sitOutIds, ...custom.unassignedIds]),
-                    ],
-                  })
-                }
-              >
-                Save round
-              </button>
-              {saved && <span className="saved">{saved}</span>}
-            </div>
+            <LineupActions
+              key={JSON.stringify(customTeams)}
+              config={snapshot(custom.teams, tolerance, custom.spread, [...sitOutIds, ...custom.unassignedIds])}
+              handlers={{ record: handlers?.record }}
+              disabled={custom.assignedCount === 0 || solving}
+              onSave={onSaveRound}
+              saved={saved}
+            />
           </>
         ) : builderMode === 'optimize' ? (
           !optimized ? (
@@ -983,44 +962,14 @@ export function Build({
                 <p className="caption">Bench · {optimizedShown.benchedIds.map(playerName).join(', ')}</p>
               )}
 
-              <div className="result-actions">
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={optimizeStale || solving}
-                  title={
-                    optimizeStale
-                      ? 'The roster or goals changed — optimize again before saving.'
-                      : undefined
-                  }
-                  onClick={() =>
-                    void onSaveRound({
-                      version: 2,
-                      teamCount,
-                      tolerance,
-                      spread: comparison.spread,
-                      teams: optimizedShown.teams.map((team) => ({
-                        sum: team.sum,
-                        players: team.players.map((player) => ({
-                          id: player.id,
-                          name: player.name,
-                          elo: player.elo,
-                          tags: player.tags,
-                        })),
-                      })),
-                      benchedIds: [
-                        ...new Set([
-                          ...sitOutIds,
-                          ...optimizedShown.benchedIds,
-                        ]),
-                      ],
-                    })
-                  }
-                >
-                  Save round
-                </button>
-                {saved && <span className="saved">{saved}</span>}
-              </div>
+              <LineupActions
+                key={optimizeIndex}
+                config={snapshot(optimizedShown.teams, tolerance, comparison.spread, [...sitOutIds, ...optimizedShown.benchedIds])}
+                handlers={handlers}
+                disabled={optimizeStale || solving}
+                onSave={onSaveRound}
+                saved={saved}
+              />
             </>
           )
         ) : solving && !shown ? (
@@ -1147,43 +1096,14 @@ export function Build({
                 )
               })()}
 
-            <div className="result-actions">
-              {/* A stale arrangement no longer matches the roster: saving it
-                  would record a player both on a team and on the bench. */}
-              <button
-                type="button"
-                className="primary"
-                disabled={stale || solving}
-                title={
-                  stale
-                    ? 'The roster changed — generate again before saving.'
-                    : undefined
-                }
-                onClick={() =>
-                  void onSaveRound({
-                    version: 2,
-                    teamCount,
-                    tolerance,
-                    spread: shown.spread,
-                    teams: shown.teams.map((team) => ({
-                      sum: team.sum,
-                      players: team.players.map((player) => ({
-                        id: player.id,
-                        name: player.name,
-                        elo: player.elo,
-                        tags: player.tags,
-                      })),
-                    })),
-                    benchedIds: players
-                      .filter((player) => benched.has(player.id))
-                      .map((player) => player.id),
-                  })
-                }
-              >
-                Save round
-              </button>
-              {saved && <span className="saved">{saved}</span>}
-            </div>
+            <LineupActions
+              key={index}
+              config={snapshot(shown.teams, tolerance, shown.spread, players.filter((p) => benched.has(p.id)).map((p) => p.id))}
+              handlers={handlers}
+              disabled={stale || solving}
+              onSave={onSaveRound}
+              saved={saved}
+            />
           </>
         )}
       </div>
