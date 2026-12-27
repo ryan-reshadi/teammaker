@@ -2313,7 +2313,8 @@ export function createApp(
         .prepare('SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?')
         .bind(invite.groupId)
         .first<{ total: number }>()
-      if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+      // The owner is not a group_members row, and still counts toward the cap.
+      if ((members?.total ?? 0) + 1 >= MAX_MEMBERS)
         return c.json({ error: 'That group is full.' }, 400)
       statements.push(
         db
@@ -2436,7 +2437,8 @@ export function createApp(
       .prepare('SELECT COUNT(*) AS total FROM group_members WHERE group_id = ?')
       .bind(groupId)
       .first<{ total: number }>()
-    if ((members?.total ?? 0) + 1 > MAX_MEMBERS)
+    // The owner is not a group_members row, and still counts toward the cap.
+    if ((members?.total ?? 0) + 1 >= MAX_MEMBERS)
       return c.json({ error: 'That group is full.' }, 400)
     // Joining with a player is the one self-service roster write, so it has the
     // same cap as the roster route and an approved create claim. Checked before

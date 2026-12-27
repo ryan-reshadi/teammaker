@@ -708,6 +708,40 @@ test('approving a link claim attaches the email and changes no rating', async ()
   })
 })
 
+test('a group holds at most 100 people, its owner included', async () => {
+  const db = env.DB as unknown as Database
+  const group = await createGroup('cap-owner')
+  const now = Date.now()
+  for (let index = 0; index < 98; index += 1) {
+    await db
+      .prepare(
+        "INSERT INTO group_members (group_id, user_sub, role, display_name, email, invite_id, created_at, updated_at) VALUES (?, ?, 'viewer', ?, '', NULL, ?, ?)",
+      )
+      .bind(group.id, `cap-seed-${index}`, `Seed ${index}`, now, now)
+      .run()
+  }
+  const first = await invite(group, 'cap-owner', 'viewer')
+  const second = await invite(group, 'cap-owner', 'viewer')
+  expect(
+    (await call(`/api/invites/${first.token}/accept`, 'cap-last', 'POST')).status,
+  ).toBe(200)
+  const over = await call(`/api/invites/${second.token}/accept`, 'cap-over', 'POST')
+  expect(over.status).toBe(400)
+  expect(await over.json()).toMatchObject({ error: 'That group is full.' })
+  const detail = (await (await call(base(group), 'cap-owner')).json()) as {
+    group: { memberCount: number }
+  }
+  expect(detail.group.memberCount).toBe(100)
+
+  // Public joining counts the same way.
+  expect(
+    (await call(base(group), 'cap-owner', 'PATCH', { visibility: 'public' })).status,
+  ).toBe(200)
+  const join = await call(base(group, '/join'), 'cap-joiner', 'POST', {})
+  expect(join.status).toBe(400)
+  expect(await join.json()).toMatchObject({ error: 'That group is full.' })
+})
+
 test('a handled player request cannot be deleted, so the connection survives', async () => {
   const group = await createGroup('handled-owner')
   const created = await call(base(group, '/players'), 'handled-owner', 'POST', {

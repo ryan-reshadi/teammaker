@@ -1,6 +1,6 @@
 # The member cap counts the owner
 
-**Status:** proposed · **Severity:** S4 · **Confidence:** confirmed (traced) · **Effort:** S
+**Status:** implemented (`src/worker/app.ts`, both membership checks) · **Severity:** S4 · **Confidence:** confirmed (traced) · **Effort:** S
 
 ## Problem
 
