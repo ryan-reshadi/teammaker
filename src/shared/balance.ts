@@ -148,6 +148,14 @@ export function teamSizes(playerCount: number, teamCount: number): number[] {
   )
 }
 
+// Integer Elo and 5% size weighting can land just above an exact boundary
+// in binary arithmetic. Apply the same correction when counting and displaying.
+function effectiveSpread(min: number, max: number): number {
+  const gap = max - min
+  const rounded = Math.round(gap)
+  return Math.abs(gap - rounded) < 1e-9 ? rounded : gap
+}
+
 export function arrangementSpread(teams: { strength: number }[]): number {
   if (teams.length === 0) return 0
   let min = Number.POSITIVE_INFINITY
@@ -156,7 +164,7 @@ export function arrangementSpread(teams: { strength: number }[]): number {
     if (team.strength < min) min = team.strength
     if (team.strength > max) max = team.strength
   }
-  return max - min
+  return effectiveSpread(min, max)
 }
 
 /**
@@ -543,7 +551,7 @@ export function solve(
       if (strength < min) min = strength
       if (strength > max) max = strength
     }
-    const spread = max - min
+    const spread = effectiveSpread(min, max)
     const sizeGap = largest - smallest
     const best = closestSeen[0]
     if (
@@ -626,7 +634,8 @@ export function solve(
     // roster can no longer fill every team it left short (or must overfill
     // one). The even pass keeps the cheaper `extras` pruning below instead.
     if (!pass.even) {
-      const left = playerCount - slot - 1
+      // The current player has not been assigned yet and can fill a deficit.
+      const left = playerCount - slot
       let space = (teamCount - opened) * pass.maxSize
       let deficit = (teamCount - opened) * pass.minSize
       for (let team = 0; team < opened; team++) {

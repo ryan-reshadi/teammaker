@@ -25,6 +25,57 @@ const T = (points: number) => points * 100
 const coverage = (arrangement: Arrangement) =>
   arrangement.teams.flatMap((team) => team.players.map((player) => player.id))
 
+test('the last player can fill the last required place in a wider split', () => {
+  const players = roster([1, 1, 1, 1])
+  const options = { teamCount: 2, tolerance: 220, maxSizeGap: 2 }
+  // Three pairings plus all four choices of the solo player.
+  expect(solve(players, options).validCount).toBe(7)
+  const result = solve(players, {
+    ...options,
+    pairRules: [
+      { a: 'p0', b: 'p1', kind: 'together' },
+      { a: 'p1', b: 'p2', kind: 'together' },
+    ],
+  })
+  expect(result.exhaustive).toBe(true)
+  expect(result.validCount).toBe(1)
+  expect(result.arrangements[0]!.teams[1]!.players).toEqual([{ ...players[3]!, tags: [] }])
+})
+
+test('size weighting keeps an exact tie at zero tolerance', () => {
+  // 820 × .975 and 780 × 1.025 both equal 799.5.
+  const result = solve(roster([8.2, 3.9, 3.9]), {
+    teamCount: 2, tolerance: 0,
+    pairRules: [{ a: 'p1', b: 'p2', kind: 'together' }],
+  })
+  expect(result.validCount).toBe(1)
+  expect(result.arrangements[0]!.spread).toBe(0)
+  expect(result.arrangements[0]!.withinTolerance).toBe(true)
+  expect(spreadFromSums([{ sum: 820, playerCount: 1 }, { sum: 780, playerCount: 2 }])).toBe(0)
+  expect(arrangementSpread([{ strength: 400 }, { strength: 400.025 }])).toBeCloseTo(.025, 8)
+})
+
+test('wider searches agree with every two-team partition on small rosters', () => {
+  for (let n = 3; n <= 9; n++) {
+    const players = roster([9, 9, 7, 5, 4, 3, 3, 2, 1].slice(0, n))
+    for (const tolerance of [0, 100, 600, 5000]) {
+      let expected = 0
+      // Fix the first player on team A. Use integer twentieths of an
+      // even share to check the 5% weighting independently of the solver.
+      for (let mask = 1; mask < (1 << n) - 1; mask += 2) {
+        const strength = (side: boolean) => {
+          const team = players.filter((_, i) => Boolean(mask & (1 << i)) === side)
+          if (Math.abs(team.length - n / 2) > 2) return Infinity
+          return team.reduce((s, p) => s + p.elo, 0) * (40 + 2 * team.length - n)
+        }
+        if (Math.abs(strength(true) - strength(false)) <= 40 * tolerance) expected++
+      }
+      const result = solve(players, { teamCount: 2, tolerance, maxSizeGap: 2, maxResults: 1000 })
+      expect([n, tolerance, result.validCount, result.exhaustive]).toEqual([n, tolerance, expected, true])
+    }
+  }
+})
+
 test('team sizes stay as even as possible', () => {
   expect(teamSizes(8, 2)).toEqual([4, 4])
   expect(teamSizes(7, 3)).toEqual([3, 2, 2])
