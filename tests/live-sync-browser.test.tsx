@@ -352,6 +352,75 @@ test('Custom undo restores a removed column or cleared roster and ends with the 
   expect(placed()).toBe(false)
 }, 30_000)
 
+test('a lost POST retries unchanged, then a stale edit requires a comparison without clearing the draft', async () => {
+  const created = await api(OWNER, '/api/groups', 'POST', { name: 'Concurrent edits' })
+  const { group } = await jsonOf<{ group: { id: string } }>(created)
+  const path = `/api/groups/${group.id}`
+  const seeded = await api(OWNER, path + '/players', 'POST', {
+    players: [{ name: 'Ash', skill: 5 }, { name: 'River', skill: 5 }],
+  })
+  const { players } = await jsonOf<{ players: { id: string; name: string }[] }>(seeded)
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  await waitForText('River')
+  const click = async (text: string) => {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.matches button'))
+      .find((node) => node.textContent === text)
+    expect(button?.disabled).toBe(false)
+    await act(async () => { button!.click() })
+  }
+  for (const [i, player] of players.entries()) {
+    await typeInto(q<Field>(`select[aria-label="Add a player to team ${i + 1}"]`)!, player.id)
+    await typeInto(q<Field>(`[aria-label="Damage for ${player.name}"]`)!, '90')
+  }
+  await act(async () => { document.querySelector<HTMLInputElement>('[aria-label="Team 1 won"]')!.click() })
+  const original = globalThis.fetch
+  const posts: { id: string | null; base: string | null; body: string }[] = []
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const response = await original(url, init)
+    if (String(url).endsWith('/matches') && init?.method === 'POST') {
+      const headers = new Headers(init.headers)
+      posts.push({ id: headers.get('Idempotency-Key'), base: headers.get('X-Group-Revision'),
+        body: String(init.body) })
+      if (posts.length === 1 && response.status === 201) throw new Error('lost response')
+    }
+    return response
+  }) as typeof fetch
+  try {
+    await click('Log match')
+    await waitForText('Retry unchanged')
+    expect(posts[0]?.id).toBeTruthy()
+    expect(posts[0]?.base).toBeTruthy()
+    expect(q<Field>('[aria-label="Damage for Ash"]')?.value).toBe('90')
+    // A second client changes the roster after the server accepted the result.
+    await api(OWNER, path + '/players', 'POST', { name: 'Later arrival', skill: 4 })
+    await click('Retry unchanged')
+    await waitForText('Later arrival')
+    await waitFor(() => !q('.damage-input'), 'acknowledged retry')
+    expect(posts).toEqual([posts[0]!, posts[0]!])
+    const log = await jsonOf<{ events: { id: string }[] }>(await api(OWNER, path + '/matches'))
+    expect(log.events).toHaveLength(1)
+    await click('Edit')
+    const label = q<Field>('[aria-label="Match label"]')!
+    await typeInto(label, 'My version')
+    const input = { ...JSON.parse(posts[0]!.body), label: 'Other version', winner: 1 }
+    const other = await api(OWNER, path + '/matches/' + log.events[0]!.id, 'PATCH', { input })
+    expect(other.status).toBe(200)
+    await click('Save changes')
+    await waitForText('Refresh group')
+    await click('Refresh group')
+    await waitForText('Keep my draft for this version')
+    expect(document.querySelector('.match-review')?.textContent).toContain('Other version')
+    expect(label.value).toBe('My version')
+    await click('Keep my draft for this version')
+    await click('Save changes')
+    await waitFor(() => Boolean(document.querySelector('.match-log')?.textContent?.includes('My version')), 'reviewed edit')
+    expect(document.querySelectorAll('.match-row')).toHaveLength(1)
+  } finally {
+    globalThis.fetch = original
+  }
+}, 30_000)
+
 test('a confirmed match survives a failed refresh, and moves use whole-log ranks', async () => {
   const response = await api(OWNER, '/api/groups', 'POST', { name: 'Match recovery' })
   const { group } = await jsonOf<{ group: { id: string } }>(response)

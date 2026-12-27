@@ -198,6 +198,23 @@ test('failed adds retain the draft and invalid pastes never submit a partial lis
   await unmount(root, host)
 })
 
+test('a refused details edit or exact rating keeps the entered value available for retry', async () => {
+  win.localStorage.clear()
+  const { host, root } = await mountRoster('rejected-edit', { onUpdate: async () => false })
+  await click(host.querySelector('[aria-label="Edit Bo"]')!)
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Name for Bo"]')!
+  await typeInto(name, 'Bob')
+  await click(findButton(host, 'Save', '.player-details-actions')!)
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Name for Bo"]')?.value).toBe('Bob')
+  await click(findButton(host, 'Cancel', '.player-details-actions')!)
+  await click(host.querySelector('[aria-label^="Advanced elo for Bo:"]')!)
+  const elo = host.querySelector<HTMLInputElement>('.elo-input')!
+  await typeInto(elo, '612')
+  await act(async () => { elo.blur() })
+  expect(findButton(host, 'Apply 612 Elo')).toBeDefined()
+  await unmount(root, host)
+})
+
 test('a rating has one tab stop and browsing the ticks makes no writes', async () => {
   win.localStorage.clear()
   const changes: unknown[] = []

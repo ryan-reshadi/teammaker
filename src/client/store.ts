@@ -1,3 +1,4 @@
+import { GroupWrites, groupRevision } from './groupWrites'
 import {
   DEFAULT_K_FACTOR,
   clampElo,
@@ -31,16 +32,16 @@ export type PlayerPatch = Partial<
 export type PlayerUpdate = { player: Player; adjustment?: RatingEventView }
 
 export type Store = {
-  players: () => Promise<Player[]>
+  players: (readRevision?: (rev: number | undefined) => void) => Promise<Player[]>
   addPlayers: (drafts: PlayerDraft[]) => Promise<Player[]>
   updatePlayer: (id: string, patch: PlayerPatch) => Promise<PlayerUpdate>
   removePlayer: (id: string) => Promise<void>
   /** Newest page of the log; `before` walks older by position. */
-  matches: (options?: { before?: number; limit?: number }) => Promise<MatchesResponse>
+  matches: (options?: { before?: number; limit?: number }) => Promise<MatchesResponse & { revision?: number }>
   /** One player's whole kept history, for the open panel. */
   history: (playerId: string) => Promise<PlayerHistoryEntry[]>
-  addMatch: (input: MatchInput) => Promise<Player[]>
-  updateMatch: (id: string, input: MatchInput) => Promise<Player[]>
+  addMatch: (input: MatchInput, revision?: number) => Promise<Player[]>
+  updateMatch: (id: string, input: MatchInput, revision?: number) => Promise<Player[]>
   moveMatch: (id: string, position: number) => Promise<Player[]>
   removeMatch: (id: string) => Promise<Player[]>
   setKFactor: (kFactor: number) => Promise<{ kFactor: number; players: Player[] }>
@@ -191,8 +192,9 @@ function localStore(groupId: string): Store {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+async function request<T>(url: string, readRevision?: (rev: number | undefined) => void): Promise<T> {
+  const response = await fetch(url, { method: 'GET' })
+  readRevision?.(groupRevision(response))
   const body = (await response.json().catch(() => {
     throw new Error('Could not reach your workspace. Please try again.')
   })) as T & { error?: string }
@@ -207,34 +209,37 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-function remoteStore(groupId: string): Store {
+function remoteStore(groupId: string, writes = new GroupWrites(groupId, '')): Store {
   const base = `/api/groups/${encodeURIComponent(groupId)}`
-  const playerList = async (url: string, init: RequestInit) =>
-    (await request<{ players: Player[] }>(url, init)).players
+  const playerList = async (url: string, init: RequestInit, revision?: number) =>
+    (await writes.send<{ players: Player[] }>(url, init, revision)).players
   return {
-    async players() {
-      return playerList(`${base}/players`, { method: 'GET' })
+    async players(readRevision) {
+      return (await request<{ players: Player[] }>(`${base}/players`, readRevision)).players
     },
     async addPlayers(drafts) {
       return playerList(`${base}/players`, json('POST', { players: drafts }))
     },
     async updatePlayer(id, patch) {
-      return request<PlayerUpdate>(
+      return writes.send<PlayerUpdate>(
         `${base}/players/${encodeURIComponent(id)}`,
         json('PATCH', patch),
       )
     },
     async removePlayer(id) {
-      await request(`${base}/players/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await writes.send(`${base}/players/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
     async matches(options) {
       const query = new URLSearchParams()
       if (options?.before !== undefined) query.set('before', String(options.before))
       if (options?.limit !== undefined) query.set('limit', String(options.limit))
       const suffix = query.toString()
-      return request<MatchesResponse>(
+      let revision: number | undefined
+      const result = await request<MatchesResponse>(
         `${base}/matches${suffix ? `?${suffix}` : ''}`,
+        (rev) => { revision = rev },
       )
+      return { ...result, revision }
     },
     async history(playerId) {
       const body = await request<{ history: PlayerHistoryEntry[] }>(
@@ -242,11 +247,11 @@ function remoteStore(groupId: string): Store {
       )
       return body.history
     },
-    async addMatch(input) {
-      return playerList(`${base}/matches`, json('POST', input))
+    async addMatch(input, revision) {
+      return playerList(`${base}/matches`, json('POST', input), revision)
     },
-    async updateMatch(id, input) {
-      return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { input }))
+    async updateMatch(id, input, revision) {
+      return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { input }), revision)
     },
     async moveMatch(id, position) {
       return playerList(`${base}/matches/${encodeURIComponent(id)}`, json('PATCH', { position }))
@@ -255,7 +260,7 @@ function remoteStore(groupId: string): Store {
       return playerList(`${base}/matches/${encodeURIComponent(id)}`, { method: 'DELETE' })
     },
     async setKFactor(kFactor) {
-      return request<{ kFactor: number; players: Player[] }>(
+      return writes.send<{ kFactor: number; players: Player[] }>(
         `${base}/settings`,
         json('PUT', { kFactor }),
       )
@@ -265,8 +270,8 @@ function remoteStore(groupId: string): Store {
 }
 
 export { DEFAULT_K_FACTOR }
-export function createStore(remote: boolean, groupId = 'local'): Store {
-  return remote ? remoteStore(groupId) : localStore(groupId)
+export function createStore(remote: boolean, groupId = 'local', writes?: GroupWrites): Store {
+  return remote ? remoteStore(groupId, writes) : localStore(groupId)
 }
 
 /**

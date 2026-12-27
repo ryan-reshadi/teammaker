@@ -7,6 +7,7 @@ import {
   type RivalsScan,
 } from '../../shared/rivals'
 import type { Player } from '../../shared/types'
+import { UncertainWrite, WriteConflict } from '../groupWrites'
 import {
   buildImportInput,
   choosePlayer,
@@ -27,18 +28,21 @@ import { Select } from './Select'
 
 type Props = {
   players: Player[]
+  revision?: number
+  disabled?: boolean
+  onActivity?: (state: 'idle' | 'draft' | 'busy') => void
   onScan: (
     file: File,
     onProgress?: (message: string) => void,
     signal?: AbortSignal,
   ) => Promise<RivalsScan>
-  onSave: (input: MatchInput) => Promise<void>
+  onSave: (input: MatchInput, revision?: number) => Promise<void>
   onRefresh: () => Promise<void>
   /** How long a scan may run before it is stopped. Tests pass a short budget. */
   scanTimeoutMs?: number
 }
 
-type Stage = 'idle' | 'scanning' | 'review' | 'saving' | 'uncertain'
+type Stage = 'idle' | 'scanning' | 'review' | 'saving' | 'conflict' | 'uncertain'
 
 const STATUS_LABEL: Record<RosterMatchStatus, string> = {
   matched: 'Matched',
@@ -74,12 +78,17 @@ const SCAN_TIMEOUT_MS = 300_000
  */
 export function RivalsImport({
   players,
+  revision,
+  disabled = false,
+  onActivity,
   onScan,
   onSave,
   onRefresh,
   scanTimeoutMs = SCAN_TIMEOUT_MS,
 }: Props) {
   const [stage, setStage] = useState<Stage>('idle')
+  const [checking, setChecking] = useState(false)
+  const [uncertain, setUncertain] = useState<{ input: MatchInput; revision?: number } | null>(null)
   const [draft, setDraft] = useState<ImportDraft | null>(null)
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
@@ -89,6 +98,11 @@ export function RivalsImport({
   const busy = useRef(false)
   const previewRef = useRef('')
   const scanRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    onActivity?.(checking || stage === 'saving' ? 'busy' : stage === 'idle' ? 'idle' : 'draft')
+  }, [checking, stage, onActivity])
+  useEffect(() => () => onActivity?.('idle'), [onActivity])
 
   useEffect(
     () => () => {
@@ -131,10 +145,20 @@ export function RivalsImport({
     () => (draft ? draftStatuses(draft, players) : {}),
     [draft, players],
   )
-  const outcome = useMemo(
-    () => (draft ? buildImportInput(draft, players) : null),
-    [draft, players],
-  )
+  const outcome = useMemo(() => {
+    if (!draft) return null
+    // A live update must never silently turn a credited player into a random.
+    const roster = new Set(players.map((player) => player.id))
+    const removed = draft.rows.filter((row) =>
+      row.choice?.kind === 'roster' && !roster.has(row.choice.playerId),
+    )
+    if (removed.length) return {
+      ok: false as const,
+      errors: removed.map((row) =>
+        `The roster player for ${row.username || 'this row'} left. Choose another player or mark the row random.`),
+    }
+    return buildImportInput(draft, players)
+  }, [draft, players])
 
   const clearPreview = () => {
     if (previewRef.current) {
@@ -147,6 +171,7 @@ export function RivalsImport({
   const reset = () => {
     clearPreview()
     setDraft(null)
+    setUncertain(null)
     setStage('idle')
     setError('')
     if (inputRef.current) inputRef.current.value = ''
@@ -260,44 +285,59 @@ export function RivalsImport({
   const update = (next: ImportDraft) => setDraft(next)
 
   const submit = async () => {
-    if (!draft || !outcome?.ok || busy.current) return
+    if (!draft || disabled || stage === 'conflict' || busy.current) return
+    // The roster can change while a response is in flight. A retry must use
+    // the exact submitted names and IDs, not a new mapping of the screenshot.
+    const attempt = uncertain ?? (outcome?.ok ? { input: outcome.input, revision } : null)
+    if (!attempt) return
     busy.current = true
     setStage('saving')
     setError('')
     setNotice('')
     try {
-      await onSave(outcome.input)
+      await onSave(attempt.input, attempt.revision)
       reset()
       setNotice('Match logged — check the log below before trusting the ratings.')
     } catch (problem) {
-      // The endpoint has no idempotency key, so an uncertain outcome is never
-      // retried automatically: the log is the source of truth.
-      setStage('uncertain')
-      setError(
-        `${
-          problem instanceof Error
-            ? problem.message
-            : 'That match could not be confirmed.'
-        } Nothing was retried — check the match log before saving again.`,
-      )
-      void onRefresh().catch(() => undefined)
+      if (problem instanceof UncertainWrite) {
+        setUncertain(attempt)
+        setStage('uncertain')
+        setError('The save could not be confirmed. Check the log first. If the result is missing, retry the same entry.')
+      } else if (problem instanceof WriteConflict) {
+        setUncertain(null)
+        setStage('conflict')
+        setError('The group changed. Refresh and check your player assignments before saving.')
+      } else {
+        setStage(uncertain ? 'uncertain' : 'review')
+        setError(problem instanceof Error ? problem.message : 'That match could not be saved.')
+      }
     } finally {
       busy.current = false
     }
   }
 
   const checkLog = async () => {
+    if (busy.current || disabled) return
+    busy.current = true
+    setChecking(true)
     try {
       await onRefresh()
-      setStage('review')
-      setError('')
-      setNotice('Log refreshed. Confirm the match is not already there, then save.')
+      if (uncertain) {
+        setError('Log refreshed. Retry only if this match is missing.')
+      } else {
+        setStage('review')
+        setError('')
+        setNotice('Group refreshed. Check the roster matches and damage before saving.')
+      }
     } catch (problem) {
       setError(
         problem instanceof Error
           ? problem.message
           : 'The match log could not be refreshed.',
       )
+    } finally {
+      busy.current = false
+      setChecking(false)
     }
   }
 
@@ -359,6 +399,8 @@ export function RivalsImport({
 
   return (
     <div className="match-form rivals-import">
+      <fieldset className="match-fields" aria-label="Screenshot details"
+        disabled={stage === 'saving' || checking || Boolean(uncertain)}>
       <div className="rivals-summary">
         {preview && (
           <img className="rivals-preview" src={preview} alt="RIVALS scoreboard screenshot" />
@@ -519,24 +561,24 @@ export function RivalsImport({
           </div>
         ))}
       </div>
-
-      {stage === 'uncertain' && error && (
+      </fieldset>
+      {(stage === 'uncertain' || stage === 'conflict') && error && (
         <div className="rivals-uncertain" role="alert">
           <p className="error">{error}</p>
-          <button type="button" className="quiet" onClick={() => void checkLog()}>
-            Check the match log
+          <button type="button" className="quiet" disabled={disabled || checking} onClick={() => void checkLog()}>
+            {checking ? 'Refreshing…' : uncertain ? 'Check the match log' : 'Refresh group'}
           </button>
         </div>
       )}
 
-      {stage !== 'uncertain' && error && (
+      {stage !== 'uncertain' && stage !== 'conflict' && error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {notice && <p className="notice">{notice}</p>}
 
-      {outcome && !outcome.ok && (
+      {!uncertain && outcome && !outcome.ok && (
         <ul className="rivals-errors" role="alert">
           {outcome.errors.map((message) => (
             <li key={message}>{message}</li>
@@ -548,12 +590,12 @@ export function RivalsImport({
         <button
           type="button"
           className="primary"
-          disabled={stage === 'saving' || stage === 'uncertain' || !outcome?.ok}
+          disabled={disabled || checking || stage === 'saving' || stage === 'conflict' || (!uncertain && !outcome?.ok)}
           onClick={() => void submit()}
         >
-          {stage === 'saving' ? 'Logging…' : 'Log match'}
+          {stage === 'saving' ? 'Logging…' : uncertain ? 'Retry unchanged' : 'Log match'}
         </button>
-        <button type="button" className="quiet" onClick={reset}>
+        <button type="button" className="quiet" disabled={stage === 'saving' || checking} onClick={reset}>
           Reject screenshot
         </button>
         <span className="hint">

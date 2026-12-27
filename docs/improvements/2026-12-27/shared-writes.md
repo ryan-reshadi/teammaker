@@ -69,3 +69,41 @@ its index with the table. No live database was contacted or migrated.
   compaction. Retrying left 501 entries and exactly one new revision.
 - Two focused Miniflare tests passed for concurrent D1 imports and logged
   adjustments. The Worker TypeScript check and local `build:api` passed.
+
+## What the organizer sees
+
+The client uses the revision shared by the roster and match log. A later
+notification alone cannot promote an older draft to a newer revision.
+A stale match editor compares the current result against the draft before
+the organizer can accept the new version and save again. A lost reply
+leaves the draft open. **Retry unchanged** uses the same ID and original
+revision. A replay reloads the current workspace so the old response
+cannot undo a later edit in the browser.
+
+| Lost reply | Review at 320 px |
+| --- | --- |
+| ![Unconfirmed match with retry and log actions](match-unconfirmed.png) | ![Saved result and draft comparison](match-review.png) |
+
+For groups with revision support the tab stores up to 16 unresolved IDs,
+timestamps, revisions and request hashes per account and group. Reopening
+the same payload in that tab can recover its ID. The full draft is held
+in memory through a workspace refresh, and is not backed up across a hard
+page reload. Blocked tab storage falls back to memory. Offline and guest
+workspaces keep their existing storage behavior.
+
+## Browser evidence
+
+- 12 tests passed across client group writes, roster controls and rematches.
+  Reconstructing the transport from session storage recovered the original
+  ID, revision and body hash. Confirmed requests used a new ID next time.
+- 14 tests passed across live sync and Rivals import in a synthetic DOM
+  with a local Worker. One test dropped a committed match reply, added a
+  player from a second client and recovered the match without losing the
+  later player. A competing edit preserved the draft for explicit review.
+- A separate headless Edge run used a temporary profile, local server and
+  synthetic SQLite data. An intercepted success was retried with identical
+  headers and body. One match remained after reload. The second tab changed
+  its result. Save stayed disabled through review until the draft was
+  accepted. The comparison fit at 320 and 375 CSS pixels without horizontal
+  page overflow. No browser errors were observed. The screenshots above
+  are from that run. This does not test physical phones or screen readers.

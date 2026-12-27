@@ -89,6 +89,11 @@ Rounds and Matches. Generation controls stay with the builder.
   carry several emails (alternate accounts) and one email can sit on several
   players;
   editors connect or disconnect emails from a player's details.
+- **Shared edits** — a stale match edit keeps your work open. Refresh the
+  group, compare the saved winner and damage, then choose whether to keep
+  your draft. If a reply goes missing, check the log. **Retry unchanged**
+  uses the original request ID. See [shared writes and recovery](docs/improvements/2026-12-27/shared-writes.md)
+  for the supported routes, retention window and rollback procedure.
 - **Roster** — add a player with a name and a rating. The ten-tick control shows
   the elo band and seeds a new player at rating × 100; the badge beside it shows
   the exact elo and opens an advanced field that edits it directly. A player's

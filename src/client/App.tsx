@@ -11,7 +11,7 @@ import {
   connectRealtime,
   type RealtimeStatus,
 } from './realtime'
-import { claimOwnRevision } from './syncRev'
+import { GroupWrites, UncertainWrite, WriteConflict } from './groupWrites'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -136,13 +136,22 @@ function applyPatch(player: Player, patch: PlayerPatch): Player {
  * Load the two store sections together. One that fails must not blank the one
  * that answered, so each is applied on its own and one message covers the rest.
  */
-async function loadWorkspace(store: Store) {
+async function loadWorkspace(store: Store, retry = true): Promise<{
+  players: Player[] | null; matches: MatchesResponse | null; failure: string | null; revision?: number
+}> {
+  let rosterRevision: number | undefined
   const [players, matches] = await Promise.allSettled([
-    store.players(),
+    store.players((revision) => { rosterRevision = revision }),
     store.matches(),
   ])
+  const logRevision = matches.status === 'fulfilled' ? matches.value.revision : undefined
+  if (rosterRevision !== undefined && logRevision !== undefined && rosterRevision !== logRevision) {
+    if (retry) return loadWorkspace(store, false)
+    return { players: null, matches: null, failure: 'This group is changing. Retry to load a consistent roster and log.' }
+  }
   const failed = [players, matches].find((result) => result.status === 'rejected')
   return {
+    revision: logRevision ?? rosterRevision,
     players: players.status === 'fulfilled' ? players.value : null,
     matches: matches.status === 'fulfilled' ? matches.value : null,
     failure: failed?.status === 'rejected' ? message(failed.reason) : null,
@@ -297,12 +306,25 @@ export function App() {
 
   // One lifetime per visit, including A → B → A. Delayed completions from
   // the first visit cannot change the next visit's data or revision counters.
+  const [revision, setRevision] = useState<number>()
+  const [reviewRoster, setReviewRoster] = useState(false)
   const visit = useMemo(() => ({
-    active: true, seenRev: null as number | null, ownWrites: 0, writing: 0,
-    refreshing: false, logVersion: 0,
-  }), [activeId, server])
+    active: true, seenRev: null as number | null, writing: 0,
+    refreshing: false, logVersion: 0, generation: 0,
+    writes: new GroupWrites(activeId ?? '', session?.user?.sub ?? ''),
+  }), [activeId, server, session?.user?.sub])
+
+  // Never claim a revision from a poll, a live notice or a metadata-only read.
+  const acceptRevision = useCallback((rev?: number) => {
+    if (!visit.active || rev === undefined) return
+    visit.writes.revision = rev
+    visit.seenRev = rev
+    setRevision(rev)
+  }, [visit])
   useLayoutEffect(() => {
     visit.active = true
+    setRevision(undefined)
+    setReviewRoster(false)
     setPlayers([])
     setEvents([])
     setEventTotal(0)
@@ -417,12 +439,12 @@ export function App() {
       if (openedGroupId === id && !groups.some((entry) => entry.id === id))
         return createGuestStore(id)
       return remote
-        ? createStore(true, id)
+        ? createStore(true, id, visit.writes)
         : guestAccess
           ? createGuestStore(id)
           : createStore(false, id)
     },
-    [remote, guestAccess, openedGroupId, groups],
+    [remote, guestAccess, openedGroupId, groups, visit],
   )
   const store = useMemo<Store | null>(
     () => (session && activeId ? storeFor(activeId) : null),
@@ -715,8 +737,10 @@ export function App() {
     setReady(false)
     void (async () => {
       try {
+        const generation = visit.generation
         const loaded = await loadWorkspace(storeFor(activeId))
-        if (!liveRequest) return
+        if (!liveRequest || generation !== visit.generation) return
+        if (!loaded.failure) acceptRevision(loaded.revision)
         if (loaded.players) setPlayers(loaded.players)
         if (loaded.matches) applyMatches(loaded.matches)
         try {
@@ -742,7 +766,7 @@ export function App() {
           if (!liveRequest) return
           if (response.ok && body?.group) {
             setGroup(body.group)
-            visit.seenRev = body.group.rev
+            visit.seenRev ??= body.group.rev
             // Snaps saved before groups lived on the account. Bring them into
             // this browser once; the server copy stays read-only.
             if (
@@ -784,7 +808,7 @@ export function App() {
     return () => {
       liveRequest = false
     }
-  }, [session, remote, server, activeId, nonce, applyMatches, loadRequests, storeFor])
+  }, [session, remote, server, activeId, nonce, applyMatches, loadRequests, storeFor, visit, acceptRevision])
 
   const reloadGroup = useCallback(async () => {
     if (!server || !activeId) return
@@ -794,71 +818,63 @@ export function App() {
     } | null
     if (visit.active && response.ok && body?.group) {
       setGroup(body.group)
-      visit.seenRev = body.group.rev
     }
   }, [server, activeId, visit])
 
-  /**
-   * Claims the revision a local write produced. `GET .../rev` is one small read:
-   * if it moved by no more than this tab's own completed writes the change is
-   * ours, and the poll can stay quiet. A bigger jump means a teammate wrote too,
-   * so nothing is claimed and the poll reloads (and says so truthfully).
-   */
-  const markOwnWrite = useCallback(async () => {
-    if (!server || !activeId) return
-    try {
-      const response = await fetch(
-        `/api/groups/${encodeURIComponent(activeId)}/rev`,
-        { cache: 'no-store' },
-      )
-      if (!response.ok) return
-      const body = (await response.json()) as { rev: number }
-      const claimed = claimOwnRevision({
-        seen: visit.seenRev,
-        ownWrites: visit.ownWrites,
-        rev: body.rev,
-      })
-      if (claimed !== null) {
-        visit.seenRev = claimed
-        visit.ownWrites = 0
-      }
-    } catch {
-      // The poll still sees the change; it just cannot tell whose it was.
-    }
-  }, [server, activeId, visit])
-
-  /** One local write: the poll stands still until its revision is claimed. */
-  const ownWrite = useCallback(
-    async <T,>(run: () => Promise<T>): Promise<T> => {
-      visit.writing += 1
-      visit.ownWrites += 1
-      try {
-        const result = await run()
-        await markOwnWrite()
-        return result
-      } catch (problem) {
-        visit.ownWrites = Math.max(0, visit.ownWrites - 1)
-        throw problem
-      } finally {
-        visit.writing -= 1
-      }
-    },
-    [markOwnWrite],
-  )
-
-  /** True only once the new data has landed; false leaves the tab behind. */
+  /** Only apply a complete read from the current visit, with no intervening write. */
   const reloadWorkspace = useCallback(async (): Promise<boolean> => {
-    if (!activeId) return false
+    if (!activeId || !visit.active || visit.writing > 0) return false
+    const generation = ++visit.generation
     const loaded = await loadWorkspace(storeFor(activeId))
-    // Live sync stays all-or-nothing: never mix a new roster with an old log.
-    if (!visit.active || loaded.failure) return false
+    if (!visit.active || loaded.failure || generation !== visit.generation ||
+        (loaded.revision !== undefined && loaded.revision < (visit.seenRev ?? 0))) return false
     setLoadFailed(false)
     if (loaded.players) setPlayers(loaded.players)
     if (loaded.matches) applyMatches(loaded.matches)
+    acceptRevision(loaded.revision)
     await reloadGroup()
     if (remote) await loadRequests(activeId)
-    return visit.active
-  }, [activeId, remote, storeFor, reloadGroup, applyMatches, loadRequests, visit])
+    return visit.active && generation === visit.generation
+  }, [activeId, remote, storeFor, reloadGroup, applyMatches, loadRequests, visit, acceptRevision])
+
+  const reviewWorkspace = useCallback(async () => {
+    const ok = await reloadWorkspace().catch(() => false)
+    if (ok) {
+      setReviewRoster(false)
+      setError('')
+    }
+    return ok
+  }, [reloadWorkspace])
+
+  const ownWrite = useCallback(
+    async <T,>(run: () => Promise<T>) => {
+      if (!visit.active || visit.writing > 0)
+        throw new Error('A save is already in progress. Try again when it finishes.')
+      if (remote && loadFailed) throw new WriteConflict('Refresh this group before saving.')
+      visit.generation++
+      visit.writing++
+      let value: T
+      try {
+        value = await run()
+      } finally {
+        visit.writing--
+      }
+      const replayed = remote && visit.writes.replayed
+      if (visit.active && remote) {
+        if (replayed) {
+          // The receipt belongs to an earlier revision. It confirms this action,
+          // but a newer roster may already be visible. Never apply the old copy.
+          if (!(await reviewWorkspace()) && visit.active) {
+            setLoadFailed(true)
+            setLogBehind(true)
+            setError('Save confirmed. Refresh the group to see the latest changes.')
+          }
+        } else acceptRevision(visit.writes.confirmed)
+      }
+      return { value, replayed }
+    },
+    [visit, remote, loadFailed, acceptRevision, reviewWorkspace],
+  )
 
   /** Membership can be revoked while the tab is open; drop what was shared. */
   const loseAccess = useCallback(async () => {
@@ -911,7 +927,7 @@ export function App() {
         if (!response.ok) return
         const body = (await response.json()) as { rev: number }
         if (cancelled || visit.writing > 0 || visit.refreshing) return
-        if (body.rev === (visit.seenRev ?? group.rev)) return
+        if (body.rev <= (visit.seenRev ?? group.rev)) return
         visit.refreshing = true
         let applied = false
         try {
@@ -928,7 +944,7 @@ export function App() {
           setLive({ text: 'Could not refresh — retrying', warn: true })
           return
         }
-        visit.seenRev = body.rev
+        if (visit.writes.revision === undefined) visit.seenRev = body.rev
         setLive({ text: 'Updated from a teammate' })
         window.setTimeout(() => { if (visit.active) setLive(null) }, 4000)
       } catch {
@@ -956,12 +972,13 @@ export function App() {
   // broadcast only names the revision to fetch, and every ready re-syncs.
   const applyRevision = useCallback(
     async (rev: number) => {
-      if (visit.seenRev === rev) return
+      if (rev <= (visit.seenRev ?? -1)) return
       if (visit.refreshing || visit.writing > 0) return
       visit.refreshing = true
       try {
-        if (await reloadWorkspace()) visit.seenRev = rev
-        else if (visit.active) setLive({ text: 'Could not refresh — retrying', warn: true })
+        if (await reloadWorkspace()) {
+          if (visit.writes.revision === undefined) visit.seenRev = rev
+        } else if (visit.active) setLive({ text: 'Could not refresh — retrying', warn: true })
       } catch {
         if (visit.active) setLive({ text: 'Could not refresh — retrying', warn: true })
       } finally {
@@ -1014,8 +1031,11 @@ export function App() {
     if (!store) return
     const version = ++visit.logVersion
     const loaded = await store.matches()
-    if (version === visit.logVersion) applyMatches(loaded)
-  }, [store, applyMatches, visit])
+    if (!visit.active || version !== visit.logVersion) return
+    if (loaded.revision !== undefined && loaded.revision !== visit.writes.revision) {
+      if (!(await reloadWorkspace())) throw new Error('Could not load the current group.')
+    } else applyMatches(loaded)
+  }, [store, applyMatches, visit, reloadWorkspace])
 
   // The mutation has already succeeded. A failed follow-up GET must never
   // invite another submission of the same result, including screenshot saves.
@@ -1046,6 +1066,8 @@ export function App() {
     const version = visit.logVersion
     const loaded = await store.matches({ before: oldest })
     if (!visit.active || version !== visit.logVersion) return
+    if (loaded.revision !== undefined && loaded.revision !== visit.writes.revision)
+      throw new WriteConflict('The log changed. Refresh before loading earlier matches.')
     const seen = new Set(events.map((event) => event.id))
     setEvents([
       ...loaded.events.filter((event) => !seen.has(event.id)),
@@ -1059,13 +1081,18 @@ export function App() {
     async (drafts: PlayerDraft[]) => {
       if (!store || !canEdit || !visit.active) return false
       try {
-        const created = await ownWrite(() => store.addPlayers(drafts))
+        const { value: created, replayed } = await ownWrite(() => store.addPlayers(drafts))
         if (!visit.active) return false
+        if (replayed) return true
         setPlayers((previous) => [...previous, ...created])
         setError('')
         return true
       } catch (problemValue) {
-        if (visit.active) setError(message(problemValue))
+        if (visit.active) {
+          setError(message(problemValue))
+          if (problemValue instanceof WriteConflict || problemValue instanceof UncertainWrite)
+            setReviewRoster(true)
+        }
         return false
       }
     },
@@ -1076,6 +1103,7 @@ export function App() {
     if (!visit.active || !store) return
     setError(message(problem))
     if (!remote) return
+    if (problem instanceof WriteConflict || problem instanceof UncertainWrite) setReviewRoster(true)
     try {
       const restored = await store.players()
       if (visit.active) setPlayers(restored)
@@ -1089,17 +1117,17 @@ export function App() {
 
   const updatePlayer = useCallback(
     async (id: string, patch: PlayerPatch) => {
-      if (!store || !canEdit) return
+      if (!store || !canEdit) return false
       if (remote) setPlayers((previous) =>
         previous.map((player) =>
           player.id === id ? applyPatch(player, patch) : player,
         ),
       )
       try {
-        const { player: next, adjustment } = await ownWrite(() =>
+        const { value: { player: next, adjustment }, replayed } = await ownWrite(() =>
           store.updatePlayer(id, patch),
         )
-        if (!visit.active) return
+        if (!visit.active || replayed) return true
         setPlayers((previous) =>
           previous.map((player) => (player.id === id ? next : player)),
         )
@@ -1116,8 +1144,10 @@ export function App() {
           }
         }
         setError('')
+        return true
       } catch (problemValue) {
         await recoverRoster(problemValue)
+        return false
       }
     },
     [store, canEdit, ownWrite, visit, eventTotal, logBehind, refreshAfterWrite, remote, recoverRoster],
@@ -1129,8 +1159,8 @@ export function App() {
       const drop = () => setPlayers((previous) => previous.filter((player) => player.id !== id))
       if (remote) drop()
       try {
-        await ownWrite(() => store.removePlayer(id))
-        if (!visit.active) return
+        const { replayed } = await ownWrite(() => store.removePlayer(id))
+        if (!visit.active || replayed) return
         if (!remote) drop()
         await refreshAfterWrite()
       } catch (problemValue) {
@@ -1141,12 +1171,12 @@ export function App() {
   )
 
   const saveMatch = useCallback(
-    async (input: MatchInput, id?: string) => {
+    async (input: MatchInput, id?: string, base?: number) => {
       if (!store || !canEdit) return
-      const next = await ownWrite(() =>
-        id ? store.updateMatch(id, input) : store.addMatch(input),
+      const { value: next, replayed } = await ownWrite(() =>
+        id ? store.updateMatch(id, input, base) : store.addMatch(input, base),
       )
-      if (!visit.active) return
+      if (!visit.active || replayed) return
       setPlayers(next)
       await refreshAfterWrite()
     },
@@ -1156,8 +1186,8 @@ export function App() {
   const removeMatch = useCallback(
     async (id: string) => {
       if (!store || !canEdit) return
-      const next = await ownWrite(() => store.removeMatch(id))
-      if (!visit.active) return
+      const { value: next, replayed } = await ownWrite(() => store.removeMatch(id))
+      if (!visit.active || replayed) return
       setPlayers(next)
       await refreshAfterWrite()
     },
@@ -1167,8 +1197,8 @@ export function App() {
   const moveMatch = useCallback(
     async (id: string, position: number) => {
       if (!store || !canEdit) return
-      const next = await ownWrite(() => store.moveMatch(id, position))
-      if (!visit.active) return
+      const { value: next, replayed } = await ownWrite(() => store.moveMatch(id, position))
+      if (!visit.active || replayed) return
       setPlayers(next)
       await refreshAfterWrite()
     },
@@ -1178,15 +1208,14 @@ export function App() {
   const changeKFactor = useCallback(
     async (k: number) => {
       if (!store || !canEdit) return
-      const next = await ownWrite(() => store.setKFactor(k))
-      if (!visit.active) return
+      const { value: next, replayed } = await ownWrite(() => store.setKFactor(k))
+      if (!visit.active || replayed) return
       setPlayers(next.players)
       setKFactor(next.kFactor)
-      await refreshMatches()
-      await reloadGroup()
-      setError('')
+      await refreshAfterWrite()
+      await reloadGroup().catch(() => { if (visit.active) setLoadFailed(true) })
     },
-    [store, canEdit, refreshMatches, reloadGroup, ownWrite],
+    [store, canEdit, refreshAfterWrite, reloadGroup, ownWrite, visit],
   )
 
   const toggleSit = useCallback(
@@ -1588,6 +1617,17 @@ export function App() {
     )
   }
 
+  const writeTag = async <T,>(path: string, init: RequestInit): Promise<T> => {
+    try {
+      const { value } = await ownWrite(() => visit.writes.send<T>(path, init))
+      return value
+    } catch (problem) {
+      if (visit.active && (problem instanceof WriteConflict || problem instanceof UncertainWrite))
+        setReviewRoster(true)
+      throw problem
+    }
+  }
+
   const addTag = async (label: string, short: string) => {
     if (!remote) {
       const next = [
@@ -1598,7 +1638,7 @@ export function App() {
       writeGuestTags(next)
       return
     }
-    await api(`${groupBase}/tags`, json('POST', { label, short }))
+    await writeTag(`${groupBase}/tags`, json('POST', { label, short }))
     await reloadGroup()
   }
 
@@ -1611,7 +1651,7 @@ export function App() {
       writeGuestTags(next)
       return
     }
-    await api(`${groupBase}/tags/${encodeURIComponent(id)}`, json('PATCH', { label, short }))
+    await writeTag(`${groupBase}/tags/${encodeURIComponent(id)}`, json('PATCH', { label, short }))
     await reloadGroup()
   }
 
@@ -1631,14 +1671,16 @@ export function App() {
       }
       return
     }
-    await api(`${groupBase}/tags/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    await writeTag(`${groupBase}/tags/${encodeURIComponent(id)}`, { method: 'DELETE' })
     await reloadWorkspace()
   }
 
   const importRoster = async () => {
     if (!activeGroup || !remote || !canEdit || !store || !visit.active ||
         !importable.length || importStatus === 'busy') return
-    if (players.length + importable.length > 200) {
+    // On a paused import the last batch may already be present. Its receipt
+    // must be checked before the server decides if another batch will fit.
+    if (importStatus === 'idle' && players.length + importable.length > 200) {
       setError('There are not enough open roster spots for this import.')
       return
     }
@@ -1652,7 +1694,7 @@ export function App() {
         if (!visit.active) return
         const label = tag.label.toLowerCase()
         if (byLabel.has(label)) continue
-        const created = await api<{ tag: GroupTag }>(
+        const created = await writeTag<{ tag: GroupTag }>(
           `${groupBase}/tags`,
           json('POST', { label: tag.label, short: tag.short }),
         )
@@ -2416,6 +2458,15 @@ export function App() {
               </p>
             )}
 
+            {reviewRoster && !loadFailed && (
+              <div className="notice" role="status">
+                <span>Refresh to check the latest roster. Your unsaved entry stays open.</span>
+                <button type="button" className="quiet" onClick={async () => {
+                  if (!(await reviewWorkspace()) && visit.active)
+                    setError('Could not refresh the roster. Try again.')
+                }}>Refresh roster</button>
+              </div>
+            )}
             {loadFailed && (
               <button type="button" className="quiet" disabled={!ready}
                 onClick={() => setNonce((value) => value + 1)}>
@@ -2546,6 +2597,8 @@ export function App() {
                 onLoadOlder={loadOlderEvents}
                 remote={server}
                 canEdit={canEdit}
+                revision={revision}
+                onReviewChanges={reviewWorkspace}
                 onSave={saveMatch}
                 onDelete={removeMatch}
                 onMove={moveMatch}

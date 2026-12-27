@@ -76,7 +76,7 @@ type Props = {
   suggestions: string[]
   canEdit: boolean
   onAdd: (drafts: PlayerDraft[]) => Promise<boolean>
-  onUpdate: (id: string, patch: PlayerPatch) => Promise<void>
+  onUpdate: (id: string, patch: PlayerPatch) => Promise<boolean | void>
   onRemove: (id: string) => Promise<void>
   onToggleSit: (id: string) => void
   /** Connects an email to this player; false means the server refused it. */
@@ -135,6 +135,8 @@ export function Roster({
   const [roleEditor, setRoleEditor] = useState<string | null>(null)
   const [eloEditor, setEloEditor] = useState<string | null>(null)
   const [eloDraft, setEloDraft] = useState('')
+  const [originalElo, setOriginalElo] = useState(0)
+  const [pendingElo, setPendingElo] = useState<{ id: string; elo: number } | null>(null)
   const [invalidElo, setInvalidElo] = useState<string | null>(null)
   const [bulk, setBulk] = useState(false)
   const [bulkText, setBulkText] = useState('')
@@ -151,7 +153,10 @@ export function Roster({
     id: string
     name: string
     username: string
+    originalName: string
+    originalUsername: string
   } | null>(null)
+  const [savingDetails, setSavingDetails] = useState(false)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState<{
     id: string
@@ -432,16 +437,25 @@ export function Roster({
   }
 
   /** Details only: the patch carries no rating, so elo and the log stay put. */
-  const commitDetails = (player: Player) => {
-    if (editing?.id !== player.id || !canEdit) return
+  const commitDetails = async (player: Player) => {
+    if (editing?.id !== player.id || !canEdit || savingDetails) return
     const name = editing.name.trim()
     const username = editing.username.trim()
-    setEditing(null)
     if (!name) return
     const patch: PlayerPatch = {}
-    if (name !== player.name) patch.name = name
-    if (username !== (player.username ?? '')) patch.username = username
-    if (Object.keys(patch).length > 0) void onUpdate(player.id, patch)
+    if (name !== editing.originalName && name !== player.name) patch.name = name
+    if (username !== editing.originalUsername && username !== (player.username ?? '')) patch.username = username
+    if ((patch.name && player.name !== editing.originalName) ||
+        (patch.username !== undefined && (player.username ?? '') !== editing.originalUsername)) {
+      if (!window.confirm(`Saved details changed to “${player.name}” (${player.username || 'no username'}). Apply your edits to the changed fields?`)) return
+    }
+    setSavingDetails(true)
+    try {
+      if (!Object.keys(patch).length || (await onUpdate(player.id, patch)) !== false)
+        setEditing((draft) => draft?.id === player.id ? null : draft)
+    } finally {
+      setSavingDetails(false)
+    }
   }
 
   const editorKeyDown = (player: Player) => (event: React.KeyboardEvent) => {
@@ -457,6 +471,8 @@ export function Roster({
     setEmailDraft('')
     setEditing({
       id: player.id,
+      originalName: player.name,
+      originalUsername: player.username ?? '',
       name: player.name,
       username: player.username ?? '',
     })
@@ -465,8 +481,14 @@ export function Roster({
   const openElo = (player: Player) => {
     if (!canEdit) return
     setInvalidElo(null)
+    setOriginalElo(player.elo)
     setEloDraft(player.elo ? String(player.elo) : '')
     setEloEditor(player.id)
+  }
+
+  const applyElo = async (id: string, elo: number) => {
+    if ((await onUpdate(id, { elo })) === false) setPendingElo({ id, elo })
+    else setPendingElo((draft) => draft?.id === id ? null : draft)
   }
 
   const commitElo = (player: Player) => {
@@ -478,7 +500,9 @@ export function Roster({
       setInvalidElo(player.id)
       return
     }
-    if (elo !== player.elo) void onUpdate(player.id, { elo })
+    if (elo === originalElo || elo === player.elo) return
+    if (player.elo !== originalElo) setPendingElo({ id: player.id, elo })
+    else void applyElo(player.id, elo)
   }
 
   return (
@@ -1033,6 +1057,7 @@ export function Roster({
                         autoFocus
                         maxLength={40}
                         value={editing.name}
+                        readOnly={savingDetails}
                         placeholder="Name"
                         aria-label={`Name for ${player.name}`}
                         onChange={(event) =>
@@ -1044,6 +1069,7 @@ export function Roster({
                         className="player-name-input"
                         maxLength={32}
                         value={editing.username}
+                        readOnly={savingDetails}
                         placeholder="Username (optional)"
                         aria-label={`Username for ${player.name}`}
                         onChange={(event) =>
@@ -1055,7 +1081,7 @@ export function Roster({
                         <button
                           type="button"
                           className="primary"
-                          disabled={!editing.name.trim()}
+                          disabled={!editing.name.trim() || savingDetails}
                           onClick={() => commitDetails(player)}
                         >
                           Save
@@ -1230,6 +1256,20 @@ export function Roster({
                     </button>
                   </div>
                 </div>
+                {pendingElo?.id === player.id && (
+                  <div className="warning match-review" role="alert">
+                    Current rating {player.elo}. Your entry was {pendingElo.elo}.
+                    {player.elo !== pendingElo.elo && (
+                      <button type="button" className="quiet"
+                        onClick={() => void applyElo(player.id, pendingElo.elo)}>
+                        Apply {pendingElo.elo} Elo
+                      </button>
+                    )}
+                    <button type="button" className="quiet" onClick={() => setPendingElo(null)}>
+                      Dismiss
+                    </button>
+                  </div>
+                )}
                 {invalidElo === player.id && (
                   <small role="alert">Rating unchanged. Enter a whole number from 100 to 1000.</small>
                 )}

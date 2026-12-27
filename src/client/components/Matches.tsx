@@ -12,6 +12,7 @@ import {
 } from '../../shared/elo'
 import type { RivalsScan } from '../../shared/rivals'
 import type { Player } from '../../shared/types'
+import { UncertainWrite, WriteConflict } from '../groupWrites'
 import {
   rematchDraft,
   type RematchPlayer as DraftPlayer,
@@ -28,6 +29,7 @@ type Props = {
   events: RatingEventView[]
   /** Every event in the kept log, not only the loaded page. */
   total?: number
+  revision?: number
   logBehind?: boolean
   onLoadOlder?: () => Promise<void>
   kFactor: number
@@ -35,11 +37,12 @@ type Props = {
   remote: boolean
   /** Viewers can read the log but cannot log, edit or re-rate anything. */
   canEdit: boolean
-  onSave: (input: MatchInput, id?: string) => Promise<void>
+  onSave: (input: MatchInput, id?: string, revision?: number) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onMove: (id: string, position: number) => Promise<void>
   onKFactor: (kFactor: number) => Promise<void>
   onRefresh: () => Promise<void>
+  onReviewChanges?: () => Promise<boolean>
   onScan: (
     file: File,
     onProgress?: (message: string) => void,
@@ -71,6 +74,7 @@ export function Matches({
   players,
   events,
   total,
+  revision,
   logBehind = false,
   onLoadOlder,
   kFactor,
@@ -82,14 +86,21 @@ export function Matches({
   onMove,
   onKFactor,
   onRefresh,
+  onReviewChanges,
   onScan,
 }: Props) {
   const [label, setLabel] = useState('')
   const [teams, setTeams] = useState<DraftTeam[]>(emptyTeams)
   const [winner, setWinner] = useState<number | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ id: string; revision?: number } | null>(null)
+  // A retry must send the original snapshot, even if a live update has arrived.
+  const [uncertain, setUncertain] = useState<{ input: MatchInput; revision?: number } | null>(null)
+  const [conflict, setConflict] = useState(false)
+  const [logNeedsReview, setLogNeedsReview] = useState(false)
   const [mode, setMode] = useState<'manual' | 'import'>('manual')
-  const [saving, setSaving] = useState(false)
+  const [manualSaving, setManualSaving] = useState(false)
+  const [importState, setImportState] = useState<'idle' | 'draft' | 'busy'>('idle')
+  const saving = manualSaving || (mode === 'import' && importState === 'busy')
   const [busy, setBusy] = useState(false)
   const [logError, setLogError] = useState('')
   const [error, setError] = useState('')
@@ -104,12 +115,20 @@ export function Matches({
   )
   const available = players.filter((player) => !used.has(player.id))
   const trackedCount = teams.flat().filter((player) => player.tracked).length
+  const staleEdit = editing !== null && !uncertain && editing.revision !== revision
+  const current = staleEdit && events.find(
+    (event): event is MatchEventView => event.kind === 'match' && event.id === editing?.id,
+  )
+  const saveBlocked = saving || busy || staleEdit || conflict || logNeedsReview ||
+    (!uncertain && (players.length === 0 || (editing !== null && logBehind)))
 
   const reset = () => {
     setLabel('')
     setTeams(emptyTeams())
     setWinner(null)
     setEditing(null)
+    setUncertain(null)
+    setConflict(false)
     setError('')
   }
 
@@ -128,7 +147,7 @@ export function Matches({
   }
 
   const canReplace = () =>
-    !(editing || winner !== null || label || teams.some((team) => team.length) || mode === 'import') ||
+    !(editing || winner !== null || label || teams.some((team) => team.length) || importState === 'draft') ||
     window.confirm('Replace the current match entry? Unsaved details will be lost.')
 
   useImperativeHandle(entryRef, () => ({
@@ -149,19 +168,19 @@ export function Matches({
       return
     }
     if (!canReplace()) return
+    reset()
     setMode('manual')
-    setEditing(null)
     setLabel(result.draft.label)
     setTeams(result.draft.teams)
     setWinner(result.draft.winner)
-    setError('')
     focusEntry()
   }
 
   const startEdit = (event: MatchEventView) => {
     if (!canReplace()) return
+    reset()
     setMode('manual')
-    setEditing(event.id)
+    setEditing({ id: event.id, revision })
     setLabel(event.label)
     setWinner(event.winner)
     setTeams(
@@ -175,7 +194,6 @@ export function Matches({
         })),
       ),
     )
-    setError('')
     focusEntry()
   }
 
@@ -249,9 +267,30 @@ export function Matches({
     })
   }
 
+  const submitDraft = async (input: MatchInput, base?: number) => {
+    setManualSaving(true)
+    setError('')
+    try {
+      await onSave(input, editing?.id, base)
+      reset()
+    } catch (problem) {
+      if (problem instanceof UncertainWrite) {
+        setUncertain({ input, revision: base })
+      } else if (problem instanceof WriteConflict) {
+        setUncertain(null)
+        setConflict(true)
+      } else {
+        setError(problem instanceof Error ? problem.message : 'That match could not be saved.')
+      }
+    } finally {
+      setManualSaving(false)
+    }
+  }
+
   const save = async (submit: React.FormEvent) => {
     submit.preventDefault()
-    if (!remote || !canEdit || saving || busy) return
+    if (!remote || !canEdit || saveBlocked) return
+    if (uncertain) return submitDraft(uncertain.input, uncertain.revision)
     if (teams.some((team) => team.length === 0 || team.length > MAX_MATCH_PLAYERS)) {
       setError(`Each team needs 1 to ${MAX_MATCH_PLAYERS} players.`)
       return
@@ -281,32 +320,18 @@ export function Matches({
       setError('A match needs some damage on the board.')
       return
     }
-    setSaving(true)
-    setError('')
-    try {
-      await onSave(
-        {
-          label: label.trim().slice(0, 60),
-          winner,
-          teams: teams.map((team, teamIndex) => ({
-            players: team.map((player, slot) => ({
-              id: player.id,
-              name: player.name,
-              damage: numbers[teamIndex]![slot]!,
-              tracked: player.tracked,
-            })),
-          })),
-        },
-        editing ?? undefined,
-      )
-      reset()
-    } catch (problem) {
-      setError(
-        problem instanceof Error ? problem.message : 'That match could not be saved.',
-      )
-    } finally {
-      setSaving(false)
-    }
+    await submitDraft({
+      label: label.trim().slice(0, 60),
+      winner,
+      teams: teams.map((team, teamIndex) => ({
+        players: team.map((player, slot) => ({
+          id: player.id,
+          name: player.name,
+          damage: numbers[teamIndex]![slot]!,
+          tracked: player.tracked,
+        })),
+      })),
+    }, editing ? editing.revision : revision)
   }
 
   const run = async (action: () => Promise<void>) => {
@@ -316,12 +341,25 @@ export function Matches({
     try {
       await action()
     } catch (problem) {
+      if (problem instanceof WriteConflict || problem instanceof UncertainWrite)
+        setLogNeedsReview(true)
       setLogError(
         problem instanceof Error ? problem.message : 'The log could not be updated.',
       )
     } finally {
       setBusy(false)
     }
+  }
+
+  const reviewChanges = async () => {
+    if (onReviewChanges) {
+      if (!(await onReviewChanges()))
+        throw new Error('Could not refresh this group. Your entry is still here.')
+    } else {
+      await onRefresh()
+    }
+    setLogNeedsReview(false)
+    setConflict(false)
   }
 
   const applyK = async () => {
@@ -331,13 +369,7 @@ export function Matches({
       return
     }
     setError('')
-    try {
-      await onKFactor(value)
-    } catch (problem) {
-      setError(
-        problem instanceof Error ? problem.message : 'That K could not be saved.',
-      )
-    }
+    await run(() => onKFactor(value))
   }
 
   const ordered = [...events].sort(
@@ -371,10 +403,11 @@ export function Matches({
               min={MIN_K_FACTOR}
               max={MAX_K_FACTOR}
               step={1}
+              disabled={saving || busy || logNeedsReview}
               value={kDraft}
               onChange={(event) => setKDraft(event.target.value)}
             />
-            <button type="button" className="quiet" onClick={() => void applyK()}>
+            <button type="button" className="quiet" disabled={saving || busy || logNeedsReview} onClick={() => void applyK()}>
               Apply
             </button>
           </div>
@@ -400,7 +433,12 @@ export function Matches({
               role="tab"
               aria-selected={mode === 'manual'}
               className={`chip${mode === 'manual' ? ' good' : ''}`}
-              onClick={() => setMode('manual')}
+              disabled={saving || busy}
+              onClick={() => {
+                if (mode === 'import' && importState === 'draft' &&
+                    !window.confirm('Discard the screenshot review and return to manual entry?')) return
+                setMode('manual')
+              }}
             >
               Log manually
             </button>
@@ -409,6 +447,7 @@ export function Matches({
               role="tab"
               aria-selected={mode === 'import'}
               className={`chip${mode === 'import' ? ' good' : ''}`}
+              disabled={saving || busy || Boolean(uncertain) || conflict}
               onClick={() => setMode('import')}
             >
               Import from RIVALS Screenshot
@@ -418,11 +457,15 @@ export function Matches({
             <RivalsImport
               players={players}
               onScan={onScan}
-              onSave={onSave}
-              onRefresh={onRefresh}
+              revision={revision}
+              disabled={busy || logNeedsReview}
+              onActivity={setImportState}
+              onSave={(input, base) => onSave(input, undefined, base)}
+              onRefresh={reviewChanges}
             />
           ) : (
           <form className="match-form" onSubmit={save} ref={formRef}>
+          <fieldset className="match-fields" aria-label="Match details" disabled={saving || Boolean(uncertain)}>
           <div className="match-form-head">
             <input
               className="input"
@@ -535,6 +578,44 @@ export function Matches({
               + Team
             </button>
           </div>
+          </fieldset>
+
+          {conflict || uncertain ? (
+            <div className="warning match-review" role="alert">
+              <p>{uncertain
+                ? 'The save could not be confirmed. Check the log first. If the result is missing, retry the same entry.'
+                : 'The group changed before this match could be saved. Refresh to review the latest results. Your entry is still here.'}</p>
+              <button type="button" className="quiet" disabled={saving || busy}
+                onClick={() => void run(reviewChanges)}>
+                {uncertain ? 'Check the match log' : 'Refresh group'}
+              </button>
+            </div>
+          ) : staleEdit && editing && (
+            <div className="warning match-review" role="alert">
+              {current ? (
+                <>
+                  <div>
+                    <strong>The group changed. Compare your draft with the saved match.</strong>
+                    <p>{current.label || 'Untitled match'} · Team {current.winner + 1} won</p>
+                    {current.teams.map((team, index) => (
+                      <p key={index}>
+                        Team {index + 1} · {team.players.map((player) =>
+                          `${player.name} (${player.damage})`).join(', ')}
+                      </p>
+                    ))}
+                  </div>
+                  <button type="button" className="quiet" disabled={saving || busy || logBehind}
+                    onClick={() => setEditing({ id: editing.id, revision })}>
+                    Keep my draft for this version
+                  </button>
+                </>
+              ) : (
+                <p>{logLength > events.length && onLoadOlder
+                  ? 'Load older matches to find the saved result and compare it with your draft.'
+                  : 'This match is no longer in the log. Your draft is still here, but the original cannot be updated.'}</p>
+              )}
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="error">
@@ -543,11 +624,11 @@ export function Matches({
           )}
 
           <div className="match-actions">
-            <button className="primary" disabled={saving || busy || players.length === 0}>
-              {saving ? 'Saving…' : editing ? 'Save changes' : 'Log match'}
+            <button className="primary" disabled={saveBlocked}>
+              {saving ? 'Saving…' : uncertain ? 'Retry unchanged' : editing ? 'Save changes' : 'Log match'}
             </button>
             {(editing || trackedCount > 0) && (
-              <button type="button" className="quiet" onClick={reset}>
+              <button type="button" className="quiet" disabled={saving || busy} onClick={reset}>
                 {editing ? 'Cancel' : 'Clear entry'}
               </button>
             )}
@@ -570,6 +651,10 @@ export function Matches({
         </div>
       )}
       {logError && <p role="alert" className="error">{logError}</p>}
+      {logNeedsReview && (
+        <button type="button" className="quiet" disabled={saving || busy}
+          onClick={() => void run(reviewChanges)}>Refresh group</button>
+      )}
       {events.length > 0 && (
         <ul className="match-log">
           {shown.map((event, offset) => {
@@ -670,7 +755,7 @@ export function Matches({
                       </div>
                     ))}
                     <div className="match-row-actions">
-                      {canEdit && !logBehind && (
+                      {canEdit && !logBehind && !logNeedsReview && (
                         <>
                       <button
                         type="button"
@@ -735,7 +820,7 @@ export function Matches({
         <button
           type="button"
           className="quiet load-older"
-          disabled={saving || busy || logBehind}
+          disabled={saving || busy || logBehind || logNeedsReview}
           onClick={() => void run(onLoadOlder)}
         >
           Load older matches

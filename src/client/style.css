@@ -2771,6 +2771,32 @@ button.generate {
   gap: 12px;
 }
 
+.match-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.match-review {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+
+.match-review p {
+  margin: 0;
+}
+
+.match-review button {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 38px;
+}
+
 .match-form-head {
   display: flex;
   align-items: center;
