@@ -185,3 +185,67 @@ tests failed first. Preferences now fall back safely, damaged player data
 cannot seed a bogus tag migration, and invalid legacy lists or nonnumeric
 round totals block writes to the affected group's history. Other groups
 stay usable. All 24 device, bench and roster tests passed, plus typecheck.
+
+## Integrated verification
+
+Ran these checks serially on the final application code at `78621db`.
+
+| Check | Observed result |
+| --- | --- |
+| `bun run typecheck` | Client, Worker and browser test projects passed |
+| `bun test` | 386 passed across 41 files, 0 failed, 4,690 assertions |
+| `bun run build` | Worker and client built successfully |
+| `bun run build:vercel` | Client and API built successfully. The tracked API matched the rebuild |
+| Headless Microsoft Edge | Both workflows below completed with no uncaught exceptions, console errors or HTTP errors |
+| `git diff --check 74f21e5..HEAD` | No whitespace errors in the application changes |
+
+The browser used a fresh profile, a loopback server and an in-memory database.
+The device-only run simulated the signed-out session response. The two copy
+paths used a clipboard stub. No clipboard permission was granted.
+
+1. With nine players, generate three teams, page through results, copy names
+   and save. Mark one unavailable and reload. Verify that match entry stops,
+   bring the player back, then delete and undo the round. Open the snapshot in
+   Custom. Undo a generation and a clear and compare the nine names in order.
+   Open match entry with no winner selected, choose Team 2, add nine damage
+   values, save and reload. Verify one match, the displayed winner and exactly
+   zero net rating change. Rematch with blank damage and winner, then Optimize.
+2. On this device, select 6 by keyboard, reject a 51-name paste, then add
+   four more players for a total of five. Deny clipboard access and check the
+   selectable fallback. Save, reload and check the five players, the 600 Elo
+   rating and the saved round. Inject a damaged roster and null attendance
+   list in the disposable profile. Confirm no overwrite. After restoring the
+   original roster bytes, Retry loading group brings back all five players.
+
+### Phone comparison
+
+Both captures use 375 × 844 CSS pixels and the same synthetic roster. The
+first capture predates the layout changes. The second shows all three teams
+and the first two actions in the same space.
+
+| Before | After |
+| --- | --- |
+| ![Before, with the third team obscured](results-before.png) | ![After, with all nine players visible](results-after.png) |
+
+Also checked generated results at 320, 768 and 1,440 pixels. Enter opened the
+menu, Escape closed it, and the Build shortcut focused the heading. A check
+for visible unlabeled controls found none on the sampled screens. These checks use emulated widths and keyboard input.
+
+## Scope and next passes
+
+- Use a durable request identifier for writes and a group revision check for
+  simultaneous editors. The confirmed-write tests cover a failed *read* after
+  success. If the write response itself is lost, inspect the group before
+  retrying. Import progress is held in memory for one visit. Other tabs remain independent.
+- Decide how to score drawn matches before changing the single-winner event
+  format or replay. Equal team strengths already work at zero tolerance.
+- Test touch dragging on a physical phone and the rating toolbar with a screen
+  reader. A real clipboard and authenticated production hosts were outside
+  this run. No live data, deployments or remote changes were made.
+- Vite warned about extensionless config imports under its future native
+  loader and large optional OCR chunks. The main client script was under
+  500 kB. OCR model execution was intentionally skipped. The browser tests
+  use synthetic scan data.
+- To roll back a feature, revert its local commit along with dependent
+  changes in reverse order. Rebuild the tracked API after server changes
+  and refresh Graphify. No database migration is needed.
