@@ -352,6 +352,66 @@ test('Custom undo restores a removed column or cleared roster and ends with the 
   expect(placed()).toBe(false)
 }, 30_000)
 
+test('tag renames stop between rows, keep untouched fields and surface a deleted draft', async () => {
+  const created = await api(OWNER, '/api/groups', 'POST', { name: 'Concurrent tag edits' })
+  const { group } = await jsonOf<{ group: { id: string } }>(created)
+  const path = `/api/groups/${group.id}`
+  const add = async (label: string) => {
+    const response = await api(OWNER, path + '/tags', 'POST', { label, short: '' })
+    const { tag } = await jsonOf<{ tag: { id: string } }>(response)
+    return path + '/tags/' + tag.id
+  }
+  const first = await add('First')
+  const second = await add('Second')
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  const button = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+    .find((node) => node.textContent?.trim() === name)
+  const press = async (name: string) => {
+    await waitFor(() => button(name)?.disabled === false, name)
+    await act(async () => { button(name)!.click() })
+  }
+  await press('Tags')
+  await typeInto(q<Field>('[aria-label="Label for First"]')!, 'One')
+  await typeInto(q<Field>('[aria-label="Label for Second"]')!, 'Two')
+  const original = globalThis.fetch
+  let raced = false
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const response = await original(url, init)
+    if (!raced && String(url).endsWith(first) && init?.method === 'PATCH') {
+      raced = true
+      await original(second, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ short: 'ALT' }) })
+    }
+    return response
+  }) as typeof fetch
+  try {
+    await press('Save & close')
+    await press('Refresh tags')
+    await waitForText('Saved tag · Second · ALT')
+    expect(button('Save & close')?.disabled).toBe(true)
+    await press('Keep my edits')
+    expect(q<Field>('[aria-label="Short form for Second"]')?.value).toBe('ALT')
+    await press('Save & close')
+    await waitFor(() => !q('.tag-dialog'), 'accepted tags')
+    expect(await (await api(OWNER, path)).json()).toMatchObject({
+      group: { tags: [{ label: 'One' }, { label: 'Two', short: 'ALT' }] },
+    })
+    await press('Tags')
+    await typeInto(q<Field>('[aria-label="Label for Two"]')!, 'Draft')
+    expect((await api(OWNER, second, 'DELETE')).status).toBe(200)
+    await press('Save & close')
+    await press('Refresh tags')
+    await waitForText('Your draft · Draft')
+    expect(button('Save & close')?.disabled).toBe(true)
+    await press('Discard draft')
+    await press('Save & close')
+    expect(q('.tag-dialog')).toBeNull()
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
 test('a lost POST retries unchanged, then a stale edit requires a comparison without clearing the draft', async () => {
   const created = await api(OWNER, '/api/groups', 'POST', { name: 'Concurrent edits' })
   const { group } = await jsonOf<{ group: { id: string } }>(created)

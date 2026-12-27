@@ -128,14 +128,21 @@ Save was disabled until review. Enter saved both the draft name and K 19,
 verified through a fresh read. A separate DOM test preserved a visibility
 change against a concurrent K edit and checked all three visibility levels.
 
-Final focused checks passed **54 distinct tests**. This count supersedes
+The [tag editor at 320 px](tags-review.png) also showed the saved and draft
+values. In Edge, accepting a draft label kept the other client's updated
+short form, confirmed by reading the saved group. The live-sync test put a
+competing write between two renames. It confirmed the first rename stayed
+saved and the second required review. Deleting a tag remotely surfaced
+the unsaved draft without automatically recreating the deleted tag.
+
+Final focused checks passed **55 distinct tests**. This count supersedes
 the intermediate server count and excludes reruns.
 
 | Local check | Passed |
 | --- | ---: |
 | Group writes and libSQL adapter, including cross-group denial, legacy K and stale settings | 25 |
 | Client delivery, roster controls and rematches | 12 |
-| Live sync and Rivals import | 14 |
+| Live sync, including tags, and Rivals import | 15 |
 | Local D1 import race and Elo notification in the app suite | 2 |
 | Settings conflict and visibility transitions | 1 |
 
@@ -153,9 +160,8 @@ responsive. Phoenix stayed asleep.
 - Measure receipt size and transaction limits with a large synthetic roster
   on the intended host before rollout. Hosted throughput and regional read
   consistency remain unverified.
-- The settings, match and screenshot editors have explicit recovery flows.
-  Other controls, including tag changes, use the guarded transport but do
-  not all offer field-by-field comparison. Multi-step actions such as adding
-  tags and then importing a roster still have one transaction per request.
+- Multi-step actions such as renaming several tags or creating tags before
+  a roster import still have one transaction per request. Cancel discards
+  pending drafts. It cannot undo earlier confirmed requests in a sequence.
 - [Drawn matches](drawn-matches.md) describes the proposed outcome, rating
   rule and compatibility checks. This pass leaves match scoring unchanged.

@@ -1628,9 +1628,9 @@ export function App() {
     )
   }
 
-  const writeTag = async <T,>(path: string, init: RequestInit): Promise<T> => {
+  const writeTag = async <T,>(path: string, init: RequestInit, base?: number): Promise<T> => {
     try {
-      const { value } = await ownWrite(() => visit.writes.send<T>(path, init))
+      const { value } = await ownWrite(() => visit.writes.send<T>(path, init, base))
       return value
     } catch (problem) {
       if (visit.active && (problem instanceof WriteConflict || problem instanceof UncertainWrite))
@@ -1653,7 +1653,7 @@ export function App() {
     await reloadGroup()
   }
 
-  const renameTag = async (id: string, label: string, short: string) => {
+  const renameTag = async (id: string, label: string, short: string, base?: number) => {
     if (!remote) {
       const next = guestTags.map((tag) =>
         tag.id === id ? { ...tag, label, short } : tag,
@@ -1662,7 +1662,7 @@ export function App() {
       writeGuestTags(next)
       return
     }
-    await writeTag(`${groupBase}/tags/${encodeURIComponent(id)}`, json('PATCH', { label, short }))
+    await writeTag(`${groupBase}/tags/${encodeURIComponent(id)}`, json('PATCH', { label, short }), base)
     await reloadGroup()
   }
 
@@ -2695,6 +2695,8 @@ export function App() {
       {dialog === 'tags' && activeGroup && canEdit && (
         <TagsDialog
           tags={activeGroup.tags}
+          revision={revision}
+          onRefresh={reviewWorkspace}
           onClose={() => setDialog(null)}
           onAdd={addTag}
           onRename={renameTag}

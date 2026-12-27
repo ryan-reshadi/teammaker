@@ -439,6 +439,16 @@ export function ShareDialog({
   )
 }
 
+function useGroupDialog() {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current
+    node?.showModal?.()
+    return () => node?.close?.()
+  }, [])
+  return dialog
+}
+
 export function GroupSettingsDialog({
   group,
   canDelete,
@@ -457,12 +467,7 @@ export function GroupSettingsDialog({
   onDeleted: () => Promise<void>
 }) {
   const [source, setSource] = useState(group)
-  const dialog = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const node = dialog.current
-    node?.showModal?.()
-    return () => node?.close?.()
-  }, [])
+  const dialog = useGroupDialog()
   const [conflict, setConflict] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [name, setName] = useState(group.name)
@@ -679,25 +684,32 @@ export function GroupSettingsDialog({
 
 export function TagsDialog({
   tags,
+  revision,
+  onRefresh,
   onClose,
   onAdd,
   onRename,
   onDelete,
 }: {
   tags: GroupTag[]
+  revision?: number
+  onRefresh: () => Promise<boolean>
   onClose: () => void
   onAdd: (label: string, short: string) => Promise<void>
-  onRename: (id: string, label: string, short: string) => Promise<void>
+  onRename: (id: string, label: string, short: string, base?: number) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }) {
   const [label, setLabel] = useState('')
   const [short, setShort] = useState('')
-  const [drafts, setDrafts] = useState<Record<string, { label: string; short: string }>>({})
+  const dialog = useGroupDialog()
+  type Draft = { label: string; short: string; source: GroupTag }
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [needsRead, setNeedsRead] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
   const draftFor = (tag: GroupTag) =>
-    drafts[tag.id] ?? { label: tag.label, short: tag.short }
+    drafts[tag.id] ?? { source: tag, label: tag.label, short: tag.short }
 
   const isDirty = (tag: GroupTag) => {
     const draft = drafts[tag.id]
@@ -707,20 +719,40 @@ export function TagsDialog({
     )
   }
 
-  const update = (tag: GroupTag, patch: Partial<{ label: string; short: string }>) =>
-    setDrafts((previous) => ({
-      ...previous,
-      [tag.id]: { ...draftFor(tag), ...patch },
-    }))
+  const update = (tag: GroupTag, patch: Partial<Draft>) =>
+    setDrafts((previous) => {
+      const next = { ...previous }
+      const draft = { ...draftFor(tag), ...patch }
+      if (draft.label === tag.label && draft.short === tag.short) delete next[tag.id]
+      else next[tag.id] = draft
+      return next
+    })
+
+  const discard = (id: string) => setDrafts((previous) => {
+    const next = { ...previous }
+    delete next[id]
+    return next
+  })
+  const conflicts = Object.values(drafts).flatMap((draft) => {
+    const tag = tags.find((entry) => entry.id === draft.source.id)
+    if (tag && (!isDirty(tag) ||
+        (draft.source.label === tag.label && draft.source.short === tag.short))) return []
+    return [{ tag, draft }]
+  })
 
   const run = async (action: () => Promise<void>) => {
     setError('')
+    setSaving(true)
     try {
       await action()
       return true
     } catch (problemValue) {
       setError(problem(problemValue))
+      if (problemValue instanceof WriteConflict || problemValue instanceof UncertainWrite)
+        setNeedsRead(true)
       return false
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -736,108 +768,143 @@ export function TagsDialog({
       setError('Every tag needs a label.')
       return
     }
-    setSaving(true)
     const saved = await run(async () => {
+      // Each rename advances the revision once. A live update between rows
+      // must not silently rebase the remaining writes onto somebody else's edit.
+      let base = revision
       for (const tag of changed) {
         const draft = draftFor(tag)
-        await onRename(tag.id, draft.label.trim(), draft.short.trim())
+        await onRename(tag.id, draft.label.trim(), draft.short.trim(), base)
+        if (base !== undefined) base++
+        discard(tag.id)
       }
     })
-    setSaving(false)
     if (saved) onClose()
   }
 
   return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Skill tags">
-      <div className="dialog tag-dialog">
-        <h2>Skill tags</h2>
-        <p className="hint">
-          Tags belong to this group. The team builder prefers splits that spread
-          tags every team can have; deleting a tag removes it from its players.
-          Renames are saved together when you close.
-        </p>
-        <ul className="tag-list">
-          {tags.map((tag) => (
-            <li key={tag.id} data-dirty={isDirty(tag)}>
-              <input
-                className="input"
-                maxLength={24}
-                aria-label={`Label for ${tag.label}`}
-                aria-invalid={draftFor(tag).label.trim() ? undefined : true}
-                value={draftFor(tag).label}
-                onChange={(event) => update(tag, { label: event.target.value })}
-              />
-              <input
-                className="input tag-short"
-                maxLength={3}
-                aria-label={`Short form for ${tag.label}`}
-                value={draftFor(tag).short}
-                onChange={(event) => update(tag, { short: event.target.value })}
-              />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Delete ${tag.label}`}
-                title={`Delete ${tag.label}`}
-                onClick={() => void run(() => onDelete(tag.id))}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-          {tags.length === 0 && (
-            <li className="muted">No tags yet — add the ones this group uses.</li>
-          )}
-        </ul>
-        <form
-          className="tag-add"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!label.trim()) return
-            void run(async () => {
-              await onAdd(label.trim(), short.trim())
-              setLabel('')
-              setShort('')
-            })
-          }}
+    <dialog ref={dialog} className="dialog tag-dialog" role="dialog" aria-modal="true"
+      aria-label="Skill tags" onCancel={(event) => {
+        event.preventDefault()
+        if (!saving) onClose()
+      }}>
+      <h2>Skill tags</h2>
+      <p className="hint">
+        Tags belong to this group. The team builder prefers splits that spread
+        tags every team can have; deleting a tag removes it from its players.
+        Save &amp; close applies renames in order. Adding and deleting take effect immediately.
+      </p>
+      <ul className="tag-list">
+        {tags.map((tag) => (
+          <li key={tag.id} data-dirty={isDirty(tag)}>
+            <input
+              className="input"
+              maxLength={24}
+              aria-label={`Label for ${tag.label}`}
+              disabled={saving}
+              aria-invalid={draftFor(tag).label.trim() ? undefined : true}
+              value={draftFor(tag).label}
+              onChange={(event) => update(tag, { label: event.target.value })}
+            />
+            <input
+              className="input tag-short"
+              maxLength={3}
+              aria-label={`Short form for ${tag.label}`}
+              disabled={saving}
+              value={draftFor(tag).short}
+              onChange={(event) => update(tag, { short: event.target.value })}
+            />
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`Delete ${tag.label}`}
+              title={`Delete ${tag.label}`}
+              disabled={saving || needsRead}
+              onClick={() => void run(async () => {
+                await onDelete(tag.id)
+                discard(tag.id)
+              })}
+            >
+              ×
+            </button>
+          </li>
+        ))}
+        {tags.length === 0 && (
+          <li className="muted">No tags yet — add the ones this group uses.</li>
+        )}
+      </ul>
+      <form
+        className="tag-add"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (saving || needsRead || !label.trim()) return
+          void run(async () => {
+            await onAdd(label.trim(), short.trim())
+            setLabel('')
+            setShort('')
+          })
+        }}
+      >
+        <input
+          className="input"
+          maxLength={24}
+          placeholder="New tag — e.g. AWPer"
+          aria-label="New tag label"
+          disabled={saving}
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+        <input
+          className="input tag-short"
+          maxLength={3}
+          placeholder="SN"
+          aria-label="New tag short form"
+          disabled={saving}
+          value={short}
+          onChange={(event) => setShort(event.target.value)}
+        />
+        <button
+          className="tool-button tool-button--solid tag-add-button"
+          disabled={saving || needsRead || !label.trim()}
         >
-          <input
-            className="input"
-            maxLength={24}
-            placeholder="New tag — e.g. AWPer"
-            aria-label="New tag label"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-          <input
-            className="input tag-short"
-            maxLength={3}
-            placeholder="SN"
-            aria-label="New tag short form"
-            value={short}
-            onChange={(event) => setShort(event.target.value)}
-          />
-          <button
-            className="tool-button tool-button--solid tag-add-button"
-            disabled={!label.trim()}
-          >
-            Add tag
-          </button>
-        </form>
-        {error && <p role="alert" className="error">{error}</p>}
-        <div className="dialog-actions tag-dialog-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={saving}
-            aria-busy={saving || undefined}
-            onClick={() => void saveAndClose()}
-          >
-            Save &amp; close
-          </button>
+          Add tag
+        </button>
+      </form>
+      {error && <p role="alert" className="error">{error}</p>}
+      {needsRead ? (
+        <button type="button" className="quiet" disabled={saving}
+          onClick={() => void run(async () => {
+            if (!await onRefresh()) throw new Error('Could not refresh tags. Your edits are still here.')
+            setNeedsRead(false)
+          })}>Refresh tags</button>
+      ) : conflicts.map(({ tag, draft }) => (
+        <div key={draft.source.id} className="warning match-review" role="alert">
+          <p>{tag ? `Saved tag · ${tag.label} · ${tag.short || 'no short form'}`
+            : `“${draft.source.label}” was deleted.`}</p>
+          <p>Your draft · {draft.label} · {draft.short || 'no short form'}</p>
+          {tag && <button type="button" className="quiet" disabled={saving}
+            onClick={() => update(tag, {
+              source: tag,
+              label: draft.label === draft.source.label ? tag.label : draft.label,
+              short: draft.short === draft.source.short ? tag.short : draft.short,
+            })}>Keep my edits</button>}
+          <button type="button" className="quiet" disabled={saving}
+            onClick={() => discard(draft.source.id)}>{tag ? 'Use saved tag' : 'Discard draft'}</button>
         </div>
+      ))}
+      <div className="dialog-actions tag-dialog-actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={saving || needsRead || conflicts.length > 0}
+          aria-busy={saving || undefined}
+          onClick={() => void saveAndClose()}
+        >
+          Save &amp; close
+        </button>
+        <button type="button" className="quiet" disabled={saving} onClick={onClose}>Cancel</button>
       </div>
-    </div>
+    </dialog>
   )
 }
 

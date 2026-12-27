@@ -4419,7 +4419,7 @@ button.generate {
   margin: 0;
 }
 
-.settings-dialog {
+dialog.dialog {
   width: min(560px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   margin: auto;
@@ -4427,7 +4427,7 @@ button.generate {
   overscroll-behavior: contain;
 }
 
-.settings-dialog::backdrop {
+dialog.dialog::backdrop {
   background: rgba(29, 28, 25, 0.42);
 }
 
@@ -4717,8 +4717,9 @@ button.generate {
 
 /* The dialog scrolls, but its bottom padding moves into the sticky footer so
    a long list never pushes the one save past the bottom edge. */
-.tag-dialog {
-  width: min(620px, 100%);
+dialog.tag-dialog {
+  width: min(620px, calc(100% - 32px));
+  grid-template-columns: minmax(0, 1fr);
   max-height: calc(100vh - 40px);
   overflow-y: auto;
   padding-bottom: 0;
@@ -4729,6 +4730,7 @@ button.generate {
    sits still. Rows settle in when the dialog opens and a tag is added. */
 .tag-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -4772,6 +4774,7 @@ button.generate {
 
 .tag-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   padding-top: 14px;
@@ -4780,6 +4783,7 @@ button.generate {
 
 .tag-add .input:first-child {
   flex: 1;
+  min-width: min(110px, 100%);
 }
 
 /* Adding is the list's own action, so it stays a secondary pill and the
