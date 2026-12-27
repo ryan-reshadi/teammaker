@@ -766,6 +766,75 @@ test('editing a stamped match keeps its formula and K after the account K change
   ).toBe(4)
 })
 
+test('editing a placement match keeps its places and refuses a team-count change', async () => {
+  type PlayerRow = { id: string; name: string }
+  const created = await call('/api/players', 'placed', 'POST', {
+    players: [
+      { name: 'Ada', skill: 5 },
+      { name: 'Bo', skill: 5 },
+      { name: 'Cy', skill: 5 },
+    ],
+  })
+  const roster = ((await created.json()) as { players: PlayerRow[] }).players
+  const byName = new Map(roster.map((player) => [player.name, player]))
+  const team = (name: string) => ({
+    players: [{ id: byName.get(name)!.id, name, damage: 100, tracked: true }],
+  })
+  const groupId = await groupFor('placed')
+  // A placement (v3) event that predates the current writer, as an import would carry.
+  const eventId = 'placed-v3-event'
+  const payload = {
+    label: 'Placed duel',
+    winner: 0,
+    formula: 3,
+    places: [2, 1],
+    teams: [team('Ada'), team('Bo')],
+  }
+  await env.DB!
+    .prepare(
+      'INSERT INTO rating_events (id, owner_sub, group_id, position, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .bind(eventId, 'placed', groupId, 0, 'match', JSON.stringify(payload), 1, 1)
+    .run()
+
+  const body = {
+    label: 'Placed duel (edited)',
+    winner: 0,
+    teams: [team('Ada'), team('Bo')],
+  }
+  const edited = await call(`/api/matches/${eventId}`, 'placed', 'PATCH', {
+    input: body,
+  })
+  expect(edited.status).toBe(200)
+  const stored = JSON.parse(
+    (
+      await env.DB!.prepare(
+        'SELECT payload FROM rating_events WHERE id = ? AND owner_sub = ?',
+      )
+        .bind(eventId, 'placed')
+        .first<{ payload: string }>()
+    )!.payload,
+  ) as { formula?: number; places?: number[]; label?: string }
+  expect(stored).toMatchObject({
+    formula: 3,
+    places: [2, 1],
+    label: 'Placed duel (edited)',
+  })
+
+  // The old finishing order cannot describe a field of another size.
+  const three = await call(`/api/matches/${eventId}`, 'placed', 'PATCH', {
+    input: {
+      label: 'Three way',
+      winner: 0,
+      teams: [team('Ada'), team('Bo'), team('Cy')],
+    },
+  })
+  expect(three.status).toBe(400)
+  expect(await three.json()).toMatchObject({
+    error: 'Editing a placement match cannot change the number of teams.',
+  })
+})
+
 test('a match can have more than two teams', async () => {
   type RosterPlayer = { id: string; name: string; elo: number }
   type Logged = {

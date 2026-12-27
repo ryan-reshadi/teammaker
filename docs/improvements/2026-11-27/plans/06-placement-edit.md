@@ -1,6 +1,6 @@
 # Preserve places when editing a placement event
 
-**Status:** proposed · **Severity:** S4 · **Confidence:** confirmed · **Effort:** S
+**Status:** implemented (`src/worker/app.ts`, match edit marker; 2026-12-27) · **Severity:** S4 · **Confidence:** confirmed · **Effort:** S
 
 ## Problem
 

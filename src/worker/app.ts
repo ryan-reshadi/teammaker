@@ -8,9 +8,11 @@ import {
   MAX_EVENTS,
   MAX_MATCH_PLAYERS,
   MAX_MATCH_TEAMS,
+  PLACEMENT_FORMULA,
   PROVISIONAL_MATCHES,
   eventFormula,
   isKFactor,
+  isPlacement,
   priorMatchCounts,
   rateMatch,
   replay,
@@ -3259,13 +3261,30 @@ export function createApp(
       )
       if (!(await trackedIdsExist(db, groupId, tracked, true)))
         return c.json({ error: "Those players are no longer on this group's roster." }, 400)
-      let marker: Pick<MatchInput, 'formula' | 'k'> = {}
+      let marker: Pick<MatchInput, 'formula' | 'k' | 'places'> = {}
       try {
         const existing = JSON.parse(row.payload) as MatchInput
         const version = eventFormula(existing)
         if (version !== 1) {
           marker = { formula: version }
           if (isKFactor(existing.k)) marker.k = existing.k
+          // A placement event rates by its finishing order, so an edit keeps
+          // it. Changing the field size would leave the old places describing
+          // a different match, so that edit is refused instead.
+          if (version === PLACEMENT_FORMULA) {
+            if (
+              !isPlacement(existing.places, existing.teams.length) ||
+              input.teams.length !== existing.teams.length
+            )
+              return c.json(
+                {
+                  error:
+                    'Editing a placement match cannot change the number of teams.',
+                },
+                400,
+              )
+            marker.places = existing.places
+          }
         }
       } catch {
         // A malformed legacy payload is left unmarked, as it was.
