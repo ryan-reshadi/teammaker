@@ -75,7 +75,8 @@ async function conflict(late: Write, first: Write) {
     committed = snapshot()
   }
   const response = await owner(...late)
-  expect(status).toBe(first[0] === 'POST' ? 201 : 200)
+  const creates = first[0] === 'POST' && !first[1].endsWith('/restore')
+  expect(status).toBe(creates ? 201 : 200)
   expect(response.status).toBe(409)
   expect(snapshot()).toEqual(committed!)
 }
@@ -101,6 +102,64 @@ test('changing K in the group dialog pins the old K before the first match', asy
   sql.raw.run("UPDATE groups SET k_factor = 40 WHERE id = 'g'")
   expect((await editor('PATCH', '', { kFactor: 24 }, 0)).status).toBe(200)
   expect(sql.raw.query('SELECT legacy_k FROM group_rating_meta').values()).toEqual([[40]])
+})
+
+test('restore preserves replayed ratings and history without restoring removed links or tags', async () => {
+  sql.raw.run("INSERT INTO group_tags (id, group_id, label, created_at, updated_at) VALUES ('a','g','Scout',0,0)")
+  sql.raw.run(`UPDATE players SET tags='["a","gone"]',username='scout' WHERE id='a'`)
+  const logged = await owner('POST', 'matches', duel)
+  const { match } = await logged.json() as { match: { id: string } }
+  expect((await editor('DELETE', 'players/a')).status).toBe(200)
+  // A correction during the absence changes the archived rating too.
+  expect((await owner('PATCH', 'matches/' + match.id, { input: { ...duel, winner: 1 } })).status).toBe(200)
+  sql.raw.run("INSERT INTO group_player_emails VALUES ('g','a','synthetic@example.test','owner',1)")
+  const list = await editor('GET', 'players/archived')
+  expect(list.headers.get(revision)).toBe('3')
+  const archive = await list.json()
+  expect(archive).toMatchObject({ total: 1, next: null, items: [
+    { id: 'a', username: 'scout', tags: ['Scout'], elo: 484 },
+  ] })
+  expect(JSON.stringify(archive)).not.toContain('example.test')
+  const log = await (await owner('GET', 'matches')).json() as { events: unknown[] }
+  const restore: Write = ['POST', 'players/a/restore', undefined, 3, key]
+  const restored = await editor(...restore)
+  expect(restored.status).toBe(200)
+  expect(await restored.json()).toMatchObject({ player: { id: 'a', elo: 484, tags: ['a'], emails: [] } })
+  expect((await editor(...restore)).headers.get('Idempotency-Replayed')).toBe('true')
+  expect((await owner('POST', 'players/a/restore', undefined, 4)).status).toBe(404)
+  expect(sql.raw.query("SELECT elo, base_elo, created_at FROM players WHERE id='a'").values()).toEqual([[484,500,1]])
+  expect(sql.raw.query('SELECT count(*) FROM group_player_emails').values()).toEqual([[0]])
+  expect(await (await owner('GET', 'matches')).json()).toMatchObject({ events: log.events })
+  expect(await (await owner('GET', 'players/archived')).json()).toEqual({ total: 0, items: [], next: null })
+})
+
+test('archive pages preserve timestamp ties and block viewers, outsiders and cross-group restores', async () => {
+  sql.raw.run(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<40)
+    INSERT INTO players (id, owner_sub, group_id, name, skill, elo, base_elo, created_at, updated_at, deleted_at)
+    SELECT 'x'||i,'owner','g','Past',5,500,500,1,1,90 FROM n`)
+  const first = await (await owner('GET', 'players/archived')).json() as { next: string; items: {id:string}[] }
+  expect(first.items).toHaveLength(40)
+  const second = await (await owner('GET', 'players/archived?before=' + first.next)).json() as typeof first
+  expect(second.next).toBeNull()
+  expect(new Set([...first.items, ...second.items].map(p => p.id)).size).toBe(41)
+  const db = databaseFromExecutor(sql)
+  const viewer = client('viewer', db)
+  sql.raw.run("INSERT INTO group_members (group_id,user_sub,role,created_at,updated_at) VALUES ('g','viewer','viewer',1,1)")
+  expect((await viewer('GET', 'players/archived')).status).toBe(403)
+  expect((await viewer('POST', 'players/x1/restore', undefined, 0)).status).toBe(403)
+  expect((await client('outsider', db)('GET', 'players/archived')).status).toBe(404)
+  expect((await client('owner', db, 'other')('POST', 'players/x1/restore', undefined, 0)).status).toBe(404)
+  expect((await owner('POST', 'players/x1/restore')).status).toBe(400)
+})
+
+test('restoring into the last open slot is revision guarded and never displaces anyone', async () => {
+  sql.raw.run("UPDATE players SET deleted_at=90")
+  sql.raw.run(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<198)
+    INSERT INTO players (id,owner_sub,group_id,name,skill,elo,base_elo,created_at,updated_at)
+    SELECT 'p'||i,'owner','g','Player',5,500,500,1,1 FROM n`)
+  await conflict(['POST', 'players/a/restore', undefined, 0, key], ['POST', 'players/b/restore', undefined, 0])
+  expect((await owner('POST', 'players/a/restore', undefined, 1, key)).status).toBe(400)
+  expect(sql.raw.query("SELECT COUNT(*) FROM players WHERE deleted_at IS NULL").values()).toEqual([[200]])
 })
 
 test('two concurrent matches commit one complete set of ratings and one revision', async () => {

@@ -2851,6 +2851,73 @@ export function createApp(
     })
   })
 
+  // Archive membership is editorial information, even in a listed group.
+  app.get('/api/groups/:groupId/players/archived', async (c) => {
+    if (c.get('role') === 'viewer')
+      return c.json({ error: 'Only editors can browse removed players.' }, 403)
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const before = c.req.query('before')
+    const cursor = before && await db.prepare(
+      'SELECT deleted_at FROM players WHERE group_id = ? AND id = ? AND deleted_at IS NOT NULL',
+    ).bind(groupId, before).first<{ deleted_at: number }>()
+    if (before && !cursor)
+      return c.json({ error: 'The archive changed. Refresh the group.' }, 409)
+    const size = 40
+    const page = await db.prepare(
+      `SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at, deleted_at
+       FROM players WHERE group_id = ? AND deleted_at IS NOT NULL
+       ${cursor ? 'AND (deleted_at < ? OR (deleted_at = ? AND id < ?))' : ''}
+       ORDER BY deleted_at DESC, id DESC LIMIT ?`,
+    ).bind(groupId, ...(cursor ? [cursor.deleted_at, cursor.deleted_at, before] : []), size + 1)
+      .all<PlayerRow & { deleted_at: number }>()
+    const total = await db.prepare(
+      'SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NOT NULL',
+    ).bind(groupId).first<{ total: number }>()
+    const tags = await loadTags(db, groupId)
+    const allowed = tags.map(tag => tag.id)
+    const items = page.results.slice(0, size).map(row => {
+      const player = mapPlayer(row, allowed)
+      return {
+        id: player.id, name: player.name, username: player.username, elo: player.elo,
+        archivedAt: row.deleted_at,
+        tags: tags.filter(tag => player.tags.includes(tag.id)).map(tag => tag.label),
+      }
+    })
+    return c.json({ items, total: total?.total ?? 0,
+      next: page.results.length > size ? items[size - 1]!.id : null })
+  })
+
+  app.post('/api/groups/:groupId/players/:playerId/restore', groupWrite, async (c) => {
+    if (!c.req.header('X-Group-Revision'))
+      return c.json({ error: 'Refresh the group before restoring a player.' }, 400)
+    const db = c.get('db')
+    const groupId = c.get('groupId')
+    const id = c.req.param('playerId')
+    const archived = await db.prepare(
+      `SELECT id, name, username, skill, elo, tags, sitting_out, created_at, updated_at
+       FROM players WHERE id = ? AND group_id = ? AND deleted_at IS NOT NULL`,
+    ).bind(id, groupId).first<PlayerRow>()
+    if (!archived) return c.json({ error: 'Player is no longer in this archive.' }, 404)
+    const active = await db.prepare(
+      'SELECT COUNT(*) AS total FROM players WHERE group_id = ? AND deleted_at IS NULL',
+    ).bind(groupId).first<{ total: number }>()
+    if ((active?.total ?? 0) >= ROSTER_LIMIT)
+      return c.json({ error: 'A roster holds up to 200 players.' }, 400)
+    const allowed = (await loadTags(db, groupId)).map(tag => tag.id)
+    const player = mapPlayer({ ...archived, updated_at: c.get('writeAt') }, allowed)
+    // Reuse the existing identity, base rating and replayed Elo. A legacy
+    // orphaned email must never reconnect a previously removed account.
+    c.get('changes').push(
+      db.prepare('DELETE FROM group_player_emails WHERE group_id = ? AND player_id = ?')
+        .bind(groupId, id),
+      db.prepare(`UPDATE players SET deleted_at = NULL, updated_at = ?, tags = ?
+                  WHERE group_id = ? AND id = ? AND deleted_at IS NOT NULL`)
+        .bind(player.updatedAt, JSON.stringify(player.tags), groupId, id),
+    )
+    return c.json({ player })
+  })
+
   app.post('/api/groups/:groupId/players', groupWrite, async (c) => {
     const db = c.get('db')
     const groupId = c.get('groupId')

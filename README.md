@@ -117,6 +117,10 @@ Rounds and Matches. Generation controls stay with the builder.
   than jumping (and holds still under reduced motion). The list has its own
   scroll rail on desktop and a capped scroll area on narrow screens, so the
   builder stays in view.
+- **[Player archive](docs/improvements/2026-12-27/player-archive.md)** in the
+  shared roster lets editors restore a removed player with the original
+  history and current Elo. Account links stay disconnected. Check any
+  matches with active names or usernames before restoring.
 - **Sort and filter the sidebar roster** — the find field matches every word of
   a query against names, usernames, connected emails and tag labels, while the
   tag chips and an **Unavailable** chip narrow the list in one tap. **Sort**
@@ -723,6 +727,8 @@ accounts, the same menu lists them so one can be chosen again.
 | GET | `/api/groups/:id/players/:pid/profile` | derived profile; any member, archived players included |
 | GET | `/api/groups/:id/players/:pid/history` | one player's slice of the kept log, oldest first |
 | DELETE | `/api/groups/:id/players/:pid` | archives the player; their history stays |
+| GET | `/api/groups/:id/players/archived` | editors only, 40 per page, optional `before` cursor |
+| POST | `/api/groups/:id/players/:pid/restore` | restore an archived player, requires `X-Group-Revision` |
 | GET | `/api/groups/:id/matches` | the newest page of the ordered rating log; `before` walks older by position, `limit` defaults to 100; `total` and the bench cover the whole kept log |
 | POST | `/api/groups/:id/matches` | `{ label?, teams, winner }`, 2–8 teams |
 | PATCH | `/api/groups/:id/matches/:mid` | `{ input }` and/or `{ position }` |

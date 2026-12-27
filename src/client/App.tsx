@@ -11,7 +11,8 @@ import {
   connectRealtime,
   type RealtimeStatus,
 } from './realtime'
-import { GroupWrites, UncertainWrite, WriteConflict } from './groupWrites'
+import { groupRevision, GroupWrites, UncertainWrite, WriteConflict } from './groupWrites'
+import { PlayerArchive, type ArchivedPlayer } from './components/PlayerArchive'
 import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
@@ -238,7 +239,7 @@ export function App() {
   const [ready, setReady] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [dialog, setDialog] = useState<
-    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect' | 'join' | 'session'
+    null | 'new' | 'share' | 'settings' | 'tags' | 'requests' | 'connect' | 'join' | 'session' | 'archive'
   >(null)
   const [joinToken, setJoinToken] = useState<string | null>(initialJoinToken)
   const [requests, setRequests] = useState<GroupPlayerRequest[]>([])
@@ -1179,6 +1180,31 @@ export function App() {
     },
     [store, canEdit, refreshAfterWrite, ownWrite, visit, remote, recoverRoster],
   )
+
+  const loadArchive = useCallback(async (before?: string) => {
+    const suffix = before ? '?before=' + encodeURIComponent(before) : ''
+    const response = await fetch(groupBase + '/players/archived' + suffix, { cache: 'no-store' })
+    if (response.status === 409 ||
+        (response.ok && groupRevision(response) !== visit.writes.revision))
+      throw new WriteConflict('The group changed. Refresh the archive and roster.')
+    if (!response.ok || !visit.active) throw new Error('Could not load the player archive.')
+    return await response.json() as { items: ArchivedPlayer[]; next: string | null; total: number }
+  }, [groupBase, visit])
+
+  const restorePlayer = async (id: string, base: number) => {
+    const path = groupBase + '/players/' + encodeURIComponent(id) + '/restore'
+    // A later removal of the same player starts a new restore attempt,
+    // distinct from any lost reply still in this tab's retry history.
+    const { value, replayed } = await ownWrite(() =>
+      visit.writes.send<{ player: Player }>(path, json('POST', { revision: base }), base))
+    if (!visit.active || replayed) return
+    setPlayers(previous => [...previous.filter(p => p.id !== id), value.player]
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)))
+    if (!(await reviewWorkspace()) && visit.active) {
+      setLogBehind(true)
+      setError('Player restored. Refresh the group to update the roster and bench counts.')
+    }
+  }
 
   const saveMatch = useCallback(
     async (input: MatchInput, id?: string, base?: number) => {
@@ -2509,6 +2535,7 @@ export function App() {
                     }
                     onExpandAll={() => setAllCollapsed([])}
                     onOpenFullRoster={() => setFullRoster(true)}
+                    onOpenArchive={remote && canEdit ? () => setDialog('archive') : undefined}
                     assignable={builderMode === 'custom'}
                     assignedTeam={
                       builderMode === 'custom'
@@ -2672,6 +2699,11 @@ export function App() {
         />
       )}
 
+      {dialog === 'archive' && remote && activeGroup && canEdit && (
+        <PlayerArchive key={activeGroup.id} players={players} revision={revision}
+          onLoad={loadArchive} onRestore={restorePlayer} onRefresh={reviewWorkspace}
+          onClose={() => setDialog(null)} />
+      )}
       {dialog === 'new' && (
         <NewGroupDialog
           onClose={() => setDialog(null)}

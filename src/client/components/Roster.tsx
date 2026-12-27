@@ -56,6 +56,7 @@ type Props = {
   onCollapseAll: () => void
   onExpandAll: () => void
   onOpenFullRoster: () => void
+  onOpenArchive?: () => void
   /** True while the builder is in custom mode and players can be placed. */
   assignable?: boolean
   assignedTeam?: (id: string) => number | null
@@ -108,6 +109,7 @@ export function Roster({
   onCollapseAll,
   onExpandAll,
   onOpenFullRoster,
+  onOpenArchive,
   assignable = false,
   assignedTeam,
   teamCount = 0,
@@ -539,6 +541,11 @@ export function Roster({
             >
               <ChevronsIcon />
               <span>{allFolded ? 'Uncollapse all' : 'Collapse all'}</span>
+            </button>
+          )}
+          {canEdit && onOpenArchive && (
+            <button type="button" className="quiet" aria-haspopup="dialog" onClick={onOpenArchive}>
+              Player archive
             </button>
           )}
           {!canEdit && <span className="chip">View only</span>}
