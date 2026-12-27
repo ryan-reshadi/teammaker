@@ -240,6 +240,8 @@ export type Session = {
   user: { sub: string; name?: string; email?: string } | null
   mode: 'local' | 'google' | 'freebuff' | 'setup'
   database: boolean
+  /** Older servers omit this flag. Only an explicit false rules out a room. */
+  realtime?: boolean
   /** Accounts signed in on this device, current first; empty when unsupported. */
   accounts?: SessionAccount[]
   /**

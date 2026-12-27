@@ -111,6 +111,12 @@ async function groupFor(user: string): Promise<string> {
 
 const liveEnv = () => ({ ...env, REALTIME: realtime as never })
 
+test('the session advertises presence only when there is a room binding', async () => {
+  expect(await (await call('/api/session', 'member')).json()).toMatchObject({ realtime: false })
+  const live = await call('/api/session', 'member', 'GET', undefined, liveEnv())
+  expect(await live.json()).toMatchObject({ realtime: true })
+})
+
 test('a member receives a ticket whose capabilities the server chose', async () => {
   const owner = 'live-owner'
   const groupId = await groupFor(owner)

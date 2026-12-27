@@ -236,7 +236,7 @@ Rounds and Matches. Generation controls stay with the builder.
   data, telling you access was removed instead of leaving a stale roster on
   screen. Realtime is a Sites feature: the deployed site binds it, and without
   the binding (the Vercel build, ordinary `bun run dev`) the chip reads
-  **Offline, polling** and every other behaviour is unchanged. Guests and
+  **Polling for updates** and every other behaviour is unchanged. Guests and
   visitors get no ticket, because who is looking is membership data.
   To exercise the room locally, run both Workers under Wrangler — helper first,
   then the app with `wrangler.realtime.jsonc` (that file's header has the two
@@ -907,7 +907,8 @@ fallback.
   existed cannot be recovered and is reported as missing.
 - At most 200 players, 16 tags, 25 owned groups and 100 members per group.
 - Live updates use the group room and its **Live** presence chip where realtime
-  is bound. The revision poll stays as the guarantee: every 15 s while the room
+  is bound. A server without a room advertises that in the session so
+  the client goes straight to polling. The revision poll runs every 15 s while the room
   is healthy, every 2.5 s otherwise, and at once when the tab regains focus (see
   Live updates above). Simultaneous edits are last-write-wins.
 - Invite links are multi-use until revoked and can be copied again from the

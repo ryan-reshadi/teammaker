@@ -115,3 +115,11 @@ winner in a collapsed match stay visible on a narrow screen.
 Edge measured a 103 px header at 320, 375 and 768 px, down 124 px at
 375. The desktop header went from 149 to 98 px at 1440. No page overflow
 was measured in the generated-results view at any of the four widths.
+All 14 targeted presentation and component tests passed.
+
+## Polling without a presence room
+
+The local browser trace showed repeated 503 ticket requests because this
+host has no room binding. The session now reports availability. An explicit
+false goes directly to revision polling. A missing flag keeps compatibility
+with earlier servers, and connected rooms still retry transient failures.

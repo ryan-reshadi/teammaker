@@ -1257,6 +1257,7 @@ export function createApp(
       user,
       mode: authMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
+      realtime: Boolean(c.env.REALTIME),
       guest,
       accounts,
     })

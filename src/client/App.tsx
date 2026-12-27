@@ -980,6 +980,11 @@ export function App() {
       setRealtime('off')
       return
     }
+    if (session?.realtime === false) {
+      setPresence([])
+      setRealtime('disconnected')
+      return
+    }
     const connection = connectRealtime({
       groupId: activeId,
       onStatus: setRealtime,
@@ -988,7 +993,7 @@ export function App() {
       onRevision: (rev) => void applyRevisionRef.current(rev),
     })
     return () => connection.close()
-  }, [remote, activeId, group?.id, group?.visitor, guestAccess])
+  }, [remote, activeId, group?.id, group?.visitor, guestAccess, session?.realtime])
 
   // A guest who signs in can bring the roster from this device.
   useEffect(() => {
@@ -2068,7 +2073,9 @@ export function App() {
             </span>
           )}
           {realtime === 'disconnected' && (
-            <span className="chip warn">Live paused — polling</span>
+            <span className="chip">
+              {session?.realtime === false ? 'Polling for updates' : 'Live paused — polling'}
+            </span>
           )}
           {live && (
             <span className={live.warn ? 'chip warn' : 'chip good'}>
