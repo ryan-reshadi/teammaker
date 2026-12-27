@@ -273,6 +273,68 @@ afterAll(async () => {
 
 // ── Journey ───────────────────────────────────────────────────────────────
 
+test('a confirmed match survives a failed refresh, and moves use whole-log ranks', async () => {
+  const response = await api(OWNER, '/api/groups', 'POST', { name: 'Match recovery' })
+  const { group } = await jsonOf<{ group: { id: string } }>(response)
+  const path = `/api/groups/${group.id}`
+  const seeded = await api(OWNER, path + '/players', 'POST', {
+    players: [{ name: 'Alpha', skill: 5 }, { name: 'Beta', skill: 5 }],
+  })
+  const { players } = await jsonOf<{ players: { id: string }[] }>(seeded)
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  await waitForText('Alpha')
+  for (const [i, player] of players.entries()) {
+    await typeInto(q<Field>(`select[aria-label="Add a player to team ${i + 1}"]`)!, player.id)
+  }
+  const form = q<DomNode>('.match-form')!
+  await typeInto(q<Field>('[aria-label="Damage for Alpha"]')!, '150')
+  await typeInto(q<Field>('[aria-label="Damage for Beta"]')!, '100')
+  await submit(form)
+  expect(bodyText()).toContain('Choose the winning team')
+  await act(async () => { document.querySelector<HTMLInputElement>('[aria-label="Team 2 won"]')!.click() })
+  const real = globalThis.fetch
+  let posts = 0
+  let failRefresh = true
+  let position: number | undefined
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/matches')) {
+      if (init?.method === 'POST') posts++
+      else if (failRefresh) {
+        failRefresh = false
+        return Response.json({ error: 'Refresh unavailable' }, { status: 503 })
+      } else {
+        // A short page with an older, unloaded prefix. The logged match
+        // remains the newest entry regardless of its stored position.
+        const log = await (await real(input, init)).json() as { events: unknown[] }
+        return Response.json({ ...log, total: 150 })
+      }
+    }
+    if (String(input).includes('/matches/') && init?.method === 'PATCH') {
+      position = JSON.parse(String(init.body)).position
+    }
+    return real(input, init)
+  }) as typeof fetch
+  const button = (label: string) => Array.from(document.querySelectorAll('button'))
+    .find((entry) => entry.textContent === label)!
+  try {
+    await submit(form)
+    await waitForText('Changes saved.')
+    expect(document.querySelectorAll('.damage-input')).toHaveLength(0)
+    await act(async () => { button('Refresh match log').click() })
+    await waitForText('150 logged')
+    expect(posts).toBe(1)
+    expect(bodyText()).toContain('Team 2 won')
+    expect(button('Later').disabled).toBe(true)
+    expect(button('Earlier').disabled).toBe(false)
+    await act(async () => { button('Earlier').click() })
+    await waitFor(() => position !== undefined && !button('Earlier').disabled, 'move')
+    expect(position).toBe(148)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
 test('a failed group read and a late add cannot mix two rosters', async () => {
   const create = async (name: string) => {
     const response = await api(OWNER, '/api/groups', 'POST', { name })

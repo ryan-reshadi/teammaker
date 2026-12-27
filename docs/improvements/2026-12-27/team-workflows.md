@@ -69,3 +69,14 @@ or match log in view. The app clears group data on switch and ties reads,
 write completions and revision counters to a single visit. A failed load
 offers a retry. The integration test holds a completed add for North,
 fails South's roster request, releases the old response and retries South.
+All 12 live sync, visibility and My Groups browser tests passed.
+
+## Match entry and history
+
+The first team used to win by default. New manual matches and rematches
+now require an explicit choice. Edits keep their recorded winner. A confirmed
+write clears the form even if the next log read fails. The warning retries
+only the read and blocks stale history edits. Deletion asks for confirmation.
+Reordering now uses the rank in the whole log, including unloaded events
+and manual adjustments. Previously moving the newest event earlier on a
+100-row page out of 150 requested index 98 instead of 148.

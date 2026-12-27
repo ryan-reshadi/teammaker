@@ -69,7 +69,7 @@ test('a rematch keeps the line-ups, blanks damage and resets the winner', () => 
   expect('draft' in result).toBe(true)
   if (!('draft' in result)) return
   expect(result.draft.label).toBe('Tuesday scrim (rematch)')
-  expect(result.draft.winner).toBe(0)
+  expect(result.draft.winner).toBeNull()
   expect(result.draft.teams).toHaveLength(2)
   const [ada, random] = result.draft.teams[0]!
   expect(ada).toMatchObject({ id: 'a', name: 'Ada', tracked: true, damage: '' })

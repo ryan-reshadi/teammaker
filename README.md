@@ -178,7 +178,9 @@ incomplete sign-in configuration.
   pick the winning team. Every match is kept in an editable, reorderable log;
   editing or deleting one replays the ratings that follow it. The group K applies
   to every new match. **Rematch** refills the form with the same line-ups and
-  blank damage, and the elo badge opens a per-player sparkline and before/after
+  blank damage and no winner selected. Choose a winner explicitly for each
+  new match. If the save succeeds but the log fails to reload, **Refresh match
+  log** retries the read alone. The elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
 - **Profiles** — every roster player has a profile: record and win rate, current

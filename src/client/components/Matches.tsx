@@ -25,6 +25,7 @@ type Props = {
   events: RatingEventView[]
   /** Every event in the kept log, not only the loaded page. */
   total?: number
+  logBehind?: boolean
   onLoadOlder?: () => Promise<void>
   kFactor: number
   squashed: SquashInfo | null
@@ -66,6 +67,7 @@ export function Matches({
   players,
   events,
   total,
+  logBehind = false,
   onLoadOlder,
   kFactor,
   squashed,
@@ -80,10 +82,12 @@ export function Matches({
 }: Props) {
   const [label, setLabel] = useState('')
   const [teams, setTeams] = useState<DraftTeam[]>(emptyTeams)
-  const [winner, setWinner] = useState(0)
+  const [winner, setWinner] = useState<number | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [mode, setMode] = useState<'manual' | 'import'>('manual')
   const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [logError, setLogError] = useState('')
   const [error, setError] = useState('')
   const [kDraft, setKDraft] = useState(String(kFactor))
   const formRef = useRef<HTMLFormElement>(null)
@@ -100,7 +104,7 @@ export function Matches({
   const reset = () => {
     setLabel('')
     setTeams(emptyTeams())
-    setWinner(0)
+    setWinner(null)
     setEditing(null)
     setError('')
   }
@@ -214,20 +218,25 @@ export function Matches({
         : previous.filter((_entry, index) => index !== team),
     )
     setWinner((previous) => {
-      if (previous === team) return 0
+      if (previous === null || previous === team) return null
       return previous > team ? previous - 1 : previous
     })
   }
 
   const save = async (submit: React.FormEvent) => {
     submit.preventDefault()
-    if (!remote || saving) return
+    if (!remote || !canEdit || saving || busy) return
     if (teams.some((team) => team.length === 0 || team.length > MAX_MATCH_PLAYERS)) {
       setError(`Each team needs 1 to ${MAX_MATCH_PLAYERS} players.`)
       return
     }
     if (trackedCount === 0) {
       setError('Add at least one player from your roster.')
+      return
+    }
+    if (winner === null) {
+      setError('Choose the winning team before logging this match.')
+      formRef.current?.querySelector<HTMLInputElement>('input[name="winner"]')?.focus()
       return
     }
     const damages = teams.map((team) =>
@@ -275,12 +284,17 @@ export function Matches({
   }
 
   const run = async (action: () => Promise<void>) => {
+    if (saving || busy) return
+    setBusy(true)
+    setLogError('')
     try {
       await action()
     } catch (problem) {
-      setError(
-        problem instanceof Error ? problem.message : 'That change could not be saved.',
+      setLogError(
+        problem instanceof Error ? problem.message : 'The log could not be updated.',
       )
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -303,7 +317,10 @@ export function Matches({
   const ordered = [...events].sort(
     (a, b) => a.position - b.position || a.createdAt - b.createdAt,
   )
-  const shown = [...ordered].reverse()
+  const shown = ordered.reverse()
+  // The API takes a zero-based index into the full kept log, including
+  // adjustments. Stored positions can have gaps after deletes and squashes.
+  const logLength = Math.max(total ?? 0, events.length)
 
   return (
     <section className="panel matches" aria-labelledby="matches-title">
@@ -415,6 +432,7 @@ export function Matches({
                     <input
                       type="radio"
                       name="winner"
+                      aria-label={`Team ${teamIndex + 1} won`}
                       checked={winner === teamIndex}
                       onChange={() => setWinner(teamIndex)}
                     />
@@ -497,7 +515,7 @@ export function Matches({
           )}
 
           <div className="match-actions">
-            <button className="primary" disabled={saving || players.length === 0}>
+            <button className="primary" disabled={saving || busy || players.length === 0}>
               {saving ? 'Saving…' : editing ? 'Save changes' : 'Log match'}
             </button>
             {editing && (
@@ -516,10 +534,18 @@ export function Matches({
         </>
       )}
 
+      {logBehind && (
+        <div className="warning" role="alert">
+          <p>Changes saved. The match log could not refresh. You can reload it without submitting again.</p>
+          <button type="button" className="quiet" disabled={busy || saving}
+            onClick={() => void run(onRefresh)}>Refresh match log</button>
+        </div>
+      )}
+      {logError && <p role="alert" className="error">{logError}</p>}
       {events.length > 0 && (
         <ul className="match-log">
-          {shown.map((event) => {
-            const index = ordered.findIndex((entry) => entry.id === event.id)
+          {shown.map((event, offset) => {
+            const index = logLength - 1 - offset
             if (event.kind === 'adjust') {
               return (
                 <li className="match-row adjustment" key={event.id}>
@@ -616,11 +642,12 @@ export function Matches({
                       </div>
                     ))}
                     <div className="match-row-actions">
-                      {canEdit && (
+                      {canEdit && !logBehind && (
                         <>
                       <button
                         type="button"
                         className="quiet"
+                        disabled={saving || busy}
                         onClick={() => startEdit(event)}
                       >
                         Edit
@@ -628,7 +655,7 @@ export function Matches({
                       <button
                         type="button"
                         className="quiet"
-                        disabled={!rematchable}
+                        disabled={!rematchable || saving || busy}
                         title={
                           rematchable
                             ? 'Set up the same line-ups for a new match'
@@ -641,7 +668,7 @@ export function Matches({
                       <button
                         type="button"
                         className="quiet"
-                        disabled={index <= 0}
+                        disabled={index <= 0 || saving || busy}
                         onClick={() => void run(() => onMove(event.id, index - 1))}
                       >
                         Earlier
@@ -649,7 +676,7 @@ export function Matches({
                       <button
                         type="button"
                         className="quiet"
-                        disabled={index >= ordered.length - 1}
+                        disabled={index >= logLength - 1 || saving || busy}
                         onClick={() => void run(() => onMove(event.id, index + 1))}
                       >
                         Later
@@ -657,7 +684,11 @@ export function Matches({
                       <button
                         type="button"
                         className="quiet"
-                        onClick={() => void run(() => onDelete(event.id))}
+                        disabled={saving || busy}
+                        onClick={() => {
+                          if (window.confirm('Delete this match and recalculate all later ratings?'))
+                            void run(() => onDelete(event.id))
+                        }}
                       >
                         Delete
                       </button>
@@ -676,6 +707,7 @@ export function Matches({
         <button
           type="button"
           className="quiet load-older"
+          disabled={saving || busy || logBehind}
           onClick={() => void run(onLoadOlder)}
         >
           Load older matches

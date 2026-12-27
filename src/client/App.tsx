@@ -16,6 +16,7 @@ import { suggestSitOuts } from '../shared/balance'
 import { sitOutCounts } from '../shared/bench'
 import {
   DEFAULT_K_FACTOR,
+  MAX_EVENTS,
   ratingFromPatch,
   type MatchInput,
   type MatchesResponse,
@@ -192,6 +193,7 @@ export function App() {
   const [dragNotice, setDragNotice] = useState('')
   const [events, setEvents] = useState<RatingEventView[]>([])
   const [eventTotal, setEventTotal] = useState(0)
+  const [logBehind, setLogBehind] = useState(false)
   const [benchCounts, setBenchCounts] = useState<{
     counts: Record<string, number>
     matchCount: number
@@ -293,6 +295,7 @@ export function App() {
     setPlayers([])
     setEvents([])
     setEventTotal(0)
+    setLogBehind(false)
     setBenchCounts(null)
     setSquashed(null)
     setKFactor(DEFAULT_K_FACTOR)
@@ -495,6 +498,7 @@ export function App() {
   const applyMatches = useCallback((loaded: MatchesResponse) => {
     if (!visit.active) return
     visit.logVersion++
+    setLogBehind(false)
     setEvents(loaded.events)
     setKFactor(loaded.kFactor)
     setSquashed(loaded.squashed)
@@ -975,8 +979,22 @@ export function App() {
 
   const refreshMatches = useCallback(async () => {
     if (!store) return
-    applyMatches(await store.matches())
-  }, [store, applyMatches])
+    const version = ++visit.logVersion
+    const loaded = await store.matches()
+    if (version === visit.logVersion) applyMatches(loaded)
+  }, [store, applyMatches, visit])
+
+  // The mutation has already succeeded. A failed follow-up GET must never
+  // invite another submission of the same result, including screenshot saves.
+  const refreshAfterWrite = useCallback(async () => {
+    if (!visit.active) return
+    setError('')
+    try {
+      await refreshMatches()
+    } catch {
+      if (visit.active) setLogBehind(true)
+    }
+  }, [visit, refreshMatches])
 
   /** Stable identity: the roster refetches when this changes. */
   const playerHistoryFor = useCallback(
@@ -1038,7 +1056,16 @@ export function App() {
         )
         // A rated edit logs one adjustment and touches nothing else, so the log
         // gains that row instead of downloading itself again.
-        if (adjustment) setEvents((previous) => [...previous, adjustment])
+        if (adjustment) {
+          if (eventTotal >= MAX_EVENTS || logBehind) {
+            // A squash may have shortened the log before this append.
+            await refreshAfterWrite()
+          } else {
+            visit.logVersion++
+            setEvents((previous) => [...previous, adjustment])
+            setEventTotal((previous) => previous + 1)
+          }
+        }
         setError('')
       } catch (problemValue) {
         if (!visit.active) return
@@ -1047,7 +1074,7 @@ export function App() {
         if (visit.active) setPlayers(restored)
       }
     },
-    [store, canEdit, ownWrite, visit],
+    [store, canEdit, ownWrite, visit, eventTotal, logBehind, refreshAfterWrite],
   )
 
   const removePlayer = useCallback(
@@ -1057,8 +1084,7 @@ export function App() {
       try {
         await ownWrite(() => store.removePlayer(id))
         if (!visit.active) return
-        setError('')
-        await refreshMatches()
+        await refreshAfterWrite()
       } catch (problemValue) {
         if (!visit.active) return
         setError(message(problemValue))
@@ -1066,7 +1092,7 @@ export function App() {
         if (visit.active) setPlayers(restored)
       }
     },
-    [store, canEdit, refreshMatches, ownWrite, visit],
+    [store, canEdit, refreshAfterWrite, ownWrite, visit],
   )
 
   const saveMatch = useCallback(
@@ -1077,10 +1103,9 @@ export function App() {
       )
       if (!visit.active) return
       setPlayers(next)
-      await refreshMatches()
-      setError('')
+      await refreshAfterWrite()
     },
-    [store, canEdit, refreshMatches, ownWrite],
+    [store, canEdit, refreshAfterWrite, ownWrite, visit],
   )
 
   const removeMatch = useCallback(
@@ -1089,10 +1114,9 @@ export function App() {
       const next = await ownWrite(() => store.removeMatch(id))
       if (!visit.active) return
       setPlayers(next)
-      await refreshMatches()
-      setError('')
+      await refreshAfterWrite()
     },
-    [store, canEdit, refreshMatches, ownWrite],
+    [store, canEdit, refreshAfterWrite, ownWrite, visit],
   )
 
   const moveMatch = useCallback(
@@ -1101,10 +1125,9 @@ export function App() {
       const next = await ownWrite(() => store.moveMatch(id, position))
       if (!visit.active) return
       setPlayers(next)
-      await refreshMatches()
-      setError('')
+      await refreshAfterWrite()
     },
-    [store, canEdit, refreshMatches, ownWrite],
+    [store, canEdit, refreshAfterWrite, ownWrite, visit],
   )
 
   const changeKFactor = useCallback(
@@ -2328,6 +2351,7 @@ export function App() {
                 kFactor={kFactor}
                 squashed={squashed}
                 total={eventTotal}
+                logBehind={logBehind}
                 onLoadOlder={loadOlderEvents}
                 remote={server}
                 canEdit={canEdit}

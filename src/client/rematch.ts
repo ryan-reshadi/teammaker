@@ -14,7 +14,7 @@ export type RematchTeam = RematchPlayer[]
 export type RematchDraft = {
   label: string
   teams: RematchTeam[]
-  winner: number
+  winner: null
 }
 
 /**
@@ -61,7 +61,7 @@ export function rematchDraft(
     draft: {
       label: event.label ? `${event.label} (rematch)`.slice(0, 60) : 'Rematch',
       teams,
-      winner: 0,
+      winner: null,
     },
   }
 }
