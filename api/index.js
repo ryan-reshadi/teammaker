@@ -2313,6 +2313,7 @@ var groupWrite = async (c, next) => {
     return conflict(base);
   const changes = [];
   c.set("changes", changes);
+  c.set("writeAt", Date.now());
   await next();
   const recover = async () => {
     const role = await roleFor(db, groupId, actor);
@@ -2342,7 +2343,7 @@ var groupWrite = async (c, next) => {
         (group_id, actor, request_id, fingerprint, revision, status, response, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(groupId, actor, key, fingerprint, base + 1, c.res.status, body, at));
   }
-  batch.push(bumpRev(db, groupId, at));
+  batch.push(bumpRev(db, groupId, c.get("writeAt")));
   try {
     await db.batch(batch);
   } catch (error) {
@@ -3527,7 +3528,7 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
     const detail = await loadGroupDetail(c.get("db"), c.get("groupId"), c.get("user").sub, appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin, visitor ? "viewer" : undefined, visitor);
     return detail ? c.json({ group: detail }) : c.json({ error: "Group not found." }, 404);
   });
-  app.patch("/api/groups/:groupId", async (c) => {
+  app.patch("/api/groups/:groupId", groupWrite, async (c) => {
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body))
       return c.json({ error: "Nothing to update." }, 400);
@@ -3543,24 +3544,28 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
       return c.json({ error: "Only the group owner can change who can see it." }, 403);
     const sets = [];
     const values = [];
+    const updates = {};
     if ("name" in patch) {
       const name = readGroupName(patch.name);
       if (!name)
         return c.json({ error: "Group names are 1 to 40 characters." }, 400);
       sets.push("name = ?");
       values.push(name);
+      updates.name = name;
     }
     if ("kFactor" in patch) {
       if (!isKFactor(patch.kFactor))
         return c.json({ error: "K must be a whole number from 8 to 64." }, 400);
       sets.push("k_factor = ?");
       values.push(patch.kFactor);
+      updates.kFactor = patch.kFactor;
     }
     if ("visibility" in patch) {
       if (!isGroupVisibility(patch.visibility))
         return c.json({ error: "Choose public, open to view or private." }, 400);
       sets.push("visibility = ?");
       values.push(patch.visibility);
+      updates.visibility = patch.visibility;
     }
     for (const key of ["allowCreateRequests", "allowRepresentRequests"]) {
       if (!(key in patch))
@@ -3569,14 +3574,23 @@ function createApp(authenticate = currentUser, google = defaultGoogleDeps) {
         return c.json({ error: "That setting is on or off." }, 400);
       sets.push(key === "allowCreateRequests" ? "allow_create_requests = ?" : "allow_represent_requests = ?");
       values.push(patch[key] ? 1 : 0);
+      updates[key] = patch[key];
     }
     const db = c.get("db");
     const groupId = c.get("groupId");
-    sets.push("updated_at = ?", "rev = rev + 1");
-    values.push(Date.now(), groupId);
-    await db.prepare(`UPDATE groups SET ${sets.join(", ")} WHERE id = ?`).bind(...values).run();
     const detail = await loadGroupDetail(db, groupId, c.get("user").sub);
-    return detail ? c.json({ group: detail }) : c.json({ error: "Group not found." }, 404);
+    if (!detail)
+      return c.json({ error: "Group not found." }, 404);
+    const changes = c.get("changes");
+    if (updates.kFactor !== undefined && updates.kFactor !== detail.kFactor)
+      changes.push(pinLegacyK(db, groupId, detail.kFactor));
+    changes.push(db.prepare(`UPDATE groups SET ${sets.join(", ")} WHERE id = ?`).bind(...values, groupId));
+    return c.json({ group: {
+      ...detail,
+      ...updates,
+      rev: detail.rev + 1,
+      updatedAt: c.get("writeAt")
+    } });
   });
   app.delete("/api/groups/:groupId", async (c) => {
     const now = Date.now();

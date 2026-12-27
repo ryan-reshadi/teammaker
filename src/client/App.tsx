@@ -869,7 +869,15 @@ export function App() {
             setLogBehind(true)
             setError('Save confirmed. Refresh the group to see the latest changes.')
           }
-        } else acceptRevision(visit.writes.confirmed)
+        } else {
+          const confirmed = visit.writes.confirmed
+          acceptRevision(confirmed)
+          // This tab made the intervening change. Avoid marking stale group
+          // metadata current if there was also a gap from another editor.
+          if (confirmed !== undefined)
+            setGroup((previous) => previous?.rev === confirmed - 1
+              ? { ...previous, rev: confirmed } : previous)
+        }
       }
       return { value, replayed }
     },
@@ -1605,9 +1613,12 @@ export function App() {
     [activeId, groupBase, loadRequests],
   )
 
-  const saveGroupSettings = (updated: GroupDetail) => {
-    if (!visit.active) return
+  const saveGroupSettings = async (init: RequestInit, base?: number) => {
+    const { value: { group: updated }, replayed } = await ownWrite(() =>
+      visit.writes.send<{ group: GroupDetail }>(groupBase, init, base))
+    if (!visit.active || replayed) return
     setGroup(updated)
+    setKFactor(updated.kFactor)
     setGroups((previous) =>
       previous.map((entry) =>
         entry.id === updated.id
@@ -2675,7 +2686,9 @@ export function App() {
           group={group}
           canDelete={role === 'owner'}
           onClose={() => setDialog(null)}
-          onSaved={saveGroupSettings}
+          revision={revision}
+          onSave={saveGroupSettings}
+          onRefresh={reviewWorkspace}
           onDeleted={deleteGroupAction}
         />
       )}

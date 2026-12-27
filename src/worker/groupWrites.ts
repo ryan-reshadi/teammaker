@@ -74,6 +74,7 @@ export const groupWrite: MiddlewareHandler<AppContext> = async (c, next) => {
 
   const changes: Statement[] = []
   c.set('changes', changes)
+  c.set('writeAt', Date.now())
   await next()
   const recover = async () => {
     const role = await roleFor(db, groupId, actor)
@@ -108,7 +109,7 @@ export const groupWrite: MiddlewareHandler<AppContext> = async (c, next) => {
         .bind(groupId, actor, key, fingerprint, base + 1, c.res.status, body, at),
     )
   }
-  batch.push(bumpRev(db, groupId, at))
+  batch.push(bumpRev(db, groupId, c.get('writeAt')))
   try {
     await db.batch(batch)
   } catch (error) {

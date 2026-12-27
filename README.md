@@ -92,7 +92,9 @@ Rounds and Matches. Generation controls stay with the builder.
 - **Shared edits** — a stale match edit keeps your work open. Refresh the
   group, compare the saved winner and damage, then choose whether to keep
   your draft. If a reply goes missing, check the log. **Retry unchanged**
-  uses the original request ID. See [shared writes and recovery](docs/improvements/2026-12-27/shared-writes.md)
+  uses the original request ID. In group settings, **Keep my changes**
+  carries over just the fields you edited. Review the others before saving.
+  See [shared writes and recovery](docs/improvements/2026-12-27/shared-writes.md)
   for the supported routes, retention window and rollback procedure.
 - **Roster** — add a player with a name and a rating. The ten-tick control shows
   the elo band and seeds a new player at rating × 100; the badge beside it shows

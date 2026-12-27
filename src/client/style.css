@@ -2771,6 +2771,7 @@ button.generate {
   gap: 12px;
 }
 
+.settings-fields,
 .match-fields {
   display: grid;
   gap: 12px;
@@ -4416,6 +4417,28 @@ button.generate {
 .dialog h2,
 .dialog h3 {
   margin: 0;
+}
+
+.settings-dialog {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  color: inherit;
+  overscroll-behavior: contain;
+}
+
+.settings-dialog::backdrop {
+  background: rgba(29, 28, 25, 0.42);
+}
+
+.settings-dialog form {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.settings-dialog .field {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .dialog h3 {

@@ -15,7 +15,8 @@ unsure whether resubmitting would add another match.
 ## Transaction and HTTP contract
 
 For roster adds (including batches), player edits, archive, direct Elo,
-match add/edit/reorder/delete, tags and K settings, the request guard captures
+match add/edit/reorder/delete, tags, group settings and the K shortcut,
+the request guard captures
 the group revision before reading the data. The handler prepares SQL and the
 response using the proposed state. One database batch checks the revision,
 active group and current owner/editor rights again, writes all changes, stores
@@ -33,8 +34,10 @@ A failed attempt cannot leave a partial change or consume the request ID.
 Both request headers are optional. Older clients still get atomic batches
 and protection against concurrent in-flight changes. They cannot signal
 that a draft predates the request or identify a duplicate delivery. Only
-the listed endpoints participate. Sharing, accounts, group administration
-and membership workflows keep their previous contracts.
+the listed endpoints participate. Sharing, accounts, group creation and
+deletion, player connections and membership workflows keep their previous
+contracts. An older client can still overwrite a change that completed
+before its own request began.
 
 Receipts are scoped to the authenticated account and group. The server
 checks access before returning a receipt. Each group keeps at most its last
@@ -102,8 +105,55 @@ workspaces keep their existing storage behavior.
   later player. A competing edit preserved the draft for explicit review.
 - A separate headless Edge run used a temporary profile, local server and
   synthetic SQLite data. An intercepted success was retried with identical
-  headers and body. One match remained after reload. The second tab changed
+  request ID, revision and body. One match remained after reload. A second HTTP client changed
   its result. Save stayed disabled through review until the draft was
   accepted. The comparison fit at 320 and 375 CSS pixels without horizontal
   page overflow. No browser errors were observed. The screenshots above
   are from that run. This does not test physical phones or screen readers.
+
+## Settings and final checks
+
+The group settings dialog used a second route for K. Both `PATCH` on the
+group and `PUT` on its settings now pin the old rating factor and share
+the same transaction guard. Only owners can change visibility or request
+switches. The dialog sends changed fields only. It keeps a copy of the
+settings at open, shows the saved version on conflict and requires a
+separate Save after **Keep my changes**. Cancel discards the draft.
+
+[Settings comparison at 320 px](settings-review.png)
+
+In Edge, Enter opened the modal and Escape returned focus to Settings.
+While a name was being edited, another client changed K from 32 to 19.
+Save was disabled until review. Enter saved both the draft name and K 19,
+verified through a fresh read. A separate DOM test preserved a visibility
+change against a concurrent K edit and checked all three visibility levels.
+
+Final focused checks passed **54 distinct tests**. This count supersedes
+the intermediate server count and excludes reruns.
+
+| Local check | Passed |
+| --- | ---: |
+| Group writes and libSQL adapter, including cross-group denial, legacy K and stale settings | 25 |
+| Client delivery, roster controls and rematches | 12 |
+| Live sync and Rivals import | 14 |
+| Local D1 import race and Elo notification in the app suite | 2 |
+| Settings conflict and visibility transitions | 1 |
+
+The client, Worker and browser-test TypeScript projects passed. The checked-in
+API bundle was regenerated with `bun run build:api`. The Edge harness used
+a temporary profile and the local development server. Vite reported its
+existing future native-config warning about the extensionless OCR alias.
+No hosted services, real accounts, paid calls or live databases were used.
+The full suite and heavy production builds were deferred to keep Zillo
+responsive. Phoenix stayed asleep.
+
+## Remaining verification
+
+- Run the full suite and production builds in a dedicated window before release.
+- Measure receipt size and transaction limits with a large synthetic roster
+  on the intended host before rollout. Hosted throughput and regional read
+  consistency remain unverified.
+- The settings, match and screenshot editors have explicit recovery flows.
+  Other controls, including tag changes, use the guarded transport but do
+  not all offer field-by-field comparison. Multi-step actions such as adding
+  tags and then importing a roster still have one transaction per request.

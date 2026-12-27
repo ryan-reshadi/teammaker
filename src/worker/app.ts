@@ -33,6 +33,7 @@ import { matchSitOutCounts } from '../shared/bench'
 import { playerHistory } from '../shared/history'
 import { normalizeTags, ROLE_IDS } from '../shared/roles'
 import type {
+  GroupDetail,
   GroupPlayerRequest,
   GroupRole,
   Player,
@@ -1735,7 +1736,7 @@ export function createApp(
     return detail ? c.json({ group: detail }) : c.json({ error: 'Group not found.' }, 404)
   })
 
-  app.patch('/api/groups/:groupId', async (c) => {
+  app.patch('/api/groups/:groupId', groupWrite, async (c) => {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return c.json({ error: 'Nothing to update.' }, 400)
@@ -1764,17 +1765,20 @@ export function createApp(
       )
     const sets: string[] = []
     const values: unknown[] = []
+    const updates: Partial<GroupDetail> = {}
     if ('name' in patch) {
       const name = readGroupName(patch.name)
       if (!name) return c.json({ error: 'Group names are 1 to 40 characters.' }, 400)
       sets.push('name = ?')
       values.push(name)
+      updates.name = name
     }
     if ('kFactor' in patch) {
       if (!isKFactor(patch.kFactor))
         return c.json({ error: 'K must be a whole number from 8 to 64.' }, 400)
       sets.push('k_factor = ?')
       values.push(patch.kFactor)
+      updates.kFactor = patch.kFactor
     }
     if ('visibility' in patch) {
       if (!isGroupVisibility(patch.visibility))
@@ -1784,6 +1788,7 @@ export function createApp(
         )
       sets.push('visibility = ?')
       values.push(patch.visibility)
+      updates.visibility = patch.visibility
     }
     for (const key of ['allowCreateRequests', 'allowRepresentRequests'] as const) {
       if (!(key in patch)) continue
@@ -1795,17 +1800,20 @@ export function createApp(
           : 'allow_represent_requests = ?',
       )
       values.push(patch[key] ? 1 : 0)
+      updates[key] = patch[key]
     }
     const db = c.get('db')
     const groupId = c.get('groupId')
-    sets.push('updated_at = ?', 'rev = rev + 1')
-    values.push(Date.now(), groupId)
-    await db
-      .prepare(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`)
-      .bind(...values)
-      .run()
     const detail = await loadGroupDetail(db, groupId, c.get('user').sub)
-    return detail ? c.json({ group: detail }) : c.json({ error: 'Group not found.' }, 404)
+    if (!detail) return c.json({ error: 'Group not found.' }, 404)
+    const changes = c.get('changes')
+    if (updates.kFactor !== undefined && updates.kFactor !== detail.kFactor)
+      changes.push(pinLegacyK(db, groupId, detail.kFactor))
+    changes.push(db.prepare(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values, groupId))
+    return c.json({ group: {
+      ...detail, ...updates, rev: detail.rev + 1, updatedAt: c.get('writeAt'),
+    } })
   })
 
   app.delete('/api/groups/:groupId', async (c) => {

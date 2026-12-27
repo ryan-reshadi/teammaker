@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   GroupDetail,
   GroupInvite,
@@ -9,6 +9,7 @@ import type {
   Session,
 } from '../../shared/types'
 import { signInHref } from '../../shared/auth'
+import { UncertainWrite, WriteConflict } from '../groupWrites'
 import { PlayerClaimForm, type ClaimPayload } from './Requests'
 import { RolePicker } from './RolePicker'
 import { Select } from './Select'
@@ -442,15 +443,28 @@ export function GroupSettingsDialog({
   group,
   canDelete,
   onClose,
-  onSaved,
+  revision,
+  onSave,
+  onRefresh,
   onDeleted,
 }: {
   group: GroupDetail
   canDelete: boolean
   onClose: () => void
-  onSaved: (group: GroupDetail) => void
+  revision?: number
+  onSave: (init: RequestInit, base?: number) => Promise<void>
+  onRefresh: () => Promise<boolean>
   onDeleted: () => Promise<void>
 }) {
+  const [source, setSource] = useState(group)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current
+    node?.showModal?.()
+    return () => node?.close?.()
+  }, [])
+  const [conflict, setConflict] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
   const [name, setName] = useState(group.name)
   const [kDraft, setKDraft] = useState(String(group.kFactor))
   const [visibility, setVisibility] = useState<GroupVisibility>(group.visibility)
@@ -462,9 +476,37 @@ export function GroupSettingsDialog({
   const [busy, setBusy] = useState(false)
   const owner = group.role === 'owner'
   const base = `/api/groups/${encodeURIComponent(group.id)}`
+  const stale = !uncertain && revision !== undefined && source.rev !== revision
+  const needsRead = conflict || (!uncertain && revision !== undefined && group.rev !== revision)
+  const blocked = busy || needsRead || stale
+
+  const refresh = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      if (await onRefresh()) setConflict(false)
+      else setError('Could not refresh settings. Your changes are still here.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Rebase only the fields the user actually changed. Unedited controls
+  // follow the saved version, including hidden request switches.
+  const keepChanges = () => {
+    if (name.trim() === source.name) setName(group.name)
+    if (Number(kDraft) === source.kFactor) setKDraft(String(group.kFactor))
+    if (visibility === source.visibility) setVisibility(group.visibility)
+    if (allowCreate === source.allowCreateRequests) setAllowCreate(group.allowCreateRequests)
+    if (allowRepresent === source.allowRepresentRequests) setAllowRepresent(group.allowRepresentRequests)
+    setSource(group)
+    setError('')
+    dialog.current?.querySelector('input')?.focus()
+  }
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (blocked) return
     const kFactor = Number(kDraft)
     if (!Number.isInteger(kFactor) || kFactor < 8 || kFactor > 64) {
       setError('K is a whole number from 8 to 64.')
@@ -473,24 +515,21 @@ export function GroupSettingsDialog({
     setBusy(true)
     setError('')
     try {
-      const body = await api<{ group: GroupDetail }>(
-        base,
-        json('PATCH', {
-          name: name.trim(),
-          kFactor,
-          ...(owner
-            ? {
-                visibility,
-                allowCreateRequests: allowCreate,
-                allowRepresentRequests: allowRepresent,
-              }
-            : {}),
-        }),
-      )
-      onSaved(body.group)
+      const patch: Partial<GroupDetail> = {}
+      if (name.trim() !== source.name) patch.name = name.trim()
+      if (kFactor !== source.kFactor) patch.kFactor = kFactor
+      if (owner && visibility !== source.visibility) patch.visibility = visibility
+      if (owner && allowCreate !== source.allowCreateRequests)
+        patch.allowCreateRequests = allowCreate
+      if (owner && allowRepresent !== source.allowRepresentRequests)
+        patch.allowRepresentRequests = allowRepresent
+      if (Object.keys(patch).length)
+        await onSave(json('PATCH', patch), revision === undefined ? undefined : source.rev)
       onClose()
     } catch (problemValue) {
-      setError(problem(problemValue))
+      setUncertain(problemValue instanceof UncertainWrite)
+      if (problemValue instanceof WriteConflict) setConflict(true)
+      else setError(problem(problemValue))
     } finally {
       setBusy(false)
     }
@@ -512,94 +551,121 @@ export function GroupSettingsDialog({
   }
 
   return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Group settings">
-      <form className="dialog" onSubmit={save}>
+    <dialog ref={dialog} className="dialog settings-dialog" role="dialog"
+      aria-modal="true" aria-label="Group settings"
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onClose()
+      }}>
+      <form onSubmit={save}>
         <h2>Group settings</h2>
-        <label className="field">
-          <span>Name</span>
-          <input
-            className="input"
-            maxLength={40}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>K for new matches</span>
-          <input
-            className="input"
-            type="number"
-            min={8}
-            max={64}
-            step={1}
-            value={kDraft}
-            onChange={(event) => setKDraft(event.target.value)}
-          />
-          <span className="hint">
-            Applies to future matches in this group only. Past ratings stay as rated.
-          </span>
-        </label>
-        <section className="visibility-settings">
-          <h3>Who can see this group</h3>
-          {owner ? (
-            <fieldset className="visibility-choices">
-              <legend className="sr-only">Who can see this group</legend>
-              {VISIBILITY_CHOICES.map((choice) => (
-                <label key={choice.id} className="visibility-choice">
+        <fieldset className="settings-fields" aria-label="Group details" disabled={busy || uncertain}>
+          <label className="field">
+            <span>Name</span>
+            <input
+              className="input"
+              maxLength={40}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>K for new matches</span>
+            <input
+              className="input"
+              type="number"
+              min={8}
+              max={64}
+              step={1}
+              value={kDraft}
+              onChange={(event) => setKDraft(event.target.value)}
+            />
+            <span className="hint">
+              Applies to future matches in this group only. Past ratings stay as rated.
+            </span>
+          </label>
+          <section className="visibility-settings">
+            <h3>Who can see this group</h3>
+            {owner ? (
+              <fieldset className="visibility-choices">
+                <legend className="sr-only">Who can see this group</legend>
+                {VISIBILITY_CHOICES.map((choice) => (
+                  <label key={choice.id} className="visibility-choice">
+                    <input
+                      type="radio"
+                      name="group-visibility"
+                      checked={visibility === choice.id}
+                      onChange={() => setVisibility(choice.id)}
+                    />
+                    <span>
+                      <strong>{choice.label}</strong>
+                      <span className="hint">{choice.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <p className="hint">{visibilityLabel(group.visibility)}</p>
+            )}
+            {owner && visibility === 'transparent' && (
+              <div className="visibility-toggles">
+                <p className="hint">
+                  People who can see this group may ask for a player. With both
+                  off, only someone with an invite link can ask.
+                </p>
+                <label className="visibility-toggle">
                   <input
-                    type="radio"
-                    name="group-visibility"
-                    checked={visibility === choice.id}
-                    onChange={() => setVisibility(choice.id)}
+                    type="checkbox"
+                    checked={allowCreate}
+                    onChange={(event) => setAllowCreate(event.target.checked)}
                   />
-                  <span>
-                    <strong>{choice.label}</strong>
-                    <span className="hint">{choice.hint}</span>
-                  </span>
+                  Let people ask to add a new player
                 </label>
-              ))}
-            </fieldset>
-          ) : (
-            <p className="hint">{visibilityLabel(group.visibility)}</p>
-          )}
-          {owner && visibility === 'transparent' && (
-            <div className="visibility-toggles">
-              <p className="hint">
-                People who can see this group may ask for a player. With both
-                off, only someone with an invite link can ask.
-              </p>
-              <label className="visibility-toggle">
-                <input
-                  type="checkbox"
-                  checked={allowCreate}
-                  onChange={(event) => setAllowCreate(event.target.checked)}
-                />
-                Let people ask to add a new player
-              </label>
-              <label className="visibility-toggle">
-                <input
-                  type="checkbox"
-                  checked={allowRepresent}
-                  onChange={(event) => setAllowRepresent(event.target.checked)}
-                />
-                Let people ask to represent an existing player
-              </label>
-            </div>
-          )}
-        </section>
+                <label className="visibility-toggle">
+                  <input
+                    type="checkbox"
+                    checked={allowRepresent}
+                    onChange={(event) => setAllowRepresent(event.target.checked)}
+                  />
+                  Let people ask to represent an existing player
+                </label>
+              </div>
+            )}
+          </section>
+        </fieldset>
+        {needsRead ? (
+          <div className="warning match-review" role="alert">
+            <p>The group changed. Refresh to compare your draft with the saved settings.</p>
+            <button type="button" className="quiet" disabled={busy} onClick={() => void refresh()}>
+              Refresh group
+            </button>
+          </div>
+        ) : stale ? (
+          <div className="warning match-review" role="alert">
+            <p><strong>Saved settings</strong> · {group.name} · K {group.kFactor} · {visibilityLabel(group.visibility)}</p>
+            {owner && group.visibility === 'transparent' && (
+              <p>New player requests {group.allowCreateRequests ? 'on' : 'off'} ·
+                Representation requests {group.allowRepresentRequests ? 'on' : 'off'}</p>
+            )}
+            <p>Keep the fields you edited and use the saved values for the rest. Review them before saving.</p>
+            <button type="button" className="quiet" disabled={busy} onClick={keepChanges}>
+              Keep my changes
+            </button>
+          </div>
+        ) : null}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="dialog-actions">
-          <button className="primary" disabled={busy || !name.trim()}>
-            Save
+          <button className="primary" disabled={blocked || !name.trim()}>
+            {uncertain ? 'Retry unchanged' : 'Save'}
           </button>
-          <button type="button" className="quiet" onClick={onClose}>
+          <button type="button" className="quiet" disabled={busy} onClick={onClose}>
             Cancel
           </button>
           {canDelete && (
             <button
               type="button"
               className="quiet danger push-right"
-              disabled={busy}
+              disabled={blocked || uncertain}
               onClick={() => void remove()}
             >
               Delete group
@@ -607,7 +673,7 @@ export function GroupSettingsDialog({
           )}
         </div>
       </form>
-    </div>
+    </dialog>
   )
 }
 

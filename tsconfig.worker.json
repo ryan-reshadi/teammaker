@@ -6,6 +6,7 @@
   },
   "include": ["src/worker", "src/shared", "src/server", "server", "scripts", "tests"],
   "exclude": [
+    "tests/client-group-writes.test.ts",
     "tests/customTeams-browser.test.tsx",
     "tests/roster-controls-browser.test.tsx",
     "tests/optimize-browser.test.tsx",

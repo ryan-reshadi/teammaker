@@ -442,8 +442,21 @@ test('the owner changes a group between public, open to view and private in sett
   // Public → private: the group leaves the gallery and the level sticks.
   await openSettings()
   await chooseVisibility(2)
+  // Another tab sets K while this one only changes visibility.
+  const endpoint = `/api/groups/${groupId}`
+  expect((await api(OWNER, endpoint, 'PATCH', { kFactor: 19 })).status).toBe(200)
+  await click(settingsButton('Save'))
+  await waitForText('Refresh to compare your draft')
+  expect(settingsButton('Save').disabled).toBe(true)
+  await click(settingsButton('Refresh group'))
+  await waitForText('Saved settings')
+  expect(bodyText()).toContain('K 19')
+  expect(settingsButton('Save').disabled).toBe(true)
+  await click(settingsButton('Keep my changes'))
+  expect(q<Field>('.settings-fields input[type="number"]')?.value).toBe('19')
   await saveSettings()
   expect(await stored()).toBe('private')
+  expect(await (await api(OWNER, endpoint)).json()).toMatchObject({ group: { kFactor: 19 } })
   const gallery = await jsonOf<{ groups: { id: string }[] }>(
     await api(OWNER, '/api/gallery'),
   )

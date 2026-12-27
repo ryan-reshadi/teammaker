@@ -13,6 +13,7 @@ export type AppContext = {
     db: Database
     /** Only the guarded write routes stage mutations here. */
     changes: Statement[]
+    writeAt: number
     role: GroupRole
     groupId: string
     /** A link holder with no account: reads only, never a member. */

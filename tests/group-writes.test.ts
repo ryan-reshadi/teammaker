@@ -21,7 +21,7 @@ type Write = [method: string, path: string, body?: unknown, rev?: number, token?
 function client(sub: string, db: Database, group = 'g') {
   const app = createApp(async () => ({ sub }))
   return async (method: string, path: string, body?: unknown, rev?: number, token?: string) =>
-    app.request(`${origin}/api/groups/${group}/${path}`, {
+    app.request(`${origin}/api/groups/${group}${path ? '/' + path : ''}`, {
       method,
       headers: {
         Origin: origin,
@@ -80,6 +80,29 @@ async function conflict(late: Write, first: Write) {
   expect(snapshot()).toEqual(committed!)
 }
 
+test('group settings compete with the K shortcut and retain the original rating factor', async () => {
+  const patch = { name: '  Third  ', kFactor: 16, visibility: 'transparent', allowCreateRequests: false }
+  expect((await editor('PATCH', '', patch, 0, key)).status).toBe(403)
+  await conflict(['PATCH', '', patch, 0, key], ['PUT', 'settings', { kFactor: 24 }, 0])
+  const reply = await owner('PATCH', '', patch, 1, key)
+  expect(reply.status).toBe(200)
+  const body = await reply.json()
+  expect(body).toMatchObject({ group: { ...patch, name: 'Third', rev: 2 } })
+  expect(await (await owner('GET', '')).json()).toEqual(body)
+  expect((await editor('PATCH', '', { name: 'Last' }, 2)).status).toBe(200)
+  const retry = await owner('PATCH', '', patch, 1, key)
+  expect(retry.headers.get('Idempotency-Replayed')).toBe('true')
+  expect(await retry.json()).toEqual(body)
+  expect(await (await owner('GET', '')).json()).toMatchObject({ group: { name: 'Last', rev: 3 } })
+  expect(sql.raw.query('SELECT legacy_k FROM group_rating_meta').values()).toEqual([[32]])
+})
+
+test('changing K in the group dialog pins the old K before the first match', async () => {
+  sql.raw.run("UPDATE groups SET k_factor = 40 WHERE id = 'g'")
+  expect((await editor('PATCH', '', { kFactor: 24 }, 0)).status).toBe(200)
+  expect(sql.raw.query('SELECT legacy_k FROM group_rating_meta').values()).toEqual([[40]])
+})
+
 test('two concurrent matches commit one complete set of ratings and one revision', async () => {
   await conflict(['POST', 'matches', { ...duel, winner: 1 }, 0, key], ['POST', 'matches', duel, 0])
   const log = await owner('GET', 'matches')
@@ -123,6 +146,19 @@ test('import tokens are independent across actors and groups', async () => {
   }
   expect(sql.raw.query('SELECT group_id, COUNT(*) FROM players GROUP BY group_id ORDER BY group_id').values())
     .toEqual([['g', 6], ['other', 2]])
+})
+
+test('an editor cannot reuse either group’s key to read or change another private group', async () => {
+  const request: Write = ['POST', 'players', imports, 0, key]
+  expect((await editor(...request)).status).toBe(201)
+  const db = databaseFromExecutor(sql)
+  expect((await client('owner', db, 'other')(...request)).status).toBe(201)
+  const before = snapshot()
+  const denied = await client('editor', db, 'other')(...request)
+  expect([403, 404]).toContain(denied.status)
+  expect(denied.headers.has('Idempotency-Replayed')).toBe(false)
+  expect(await denied.text()).not.toContain('Kai')
+  expect(snapshot()).toEqual(before)
 })
 
 test('competing imports, edits and archives reject stale plans even for legacy clients', async () => {
