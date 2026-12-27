@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { createStore } from '../src/client/store'
 import {
   importLegacyRounds,
+  readAddFormFolded,
+  readGuestTags,
   readLocalRounds,
   readSitOuts,
   removeLocalRound,
@@ -108,6 +110,34 @@ describe('the device-only store', () => {
       expect(() => saveLocalRound('local', snapshot)).toThrow()
       expect(memory.get('teammaker.rounds.v2')).toBe(raw)
     }
+  })
+
+  test('broken preferences or legacy players cannot crash guest startup', () => {
+    memory.set('teammaker.sitouts.v1', 'null')
+    memory.set('teammaker.addFormFolded.v1', 'null')
+    expect(readSitOuts('local')).toEqual([])
+    expect(readAddFormFolded('local')).toBe(false)
+    for (const raw of ['{', 'null', '{}', '[null]', '[{"tags":{}}]']) {
+      memory.set('teammaker.players.v1', raw)
+      expect(readGuestTags()).toEqual([])
+      expect(memory.has('teammaker.guestTags.v1')).toBe(false)
+      expect(memory.get('teammaker.players.v1')).toBe(raw)
+    }
+    memory.set('teammaker.guestTags.v1', '[null]')
+    expect(readGuestTags()).toEqual([])
+    expect(memory.get('teammaker.guestTags.v1')).toBe('[null]')
+  })
+
+  test('bad legacy JSON and nonnumeric team totals cannot displace saved rounds', () => {
+    memory.set('teammaker.rounds.v1', '{')
+    expect(() => saveLocalRound('local', snapshot)).toThrow()
+    expect(memory.has('teammaker.rounds.v2')).toBe(false)
+    const bad = { ...snapshot, config: { ...snapshot.config, teams: [{ players: [], sum: {} }] } }
+    const raw = JSON.stringify({ local: [bad] })
+    memory.set('teammaker.rounds.v2', raw)
+    expect(() => readLocalRounds('local')).toThrow()
+    expect(memory.get('teammaker.rounds.v2')).toBe(raw)
+    expect(saveLocalRound('another', snapshot)).toEqual([snapshot])
   })
 
   test('a full history retains the newest 60 and undo never displaces a round', () => {

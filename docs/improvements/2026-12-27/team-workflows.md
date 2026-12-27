@@ -176,3 +176,12 @@ A retry sends just the remaining player. The group ended with 51 unique
 names at 523, and the source roster stayed byte-for-byte unchanged.
 The retry cursor lasts for the current group visit. All 61 targeted tests
 passed. Rebuilt and reviewed the tracked API bundle.
+
+## Startup and damaged data
+
+A stored null instead of an attendance map threw on startup. A broken legacy
+round list was treated as empty, which let a new save hide it. Both regression
+tests failed first. Preferences now fall back safely, damaged player data
+cannot seed a bogus tag migration, and invalid legacy lists or nonnumeric
+round totals block writes to the affected group's history. Other groups
+stay usable. All 24 device, bench and roster tests passed, plus typecheck.
