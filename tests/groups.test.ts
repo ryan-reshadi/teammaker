@@ -708,6 +708,58 @@ test('approving a link claim attaches the email and changes no rating', async ()
   })
 })
 
+test('a handled player request cannot be deleted, so the connection survives', async () => {
+  const group = await createGroup('handled-owner')
+  const created = await call(base(group, '/players'), 'handled-owner', 'POST', {
+    name: 'Ada',
+    skill: 5,
+  })
+  const ada = (
+    (await created.json()) as { players: { id: string }[] }
+  ).players[0]!
+  const link = await invite(group, 'handled-owner', 'viewer')
+  await call(
+    `/api/invites/${link.token}/accept`,
+    'handled-member',
+    'POST',
+    { claim: { kind: 'link', playerId: ada.id } },
+    env.APP_ORIGIN,
+    'handled@example.test',
+  )
+  const request = (
+    (await (
+      await call(base(group, '/player-requests'), 'handled-owner')
+    ).json()) as { requests: { id: string }[] }
+  ).requests[0]!
+  expect(
+    (
+      await call(
+        base(group, `/player-requests/${request.id}/approve`),
+        'handled-owner',
+        'POST',
+      )
+    ).status,
+  ).toBe(200)
+
+  // A late cancel or dismiss must not erase the approved connection.
+  for (const user of ['handled-member', 'handled-owner']) {
+    const refused = await call(
+      base(group, `/player-requests/${request.id}`),
+      user,
+      'DELETE',
+    )
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({
+      error: 'That request was already handled.',
+    })
+  }
+  const seen = (await (
+    await call(base(group, '/player-requests'), 'handled-member')
+  ).json()) as { connected: boolean; playerIds: string[] }
+  expect(seen.connected).toBe(true)
+  expect(seen.playerIds).toEqual([ada.id])
+})
+
 test('emails are editor-managed, several per player, and viewers can only ask', async () => {
   const group = await createGroup('email-owner')
   const created = await call(base(group, '/players'), 'email-owner', 'POST', {

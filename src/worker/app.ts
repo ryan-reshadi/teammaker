@@ -2726,16 +2726,23 @@ export function createApp(
     const id = c.req.param('requestId')
     const row = await db
       .prepare(
-        'SELECT requester_sub FROM group_player_requests WHERE id = ? AND group_id = ?',
+        'SELECT requester_sub, status FROM group_player_requests WHERE id = ? AND group_id = ?',
       )
       .bind(id, groupId)
-      .first<{ requester_sub: string }>()
+      .first<{ requester_sub: string; status: string }>()
     if (!row) return c.json({ error: 'Request not found.' }, 404)
     if (c.get('role') === 'viewer' && row.requester_sub !== c.get('user').sub)
       return c.json({ error: 'Only an editor can review player requests.' }, 403)
+    // Only a pending request can be withdrawn or dismissed. Deleting an
+    // approved row would drop the member's connection while its email link
+    // stays, and a later claim would see the email already linked.
+    if (row.status !== 'pending')
+      return c.json({ error: 'That request was already handled.' }, 409)
     await db.batch([
       db
-        .prepare('DELETE FROM group_player_requests WHERE id = ? AND group_id = ?')
+        .prepare(
+          "DELETE FROM group_player_requests WHERE id = ? AND group_id = ? AND status = 'pending'",
+        )
         .bind(id, groupId),
       bumpRev(db, groupId),
     ])
