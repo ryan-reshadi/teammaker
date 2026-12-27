@@ -20,6 +20,7 @@ import {
 } from '../rematch'
 import { RivalsImport } from './RivalsImport'
 import { MatchIntelligence } from './MatchIntelligence'
+import { MatchWorkbench } from './MatchWorkbench'
 import { Select } from './Select'
 
 export type MatchEntry = { start: (teams: DraftTeam[]) => string | void }
@@ -105,6 +106,7 @@ export function Matches({
   const [busy, setBusy] = useState(false)
   const [logError, setLogError] = useState('')
   const [insights, setInsights] = useState(false)
+  const [workbench, setWorkbench] = useState(false)
   const [error, setError] = useState('')
   const [kDraft, setKDraft] = useState(String(kFactor))
   const formRef = useRef<HTMLFormElement>(null)
@@ -420,10 +422,19 @@ export function Matches({
         <div className="match-tools" role="group" aria-label="Match tools">
           <button type="button" className="tool-button" aria-haspopup="dialog"
             onClick={() => setInsights(true)}>Match intelligence</button>
+          {canEdit && <button type="button" className="tool-button" aria-haspopup="dialog"
+            disabled={saving || busy || logNeedsReview || logBehind || !!uncertain || conflict}
+            onClick={() => setWorkbench(true)}>Import matches</button>}
         </div>
       )}
       {remote && insights && <MatchIntelligence events={events} players={players} total={logLength}
         onLoadMore={onLoadOlder} onClose={() => setInsights(false)} />}
+      {remote && canEdit && workbench && <MatchWorkbench
+        players={players} events={events} total={logLength} revision={revision} logBehind={logBehind}
+        onCommit={(input, base) => onSave(input, undefined, base)}
+        onLoadOlder={onLoadOlder}
+        onRefresh={onReviewChanges ?? (async () => { await onRefresh(); return true })}
+        onClose={() => setWorkbench(false)} />}
 
       {!remote ? (
         <p className="empty-state">

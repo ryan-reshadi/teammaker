@@ -273,6 +273,56 @@ afterAll(async () => {
 
 // ── Journey ───────────────────────────────────────────────────────────────
 
+test('planning stays local and a reviewed batch feeds the real match intelligence panel', async () => {
+  const created = await api(OWNER, '/api/groups', 'POST', { name: 'Session night' })
+  const { group } = await jsonOf<{ group: { id: string } }>(created)
+  const path = `/api/groups/${group.id}`
+  const players = ['Red', 'Blue', 'Gold', 'Green'].map(name => ({ name, skill: 5 }))
+  expect((await api(OWNER, path + '/players', 'POST', { players })).status).toBe(201)
+  win.localStorage.setItem(ACTIVE_GROUP_KEY, group.id)
+  await mount(OWNER)
+  const press = async (name: string, scope = 'body') => {
+    const find = () => Array.from(document.querySelectorAll<HTMLButtonElement>(scope + ' button'))
+      .find((node) => node.textContent?.trim() === name && !node.disabled)
+    await waitFor(() => !!find(), name)
+    await act(async () => { find()!.click() })
+  }
+  await press('Plan session')
+  await press('Preview session')
+  expect(document.querySelectorAll('.session-game')).toHaveLength(3)
+  await press('Save 3 rounds')
+  expect(document.querySelectorAll('.round-row')).toHaveLength(3)
+  await press('Import matches')
+  const csv = 'match,team,winner,player,damage\n' +
+    'A,1,1,Red,40\nA,2,1,Blue,30\nB,1,2,Red,20\nB,2,2,Blue,70'
+  await typeInto(q<Field>('.workbench textarea')!, csv)
+  await press('Preview matches')
+  const log = async () => jsonOf<{ total: number }>(await api(OWNER, path + '/matches'))
+  expect((await log()).total).toBe(0)
+  expect(document.querySelector<HTMLButtonElement>('.workbench footer .primary')!.disabled).toBe(true)
+  const approve = () => act(async () => {
+    document.querySelector<HTMLInputElement>('.workbench footer input')!.click()
+  })
+  await approve()
+  // Another client changes the group after confirmation, before submission.
+  expect((await api(OWNER, path + '/players', 'POST', { name: 'New player', skill: 4 })).status).toBe(201)
+  await press('Append 2 matches')
+  await press('Refresh group', '.workbench')
+  await waitForText('Group refreshed.')
+  expect((await log()).total).toBe(0)
+  expect(q<Field>('.workbench fieldset input')!.value).toBe('A')
+  await approve()
+  await press('Append 2 matches')
+  await press('Done', '.workbench')
+  expect((await log()).total).toBe(2)
+  await press('Match intelligence')
+  expect(q<DomNode>('.intel-metrics')?.textContent).toContain('1 W · 1 L')
+  await press('Opponents', '.intel-dialog')
+  expect(q<DomNode>('.intel-splits tbody')?.textContent).toContain('2 games')
+  await press('Close', '.intel-dialog')
+  expect((await log()).total).toBe(2)
+})
+
 test('device import preserves exact Elo and retries only an unconfirmed batch', async () => {
   const response = await api(OWNER, '/api/groups', 'POST', { name: 'Import target' })
   const { group } = await jsonOf<{ group: { id: string } }>(response)

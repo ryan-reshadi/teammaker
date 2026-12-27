@@ -203,6 +203,10 @@ Rounds and Matches. Generation controls stay with the builder.
   log** retries the read alone. The elo badge opens a per-player sparkline and before/after
   history. **Import from RIVALS Screenshot** reads a Tab scoreboard into the same
   form for review.
+- **[Import matches](docs/improvements/2026-12-27/workbench.md)** in Matches
+  opens the batch workbench for editors. Review local CSV or JSON, map
+  players, resolve possible duplicates and undo draft changes before
+  explicitly appending results. Confirmed matches are scored in file order.
 - **[Match intelligence](docs/improvements/2026-12-27/intelligence.md)** in Matches
   shows a player's form, Elo path, damage share and results with and against
   others. Filter by recent appearances or minimum games. Download numeric

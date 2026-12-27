@@ -1,0 +1,123 @@
+dialog.workbench {
+  width: min(800px, calc(100vw - 28px));
+  max-width: none;
+  max-height: min(900px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: 0 24px 60px rgb(29 28 25 / 18%);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.workbench[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workbench::backdrop { background: rgb(29 28 25 / 48%); }
+.workbench > header, .workbench > footer, .batch-body { padding: 16px 22px; }
+.workbench > header, .batch-counts, .batch-tools {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.workbench > header { border-bottom: 1px solid var(--line); }
+.workbench > footer {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  max-height: 45dvh;
+  overflow: auto;
+}
+
+.batch-body {
+  display: grid;
+  min-height: 0;
+  align-content: start;
+  gap: 14px;
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.batch-body, .workbench > footer { font-size: 14px; color: var(--ink-soft); }
+.workbench label { display: grid; gap: 5px; min-width: 0; font-weight: 600; }
+.workbench :is(input, select, textarea) { min-width: 0; max-width: 100%; font-weight: 400; }
+.workbench input[type=file] { font: inherit; }
+.workbench input::file-selector-button {
+  padding: 9px 14px;
+  margin-right: 10px;
+  font: inherit;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.workbench textarea { resize: vertical; font: 14px/1.5 ui-monospace, monospace; }
+.workbench summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.workbench details p { margin-top: 10px; }
+.batch-order ol { padding: 0; list-style: none; }
+.batch-order li { display: grid; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.batch-order li button { text-align: left; white-space: normal; justify-self: start; }
+.batch-alert button { margin-inline-start: 8px; }
+.workbench pre { background: var(--paper); padding: 10px; border-radius: 12px; white-space: pre-wrap; }
+.batch-counts {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+
+.batch-tools { align-items: end; }
+.batch-tools label { flex: 1 1 250px; }
+.workbench .quiet { min-height: 40px; }
+.batch-jump { justify-self: start; }
+.batch-guide { margin-top: 12px; }
+.workbench .batch-check {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+  min-height: 34px;
+}
+
+.batch-check input { accent-color: var(--accent); width: 18px; height: 18px; flex-shrink: 0; margin: 0; }
+.batch-alert { padding: 10px 12px; background: var(--warn-soft); color: #753e19; border-radius: 12px; }
+.workbench fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+.workbench legend { font-weight: 650; margin-bottom: 8px; padding: 0; color: var(--accent); }
+.batch-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.batch-teams section { padding: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
+.batch-teams section:has(input:checked) { background: var(--accent-soft); border-color: var(--good); }
+.batch-seat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  gap: 4px 8px;
+  margin-top: 10px;
+}
+
+.batch-seat .batch-damage { font-size: 13px; align-self: end; }
+.batch-seat .input { padding: 8px; min-height: 42px; }
+
+@media (max-width: 660px) {
+  dialog.workbench { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); }
+  .workbench > header, .workbench > footer, .batch-body { padding: 12px; }
+  .workbench .input { font-size: 16px; }
+  .batch-teams { grid-template-columns: minmax(0, 1fr); }
+  .batch-tools label { flex-basis: 100%; }
+  .batch-counts { display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-height: 520px) {
+  .workbench[open] { display: block; }
+  .batch-body, .workbench > footer { max-height: none; overflow: visible; }
+}

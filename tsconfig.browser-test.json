@@ -5,6 +5,7 @@
   },
   "include": [
     "tests/client-group-writes.test.ts",
+    "tests/match-batch.test.ts",
     "tests/optimize-browser.test.tsx",
     "tests/customTeams-browser.test.tsx",
     "tests/roster-controls-browser.test.tsx",
