@@ -837,6 +837,13 @@ a {
   color: var(--accent);
 }
 
+.add-player-body {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .add-player-body[hidden] {
   display: none;
 }
@@ -1043,6 +1050,11 @@ button.quiet {
   border-radius: 12px;
   background: #fffefa;
   color: inherit;
+}
+
+.bulk-form [role='alert'] {
+  color: var(--danger);
+  font-size: 13px;
 }
 
 .bulk-actions {

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { ReactElement } from 'react'
+import type { ComponentProps, ReactElement } from 'react'
 import type { GroupTag, Player } from '../src/shared/types'
 
 /**
@@ -69,7 +69,7 @@ const players: Player[] = [
   player('a', 'Ada', 700, ['heal']),
 ]
 
-const mountRoster = async (groupId: string) => {
+const mountRoster = async (groupId: string, props: Partial<ComponentProps<typeof Roster>> = {}) => {
   const node = win.document.createElement('div')
   win.document.body.append(node)
   const host = node as unknown as HTMLElement
@@ -89,12 +89,13 @@ const mountRoster = async (groupId: string) => {
     onOpenFullRoster: () => {},
     suggestions: [],
     canEdit: true,
-    onAdd: async () => {},
+    onAdd: async () => true,
     onUpdate: async () => {},
     onRemove: async () => {},
     onToggleSit: () => {},
     onConnectEmail: async () => true,
     onDisconnectEmail: async () => {},
+    ...props,
   })
   await act(async () => {
     root.render(element)
@@ -120,17 +121,17 @@ const names = (host: HTMLElement) =>
  * React's value tracker, so the following event reads as a real change.
  */
 const setNativeValue = (
-  node: HTMLInputElement | HTMLSelectElement,
+  node: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
 ) => {
   const proto =
     node instanceof HTMLSelectElement
       ? HTMLSelectElement.prototype
-      : HTMLInputElement.prototype
+      : node.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : HTMLInputElement.prototype
   Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(node, value)
 }
 
-const typeInto = async (input: HTMLInputElement, value: string) => {
+const typeInto = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   await act(async () => {
     setNativeValue(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -162,6 +163,40 @@ const findButton = (host: HTMLElement, label: string, scope = '') =>
   Array.from(host.querySelectorAll(`${scope} button`)).find(
     (button) => button.textContent === label,
   )
+
+test('failed adds retain the draft and invalid pastes never submit a partial list', async () => {
+  win.localStorage.clear()
+  const sent: string[][] = []
+  let accept = false
+  const { host, root } = await mountRoster('adds', {
+    onAdd: async (drafts) => {
+      sent.push(drafts.map((draft) => draft.name))
+      return accept
+    },
+  })
+  const name = host.querySelector<HTMLInputElement>('.add-form input')!
+  await typeInto(name, 'Rae')
+  await click(findButton(host, 'Add')!)
+  expect(name.value).toBe('Rae')
+  await click(findButton(host, 'Add several at once')!)
+  const list = host.querySelector<HTMLTextAreaElement>('#bulk-names')!
+  const add = host.querySelector<HTMLButtonElement>('.bulk-actions .primary')!
+  for (const invalid of [Array(51).fill('Sam').join(','), 'a'.repeat(41)]) {
+    await typeInto(list, invalid)
+    expect(list.getAttribute('aria-invalid')).toBe('true')
+    expect(add.disabled).toBe(true)
+    await click(add)
+  }
+  await typeInto(list, 'Jo, Kim\n Pat')
+  await click(add)
+  expect(list.value).toBe('Jo, Kim\n Pat')
+  accept = true
+  await click(add)
+  expect(host.querySelector('#bulk-names')).toBeNull()
+  expect(sent).toEqual([['Rae'], ['Jo', 'Kim', 'Pat'], ['Jo', 'Kim', 'Pat']])
+  expect(name.value).toBe('Rae')
+  await unmount(root, host)
+})
 
 test('the find field narrows the roster and Escape restores it', async () => {
   win.localStorage.clear()

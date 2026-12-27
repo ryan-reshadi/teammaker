@@ -1051,24 +1051,40 @@ export function App() {
 
   const addPlayers = useCallback(
     async (drafts: PlayerDraft[]) => {
-      if (!store || !canEdit) return
+      if (!store || !canEdit || !visit.active) return false
       try {
         const created = await ownWrite(() => store.addPlayers(drafts))
-        if (!visit.active) return
+        if (!visit.active) return false
         setPlayers((previous) => [...previous, ...created])
         setError('')
+        return true
       } catch (problemValue) {
-        if (!visit.active) return
-        setError(message(problemValue))
+        if (visit.active) setError(message(problemValue))
+        return false
       }
     },
     [store, canEdit, ownWrite, visit],
   )
 
+  const recoverRoster = useCallback(async (problem: unknown) => {
+    if (!visit.active || !store) return
+    setError(message(problem))
+    if (!remote) return
+    try {
+      const restored = await store.players()
+      if (visit.active) setPlayers(restored)
+    } catch {
+      if (visit.active) {
+        setLoadFailed(true)
+        setError(`${message(problem)} Could not refresh the roster. Retry loading the group.`)
+      }
+    }
+  }, [store, visit, remote])
+
   const updatePlayer = useCallback(
     async (id: string, patch: PlayerPatch) => {
       if (!store || !canEdit) return
-      setPlayers((previous) =>
+      if (remote) setPlayers((previous) =>
         previous.map((player) =>
           player.id === id ? applyPatch(player, patch) : player,
         ),
@@ -1095,31 +1111,27 @@ export function App() {
         }
         setError('')
       } catch (problemValue) {
-        if (!visit.active) return
-        setError(message(problemValue))
-        const restored = await store.players()
-        if (visit.active) setPlayers(restored)
+        await recoverRoster(problemValue)
       }
     },
-    [store, canEdit, ownWrite, visit, eventTotal, logBehind, refreshAfterWrite],
+    [store, canEdit, ownWrite, visit, eventTotal, logBehind, refreshAfterWrite, remote, recoverRoster],
   )
 
   const removePlayer = useCallback(
     async (id: string) => {
       if (!store || !canEdit) return
-      setPlayers((previous) => previous.filter((player) => player.id !== id))
+      const drop = () => setPlayers((previous) => previous.filter((player) => player.id !== id))
+      if (remote) drop()
       try {
         await ownWrite(() => store.removePlayer(id))
         if (!visit.active) return
+        if (!remote) drop()
         await refreshAfterWrite()
       } catch (problemValue) {
-        if (!visit.active) return
-        setError(message(problemValue))
-        const restored = await store.players()
-        if (visit.active) setPlayers(restored)
+        await recoverRoster(problemValue)
       }
     },
-    [store, canEdit, refreshAfterWrite, ownWrite, visit],
+    [store, canEdit, refreshAfterWrite, ownWrite, visit, remote, recoverRoster],
   )
 
   const saveMatch = useCallback(
@@ -1625,8 +1637,7 @@ export function App() {
         .map((tag) => byLabel.get(guestLabel.get(tag) ?? '') ?? '')
         .filter(Boolean),
     }))
-    setImportable([])
-    await addPlayers(drafts)
+    if (await addPlayers(drafts)) setImportable([])
   }, [activeGroup, canEdit, store, remote, groupBase, importable, addPlayers, reloadGroup])
 
   const finishJoin = (groupId: string) => {

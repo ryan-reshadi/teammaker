@@ -59,22 +59,28 @@ const LEGACY_PLAYERS_KEY = 'teammaker.players.v1'
 const localKey = (groupId: string) =>
   groupId === 'local' ? LEGACY_PLAYERS_KEY : `teammaker.players.v2:${groupId}`
 
-function readLocal<T>(key: string): T[] {
+function readLocal(key: string): Player[] {
+  let value: unknown
   try {
     const raw = localStorage.getItem(key)
-    if (!raw) return []
-    const value: unknown = JSON.parse(raw)
-    return Array.isArray(value) ? (value as T[]) : []
+    if (raw === null) return []
+    value = JSON.parse(raw)
   } catch {
-    return []
+    throw new Error('Could not read this device’s roster. Check your browser storage and retry.')
   }
+  if (!Array.isArray(value) || value.some((player) =>
+    !player || typeof player.id !== 'string' || typeof player.name !== 'string' ||
+    (!Number.isInteger(player.skill) && !Number.isFinite(player.elo)) ||
+    (player.tags != null && !Array.isArray(player.tags))
+  )) throw new Error('This device’s roster is damaged. The original data was kept.')
+  return value
 }
 
-function writeLocal<T>(key: string, value: T[]) {
+function writeLocal(key: string, value: Player[]) {
   try {
     localStorage.setItem(key, JSON.stringify(value))
   } catch {
-    // Private browsing with no storage: the session still works, nothing persists.
+    throw new Error('Could not save the roster. Check your browser storage and try again.')
   }
 }
 
@@ -83,7 +89,7 @@ function withElo(player: Player): Player {
   const elo = clampElo(
     Number.isFinite(player.elo) ? player.elo : (player.skill ?? 5) * 100,
   )
-  return { ...player, elo, skill: skillFromElo(elo) }
+  return { ...player, tags: cleanTags(player.tags ?? []), elo, skill: skillFromElo(elo) }
 }
 
 const cleanTags = (value?: string[]): string[] =>
@@ -91,20 +97,16 @@ const cleanTags = (value?: string[]): string[] =>
 
 /** Used by the import prompt when a guest signs in on a device with a roster. */
 export function readLocalPlayers(): Player[] {
-  return readLocal<Player>(LEGACY_PLAYERS_KEY)
-    .filter(
-      (player) =>
-        player &&
-        typeof player.id === 'string' &&
-        typeof player.name === 'string' &&
-        Number.isInteger(player.skill),
-    )
-    .map((player) => ({
+  // A failed guest import prompt must not block a signed-in group.
+  try {
+    return readLocal(LEGACY_PLAYERS_KEY).map((player) => ({
       ...withElo(player),
       username:
         typeof player.username === 'string' ? player.username.slice(0, 32) : '',
-      tags: cleanTags(player.tags),
     }))
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -126,10 +128,10 @@ function localStore(groupId: string): Store {
   }
   return {
     async players() {
-      return readLocal<Player>(key).map(withElo)
+      return readLocal(key).map(withElo)
     },
     async addPlayers(drafts) {
-      const players = readLocal<Player>(key).map(withElo)
+      const players = readLocal(key).map(withElo)
       const now = Date.now()
       const created = drafts.map((draft, index) => {
         const elo = eloFromSkill(Math.min(10, Math.max(1, Math.round(draft.skill))))
@@ -148,7 +150,7 @@ function localStore(groupId: string): Store {
       return created
     },
     async updatePlayer(id, patch) {
-      const players = readLocal<Player>(key).map(withElo)
+      const players = readLocal(key).map(withElo)
       const current = players.find((player) => player.id === id)
       if (!current) throw new Error('That player is no longer on the roster.')
       const next: Player = {
@@ -166,7 +168,7 @@ function localStore(groupId: string): Store {
     async removePlayer(id) {
       writeLocal(
         key,
-        readLocal<Player>(key).filter((player) => player.id !== id),
+        readLocal(key).filter((player) => player.id !== id),
       )
     },
     async matches() {

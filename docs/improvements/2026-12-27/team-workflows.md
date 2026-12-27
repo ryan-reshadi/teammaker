@@ -123,3 +123,17 @@ The local browser trace showed repeated 503 ticket requests because this
 host has no room binding. The session now reports availability. An explicit
 false goes directly to revision polling. A missing flag keeps compatibility
 with earlier servers, and connected rooms still retry transient failures.
+
+All 10 targeted live sync and presence tests passed. The next browser run
+completed the result workflow with no ticket errors.
+
+## Roster entry
+
+A rejected add cleared the typed name, and a failed device write reported
+success. Both new regression tests failed before the fix. Adds now retain
+their drafts through a failure and block repeated submissions while pending.
+Pastes flag names longer than 40 characters, more than 50 names, and batches
+that exceed the 200-person roster. Device reads protect damaged lists from
+replacement. A failed device edit or removal leaves the last saved row intact.
+A failed shared edit followed by a failed roster refresh offers a retry.
+All 21 roster, device store and live sync tests passed, plus typecheck.

@@ -75,7 +75,7 @@ type Props = {
   dropActive?: boolean
   suggestions: string[]
   canEdit: boolean
-  onAdd: (drafts: PlayerDraft[]) => Promise<void>
+  onAdd: (drafts: PlayerDraft[]) => Promise<boolean>
   onUpdate: (id: string, patch: PlayerPatch) => Promise<void>
   onRemove: (id: string) => Promise<void>
   onToggleSit: (id: string) => void
@@ -91,9 +91,8 @@ type Props = {
 const parseNames = (text: string) =>
   text
     .split(/[\n,]+/)
-    .map((name) => name.trim().slice(0, 40))
+    .map((name) => name.trim())
     .filter(Boolean)
-    .slice(0, 50)
 
 export function Roster({
   groupId,
@@ -138,6 +137,15 @@ export function Roster({
   const [eloDraft, setEloDraft] = useState('')
   const [bulk, setBulk] = useState(false)
   const [bulkText, setBulkText] = useState('')
+  const [adding, setAdding] = useState(false)
+  const names = parseNames(bulkText)
+  const remaining = Math.max(0, 200 - players.length)
+  const tooLong = names.findIndex((name) => name.length > 40)
+  const bulkError = names.length > 50
+    ? `You pasted ${names.length} names. Add up to 50 at a time.`
+    : names.length > remaining
+      ? `Only ${remaining} of 200 roster spots left.`
+      : tooLong >= 0 ? `Name ${tooLong + 1} exceeds 40 characters.` : ''
   const [editing, setEditing] = useState<{
     id: string
     name: string
@@ -392,25 +400,34 @@ export function Roster({
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!canEdit) return
+    if (!canEdit || adding || !remaining) return
     const name = draftName.trim()
     if (!name) return
     const username = draftUsername.trim()
-    setDraftName('')
-    setDraftUsername('')
-    const nextTags = draftTags
-    setDraftTags([])
-    await onAdd([{ name, username, skill: draftSkill, tags: nextTags }])
+    setAdding(true)
+    try {
+      if (await onAdd([{ name, username, skill: draftSkill, tags: draftTags }])) {
+        setDraftName('')
+        setDraftUsername('')
+        setDraftTags([])
+      }
+    } finally {
+      setAdding(false)
+    }
   }
 
   const addBulk = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!canEdit) return
-    const names = parseNames(bulkText)
-    if (!names.length) return
-    setBulkText('')
-    setBulk(false)
-    await onAdd(names.map((name) => ({ name, skill: 5 })))
+    if (!canEdit || adding || !names.length || bulkError) return
+    setAdding(true)
+    try {
+      if (await onAdd(names.map((name) => ({ name, skill: 5 })))) {
+        setBulkText('')
+        setBulk(false)
+      }
+    } finally {
+      setAdding(false)
+    }
   }
 
   /** Details only: the patch carries no rating, so elo and the log stay put. */
@@ -628,7 +645,9 @@ export function Roster({
               <span>Add a player</span>
             </button>
           </div>
-          <div className="add-player-body" id={addFormId} hidden={addFolded}>
+          <fieldset className="add-player-body" id={addFormId} hidden={addFolded}
+            disabled={adding} aria-busy={adding} aria-label="Add players">
+            {!remaining && <p role="status">Roster full (200 players).</p>}
             <form className="add-form" onSubmit={add}>
               <input
                 className="input"
@@ -677,21 +696,24 @@ export function Roster({
             {bulk ? (
               <form className="bulk-form" onSubmit={addBulk}>
                 <label htmlFor="bulk-names">
-                  One name per line or separated by commas — everyone joins at
-                  5.
+                  Add up to 50 names, one per line or separated by commas.
+                  Everyone starts at 5.
                 </label>
                 <textarea
                   id="bulk-names"
+                  aria-invalid={Boolean(bulkError)}
+                  aria-describedby={bulkError ? 'bulk-error' : undefined}
                   rows={4}
                   value={bulkText}
                   onChange={(event) => setBulkText(event.target.value)}
                 />
+                {bulkError && <span id="bulk-error" role="alert">{bulkError}</span>}
                 <div className="bulk-actions">
                   <button
                     className="primary"
-                    disabled={!parseNames(bulkText).length}
+                    disabled={!names.length || Boolean(bulkError)}
                   >
-                    Add {parseNames(bulkText).length || ''} players
+                    Add {names.length || ''} {names.length === 1 ? 'player' : 'players'}
                   </button>
                   <button
                     type="button"
@@ -714,7 +736,7 @@ export function Roster({
                 Add several at once
               </button>
             )}
-          </div>
+          </fieldset>
         </>
       )}
 

@@ -83,6 +83,25 @@ describe('the device-only store', () => {
     expect(importLegacyRounds('shared', [snapshot])).toEqual([snapshot])
   })
 
+  test('guest roster writes report failures and never replace unreadable data', async () => {
+    const { store, player } = await seeded()
+    const write = localStorage.setItem
+    try {
+      localStorage.setItem = () => { throw new Error('quota') }
+      await expect(store.addPlayers([{ name: 'Bo', skill: 6 }])).rejects.toThrow('storage')
+      await expect(store.updatePlayer(player.id, { skill: 9 })).rejects.toThrow('storage')
+      await expect(store.removePlayer(player.id)).rejects.toThrow('storage')
+      expect(await store.players()).toEqual([player])
+    } finally {
+      localStorage.setItem = write
+    }
+    for (const raw of ['{', 'null', '[{}]', '[null]']) {
+      memory.set('teammaker.players.v1', raw)
+      await expect(store.addPlayers([{ name: 'Cy', skill: 4 }])).rejects.toThrow('roster')
+      expect(memory.get('teammaker.players.v1')).toBe(raw)
+    }
+  })
+
   test('a broken snapshot cannot be overwritten by a new save', () => {
     for (const raw of ['{', 'null', '{"local":[{"config":{}}]}']) {
       memory.set('teammaker.rounds.v2', raw)
