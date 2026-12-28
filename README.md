@@ -963,3 +963,7 @@ fallback.
 - Player requests are reviewed in the app. Nothing is emailed, and a claim stays
   pending until an editor applies or dismisses it.
 - Screenshot import runs entirely in the browser and needs no extra deployment.
+
+## Optional public visitor counts
+
+Vercel Web Analytics on the Hobby plan counts only a single explicitly permitted anonymous landing event on the canonical HTTPS root with no query, hash, referrer or private workspace/account/room. Global Privacy Control and Do Not Track suppress collection. Off by default every visit; Keep off cancels and stores only a local refusal. Any app interaction before opting in or movement away from the landing page disables counting. No player names, groups, room codes, profile paths, private messages or custom events are collected. Vercel processes the public URL, browser/device metadata and general location for aggregate counts. Opt-in counts are a lower bound; Hobby's shared monthly event cap applies. No paid plan or service.

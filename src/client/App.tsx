@@ -1,3 +1,4 @@
+import { VisitAnalytics } from './VisitAnalytics'
 import {
   useCallback,
   useEffect,
@@ -2005,6 +2006,7 @@ export function App() {
 
   return (
     <div className="app">
+      <VisitAnalytics eligible={session.user===null && !session.guest && !(session.accounts?.length) && !joinToken && !profileFor && !profileRoute && !meOpen && !browse && !groupsOpen && !openedGroupId && !dialog && players.length===0 && rounds.length===0 && ready && !offline} />
       {drag.drag && (
         <div
           ref={drag.ghostRef}

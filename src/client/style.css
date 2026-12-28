@@ -5606,3 +5606,6 @@ button.new-group-button.new-group-button--compact:hover:not(:disabled) {
     font-size: 12px;
   }
 }
+
+.visit-analytics{margin:1rem auto;padding:0.85rem 1rem;max-width:48rem;border:1px solid currentColor;border-radius:0.7rem;font-size:0.88rem;line-height:1.5;opacity:0.94;box-sizing:border-box}
+.visit-analytics[hidden]{display:none!important}.visit-analytics p{margin:0.35rem 0}.visit-analytics button{font:inherit;cursor:pointer;min-height:2.25rem;margin:0.25rem 0.25rem 0.25rem 0;white-space:normal}.visit-analytics button:disabled{cursor:default;opacity:0.65}
